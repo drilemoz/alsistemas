@@ -149,3 +149,30 @@ export function createReleaseCache({ load = checkRelease, now = Date.now } = {})
   }
   return { read, invalidate }
 }
+
+// Contrato de descoberta para clientes externos; as rotas existentes continuam válidas.
+// Cada alvo conserva sua própria política de validação e executor privilegiado.
+export function updateTargets(version, portalRepo) {
+  const core = updateInfo(version)
+  const rawProject = readJson('project-update-status.json')
+  const project = rawProject?.project === 'iguatamaonline' ? rawProject : null
+  const normalize = (state, idKey, timeKey) => {
+    if (!state) return null
+    const stage = state.stage === 'complete' ? 'completed' : state.stage
+    return {
+      operationId: state[idKey] || null, stage,
+      terminal: ['completed', 'failed', 'up_to_date'].includes(stage),
+      updatedAt: state[timeKey] || null, message: state.message || null,
+      version: state.target || state.version || state.installed || null
+    }
+  }
+  const prefix = '/api/projects/iguatamaonline/update'
+  return { schema: 1, maxUploadBytes: 32 * 1024 * 1024, targets: [
+    { id: 'al-sistemas-vps', installed: version, repo: core.repo,
+      routes: { release: '/api/updates/availability', github: '/api/updates/apply', upload: '/api/updates/upload', status: '/api/updates' },
+      status: normalize(core.status, 'id', 'time') },
+    { id: 'iguatamaonline', repo: portalRepo,
+      routes: { release: `${prefix}/release`, github: `${prefix}/github`, upload: `${prefix}/upload`, status: `${prefix}/status` },
+      status: normalize(project, 'operationId', 'updatedAt') }
+  ] }
+}

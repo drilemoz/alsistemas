@@ -447,6 +447,12 @@ def acceptable_rel(rel):
     return rel in ('VERSION', 'index.php', 'composer.json') or (parts[0] in ('app','public','assets') and len(parts) >= 2)
 
 
+def php_version_tuple(value):
+    if not isinstance(value, str) or not re.fullmatch(r'(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,3})', value):
+        raise ValueError('Versão PHP inválida.')
+    return tuple(map(int, value.split('.')))
+
+
 def validate_archive(archive):
     if archive.is_symlink() or not archive.is_file() or not (512 <= archive.stat().st_size <= MAX_ARCHIVE):
         raise ProjectError('ZIP inválido ou maior que 32 MiB.')
@@ -514,6 +520,7 @@ def validate_archive(archive):
         version = version_raw.decode('ascii').strip()
         revision = None
         migration_policy = None
+        min_php = None
         if 'app/schema_migrations.php' in entries:
             revision = schema_from_bytes(source.read(entries['app/schema_migrations.php']))
         if manifest_entries:
@@ -522,14 +529,18 @@ def validate_archive(archive):
             try:
                 manifest = json.loads(source.read(manifest_entries['release.json']))
                 descriptors = manifest['files']
+                min_php = manifest['min_php']
+                if php_version_tuple(min_php) < (8, 1, 0):
+                    raise ValueError()
                 if (manifest['format'] != 'meu-site-update-v2' or manifest['version'] != version
                         or type(manifest['schema_revision']) is not int or revision is None
-                        or manifest['schema_revision'] != revision or manifest['min_php'] != '8.1.0'
+                        or manifest['schema_revision'] != revision
                         or not isinstance(descriptors, list) or len(descriptors) != len(entries)):
                     raise ValueError()
                 if 'schema_migration' in manifest:
                     policy = manifest['schema_migration']
-                    if (not isinstance(policy, dict) or set(policy) != {'mode', 'min_from'}
+                    if (not isinstance(policy, dict) or set(policy) not in ({'mode', 'min_from'}, {'mode', 'min_from', 'contract'})
+                            or ('contract' in policy and policy['contract'] != 'self-contained-v1')
                             or policy['mode'] != 'cumulative' or type(policy['min_from']) is not int
                             or not 1 <= policy['min_from'] <= revision):
                         raise ValueError()
@@ -548,7 +559,7 @@ def validate_archive(archive):
             if 'release.sig' in manifest_entries and manifest_entries['release.sig'].file_size != 64:
                 raise ProjectError('Assinatura com tamanho inválido.')
         return {'version': version, 'files': len(entries), 'bytes': total, 'entries': entries, 'wrapper': wrapper,
-                'schema': revision, 'manifestVerified': bool(manifest_entries), 'migrationPolicy': migration_policy}
+                'schema': revision, 'manifestVerified': bool(manifest_entries), 'migrationPolicy': migration_policy, 'minPhp': min_php}
 
 
 
@@ -570,6 +581,7 @@ PHP_JOB = r'''<?php
 ini_set('display_errors','0');
 try {
   $root=$argv[1]; $job=$argv[2];
+  if ($job==='runtime') { echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION.'.'.PHP_RELEASE_VERSION; exit(0); }
   if ($job==='maintenance-on') {
     $p=$root.'/storage/.update-maintenance';
     if (is_link($root.'/storage') || !is_dir($root.'/storage')) exit(2);
@@ -597,13 +609,18 @@ try {
     $proc=proc_open($cmd,[0=>['file','/dev/null','r'],1=>STDOUT,2=>['file','/dev/null','w']],$pipes,null,['PATH'=>'/usr/bin:/bin','MYSQL_PWD'=>(string)($c['password']??'')]);
     exit(is_resource($proc)?proc_close($proc):4);
   }
-  if ($job==='migrate' || $job==='migrate-verified') {
-    foreach (['ads.php','news_editor.php','schema.php','article_workflow.php','analytics.php'] as $file) require_once $root.'/app/'.$file;
-    if ($job==='migrate-verified' && !function_exists('igua_verify_schema')) exit(7);
+  if (in_array($job,['migrate','migrate-verified','migrate-contract-v1'],true)) {
+    $selfContained=$job==='migrate-contract-v1';
+    if (!$selfContained) {
+      foreach (['ads.php','news_editor.php','schema.php','article_workflow.php','analytics.php'] as $file) require_once $root.'/app/'.$file;
+    }
+    if ($job!=='migrate' && !function_exists('igua_verify_schema')) exit(7);
+    if ($selfContained && (!function_exists('igua_migrate_schema') || !function_exists('igua_schema_revision'))) exit(9);
     igua_migrate_schema($db);
     if (igua_schema_revision($db)!==IGUA_SCHEMA_REVISION) exit(5);
-    if (IGUA_SCHEMA_REVISION===38) $db->query('SELECT id,name,contact,title,message,photos,rate_key,status,article_id,created_at FROM story_submissions LIMIT 0');
+    if (!$selfContained && IGUA_SCHEMA_REVISION===38) $db->query('SELECT id,name,contact,title,message,photos,rate_key,status,article_id,created_at FROM story_submissions LIMIT 0');
     if (function_exists('igua_verify_schema') && igua_verify_schema($db)!==true) exit(8);
+    if ($selfContained && igua_schema_revision($db)!==IGUA_SCHEMA_REVISION) exit(5);
     echo igua_schema_revision($db); exit(0);
   }
   exit(2);
@@ -647,7 +664,8 @@ def php_job(root, job, output=None, *, timeout=180):
                   5: 'revisão final não confirmada',
                   6: 'exceção PHP ou banco',
                   7: 'pacote cumulativo sem função igua_verify_schema',
-                  8: 'verificação estrutural do pacote falhou'}.get(code, 'processo PHP ou ferramenta de banco falhou')
+                  8: 'verificação estrutural do pacote falhou',
+                  9: 'contrato de migração sem funções obrigatórias'}.get(code, 'processo PHP ou ferramenta de banco falhou')
         raise ProjectError(f'Etapa PHP {job} falhou (código {code}): {reason}.')
     if output is None:
         return stdout.decode('ascii', errors='strict').strip()
@@ -741,6 +759,8 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
     if old_schema is not None and (new_schema is None or not info['manifestVerified']):
         raise ProjectError('Use o ZIP oficial gerado por tools/build_update_package.py, com manifesto e schema.')
     policy = info.get('migrationPolicy')
+    self_contained = bool(policy and policy.get('contract') == 'self-contained-v1')
+    min_php = info.get('minPhp')
     if old_schema is not None and new_schema < old_schema:
         raise ProjectError(f'Downgrade de schema não autorizado: {old_schema} → {new_schema}.')
     if old_schema is not None and policy and old_schema < policy['min_from']:
@@ -752,8 +772,10 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
         # A presença textual é apenas pré-validação; o PHP confirma a função em execução.
         with zipfile.ZipFile(archive) as source:
             migration_source = source.read(info['entries']['app/schema_migrations.php'])
-        if not re.search(rb'\bfunction\s+igua_verify_schema\s*\(', migration_source):
-            raise ProjectError('Pacote cumulativo sem função igua_verify_schema em app/schema_migrations.php.')
+        required_hooks = ('igua_verify_schema', 'igua_migrate_schema', 'igua_schema_revision') if self_contained else ('igua_verify_schema',)
+        for hook in required_hooks:
+            if not re.search(rb'\bfunction\s+' + hook.encode('ascii') + rb'\s*\(', migration_source):
+                raise ProjectError('Pacote cumulativo sem função '+hook+' em app/schema_migrations.php.')
     if root == PROJECT_ROOT and old_schema is None:
         raise ProjectError('Schema instalado não identificado; instalação assistida necessária.')
     current_version_file = checked_target(root, 'VERSION', for_write=True)
@@ -763,6 +785,17 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
         return tuple(map(int, m.groups())) if m else None
     if version_tuple(current) is None or version_tuple(info['version']) is None or version_tuple(info['version']) <= version_tuple(current):
         raise ProjectError('ZIP deve ter versão superior à instalada (versão atual: ' + current[:60] + ').')
+    # O contrato novo e requisitos PHP não legados são conferidos sem carregar o portal.
+    # Preserva o caminho histórico para manifestos v2 com min_php 8.1.0.
+    runtime_php = None
+    if min_php and (self_contained or min_php != '8.1.0'):
+        runtime_php = php_job(root, 'runtime', timeout=8)
+        try:
+            supported = php_version_tuple(runtime_php) >= php_version_tuple(min_php)
+        except ValueError as exc:
+            raise ProjectError('Versão do PHP CLI não reconhecida.') from exc
+        if not supported:
+            raise ProjectError(f'Pacote exige PHP {min_php} ou superior; CLI instalado {runtime_php}.')
     originals = {}
     for rel in info['entries']:
         target = checked_target(root, rel, must_exist=False, for_write=True)
@@ -778,7 +811,8 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
     snapshot.mkdir(mode=0o700)
     change_log = []
     metadata = {'project': PROJECT_NAME, 'from': current, 'to': info['version'], 'entries': [],
-                'schemaFrom': old_schema, 'schemaTo': new_schema, 'migrationPolicy': policy}
+                'schemaFrom': old_schema, 'schemaTo': new_schema, 'migrationPolicy': policy,
+                'minPhp': min_php, 'runtimePhp': runtime_php}
     maintenance = False
     migration_started = False
     recovery = backup_parent / 'schema-recovery.json'
@@ -833,7 +867,8 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
             # já iniciadas podem ter gravado dados após o dump.
             migration_started = True
             update_status('migrating', f'Executando migração {old_schema} → {new_schema} e verificando revisão')
-            if php_job(root, 'migrate-verified' if policy else 'migrate') != str(new_schema) or php_job(root, 'probe') != str(new_schema):
+            migration_job = 'migrate-contract-v1' if self_contained else ('migrate-verified' if policy else 'migrate')
+            if php_job(root, migration_job) != str(new_schema) or php_job(root, 'probe') != str(new_schema):
                 raise ProjectError('Revisão do banco não confirmada após migração.')
             php_job(root, 'maintenance-off')
             maintenance = False
@@ -841,7 +876,7 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
         return {'ok': True, 'version': info['version'], 'previousVersion': current, 'files': len(info['entries']),
                 'backup': snapshot.name, 'schemaFrom': old_schema, 'schemaTo': new_schema,
                 'databaseBackup': bool(metadata.get('database')), 'manifestVerified': info['manifestVerified'],
-                'migrationPolicy': policy,
+                'migrationPolicy': policy, 'minPhp': min_php, 'runtimePhp': runtime_php,
                 'note': 'Código verificado; banco exportado e schema conferido quando aplicável. Uploads preservados.'}
     except Exception as exc:
         if migration_started:

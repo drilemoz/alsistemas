@@ -1,3 +1,19 @@
+## 2.0.65 — Contrato de migração independente da revisão
+
+- Novo contrato opcional `self-contained-v1` no manifesto v2 do IguatamaOnline: o próprio pacote carrega as dependências de migração e fornece as rotinas de revisão, migração e verificação estrutural. O caminho legado permanece compatível.
+- Aceita `min_php` numérico a partir de 8.1.0; o novo contrato ou requisitos diferentes de 8.1.0 exigem validação prévia do PHP CLI, sem carregar o portal. Não instala nem troca o PHP automaticamente.
+- Registra contrato e requisito PHP no status, além da versão CLI observada nos metadados e resultado da implantação. Backup SQL, bloqueio de downgrade e recuperação assistida permanecem obrigatórios quando aplicáveis.
+- Integração do gerador de pacotes e do atualizador próprio do Meu-Site ainda necessária. Consulte [contrato 2.0.65](vps/docs/ATUALIZACAO-2.0.65.md). Sem DDL novo ou ação na EC2.
+
+## 2.0.64 — Entrada unificada de atualizações
+
+- Painel, upload do IguatamaOnline, caixa de entrada e CLI local compartilham preparação de ZIP com cópia limitada a 32 MiB, SHA-256, recusa de links/hardlinks, dono esperado nos uploads web e proteção contra alteração durante a cópia.
+- Pedidos publicados atomicamente e sem sobrescrever; a limpeza é vinculada ao ID da operação, evitando apagar pedidos concorrentes. Não constitui mutex global entre os dois workers.
+- `atualizar-vps.sh` deixa de executar o instalador diretamente: entrega o pacote ao mesmo `alsistemas-updater.service` do painel e acompanha a operação e saúde. O ZIP original é preservado. Na primeira atualização a partir de versões antigas, extraia o pacote completo confiável para obter o adaptador.
+- URLs de assets GitHub do núcleo e do site passam por regra comum de repositório, tag e nome; redirecionamento limitado ao armazenamento do GitHub. Mantidos os manifestos e validadores específicos de cada alvo.
+- `GET /api/updates/targets` autenticado fornece catálogo dos dois alvos, rotas legadas e resumo normalizado de status. Não cria endpoint privilegiado novo de execução. Termux Manager e atualizador PHP ainda precisam ser adaptados nos respectivos repositórios.
+- Mantida a política de migração cumulativa da 2.0.63; nenhum DDL novo. Terminal/ANSI e reparos adicionais ficam para as próximas versões. Ver [contrato de integração](vps/docs/ATUALIZACAO-2.0.64.md). Sem validação na EC2 real.
+
 ## 2.0.63 — Migrações cumulativas declaradas pelo pacote
 
 - ZIP oficial v2 continua compatível com atualização de código e avanço de uma revisão. Pacotes que declarem migração cumulativa podem atravessar várias revisões, sem alteração do painel para cada número novo.

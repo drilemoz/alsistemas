@@ -9,7 +9,6 @@ copiado para a área root-only e entregue ao mesmo alsistemas-updater.service
 usado pelo painel (backup, rollback e verificação de saúde incluídos).
 A pasta sempre termina vazia: arquivos recusados vão para inbox-rejected.
 """
-import hashlib
 import grp
 import json
 import os
@@ -24,6 +23,9 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from update_intake import stage_archive, publish_request, remove_own_request
 
 INBOX = Path('/var/lib/alsistemas-inbox')
 BACKUP = Path('/var/backups/alsistemas')
@@ -101,43 +103,24 @@ def write_status(token):
 def begin_update(source):
     token = secrets.token_hex(12)
     staged = BACKUP / f'upload-{token}.zip'
-    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not MIN_ZIP <= info.st_size <= MAX_ZIP:
-            raise RuntimeError('arquivo não regular, com hardlink ou fora de 512 B a 32 MiB')
-        digest = hashlib.sha256()
-        with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as out:
-            while True:
-                chunk = os.read(fd, 131072)
-                if not chunk:
-                    break
-                digest.update(chunk)
-                out.write(chunk)
-            out.flush()
-            os.fsync(out.fileno())
-    except Exception:
-        staged.unlink(missing_ok=True)
-        raise
-    finally:
-        os.close(fd)
-    sha256 = digest.hexdigest()
+    sha256 = stage_archive(source, staged)
     request = {'id': token, 'mode': 'file', 'archive': staged.name, 'sha256': sha256}
+    published = False
     try:
         REQUEST.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-        with os.fdopen(os.open(REQUEST, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'w') as out:
-            json.dump(request, out)
-            out.flush()
-            os.fsync(out.fileno())
+        publish_request(REQUEST, request)
+        published = True
         write_status(token)
         proc = subprocess.run(['/usr/bin/systemctl', 'start', '--no-block', 'alsistemas-updater.service'],
                               capture_output=True, timeout=15)
         if proc.returncode != 0:
             raise RuntimeError('não foi possível iniciar alsistemas-updater.service')
     except Exception:
-        REQUEST.unlink(missing_ok=True)
-        staged.unlink(missing_ok=True)
-        (DATA / 'update-status.json').unlink(missing_ok=True)
+        if published and remove_own_request(REQUEST, token):
+            staged.unlink(missing_ok=True)
+            remove_own_request(DATA / 'update-status.json', token)
+        elif not published:
+            staged.unlink(missing_ok=True)
         raise
     source.unlink(missing_ok=True)
     log(f'Atualização {token} entregue ao atualizador (SHA-256 {sha256[:16]})')

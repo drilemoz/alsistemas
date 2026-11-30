@@ -130,8 +130,9 @@ class RegressionTests(unittest.TestCase):
 
     def test_manual_script_ships_and_validates(self):
         script = (ROOT / 'atualizar-vps.sh').read_text()
-        for needle in ('--allow-existing-host --core-upgrade', 'unzip -tq', '/api/health', 'não é superior'):
+        for needle in ('/usr/local/libexec/update_cli.py', 'vps/admin/update_cli.py', 'exec /usr/bin/python3'):
             self.assertIn(needle, script)
+        self.assertNotIn('bash instalar.sh', script)
 
 
 if __name__ == '__main__':

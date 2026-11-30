@@ -35,7 +35,7 @@ jobs:
           PYCODE
           (cd vps && npm run check && npm test)
           python3 -m unittest discover -s vps/tests -p 'test_*.py' -q
-          bash -n instalar.sh inicio-termux.sh bootstrap-vps.sh
+          bash -n instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh
       - name: Verificar se a Release já existe
         id: version
         env:

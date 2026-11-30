@@ -1598,6 +1598,8 @@ async function checkExternalStatus({ follow = false } = {}) {
     const schemaDetail = Number.isInteger(state.schemaFrom) && Number.isInteger(state.schemaTo) ? ` · Schema ${state.schemaFrom} → ${state.schemaTo}` : ''
     if (schemaDetail) $('external-update-summary').textContent += schemaDetail
     if (state.migrationPolicy?.mode === 'cumulative') $('external-update-summary').textContent += ` · Migração cumulativa (a partir de ${state.migrationPolicy.min_from})`
+    if (state.migrationPolicy?.contract === 'self-contained-v1') $('external-update-summary').textContent += ' · Verificação pelo pacote'
+    if (state.minPhp) $('external-update-summary').textContent += ` · PHP ≥ ${state.minPhp}`
     $('external-progress-step').textContent = state.stage === 'failed' ? ('Falha em: ' + projectUpdateStageLabel(state.failedStage || 'failed') + '. Consulte Histórico e relatórios.') : state.stage === 'complete' ? 'Atualização concluída.' : 'Etapa atual: ' + state.stage
     const bar = $('external-progress')
     if (typeof state.percent === 'number' && Number.isFinite(state.percent)) {

@@ -11,7 +11,7 @@ import tempfile
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from update_intake import safe_release_url
 from project_maintenance import (
     PROJECT_NAME, BACKUP_ROOT, MAX_ARCHIVE, ProjectError, backup_list,
     deploy_archive, validate_archive, private_backup_root, installed_schema, PROJECT_ROOT, verify_project, guard_mutation_ownership,
@@ -38,17 +38,22 @@ def status(op_id, stage, message, percent=None, **extra):
 
 
 class RestrictedRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, repo):
+        self.repo = repo
+        self.asset = None
+        self.tag = None
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        parsed = urlparse(newurl)
-        if parsed.scheme != 'https' or parsed.hostname not in ALLOWED_HOSTS or parsed.username or parsed.password:
-            raise ProjectError('Redirecionamento de download fora dos domínios permitidos.')
+        if not safe_release_url(newurl, self.repo, self.asset, tag=self.tag):
+            raise ProjectError('Redirecionamento de download fora da Release permitida.')
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def github_download(repo, destination, op_id, expected_version=None):
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,60}/[A-Za-z0-9_.-]{1,80}', repo) or '..' in repo:
         raise ProjectError('Repositório GitHub inválido.')
-    opener = urllib.request.build_opener(RestrictedRedirect())
+    redirect = RestrictedRedirect(repo)
+    opener = urllib.request.build_opener(redirect)
     request = urllib.request.Request('https://api.github.com/repos/' + repo + '/releases/latest',
                                      headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'AL-Sistemas-Project-Updater'})
     with opener.open(request, timeout=20) as response:
@@ -70,9 +75,9 @@ def github_download(repo, destination, op_id, expected_version=None):
     if len(assets) != 1:
         raise ProjectError('Release deve ter exatamente um ZIP oficial de atualização (512 B a 32 MiB).')
     asset = assets[0]
-    link = urlparse(asset['browser_download_url'])
-    if link.scheme != 'https' or link.hostname != 'github.com' or link.username or link.password:
-        raise ProjectError('Link da Release não é do GitHub oficial.')
+    if not safe_release_url(asset['browser_download_url'], repo, asset['name'], tag=info['tag_name'], storage=False):
+        raise ProjectError('Link não pertence à Release do repositório autorizado.')
+    redirect.asset, redirect.tag = asset['name'], info['tag_name']
     request = urllib.request.Request(asset['browser_download_url'], headers={'User-Agent': 'AL-Sistemas-Project-Update'})
     read = 0
     with opener.open(request, timeout=45) as response, open(destination, 'xb') as output:
@@ -80,7 +85,7 @@ def github_download(repo, destination, op_id, expected_version=None):
             chunk = response.read(131072)
             if not chunk: break
             read += len(chunk)
-            if read > MAX_ARCHIVE:
+            if read > MAX_ARCHIVE or read > asset['size']:
                 raise ProjectError('Download da Release excedeu 32 MiB.')
             output.write(chunk)
             status(op_id, 'downloading', 'Baixando pacote da Release', int(read * 100 / asset['size']))
@@ -139,7 +144,7 @@ def main():
         preview = validate_archive(archive)
         if requested_mode == 'github' and preview['version'] != details['releaseVersion']:
             raise ProjectError('Versão do manifesto não corresponde à Release do GitHub.')
-        schema.update(schemaTo=preview['schema'], manifestVerified=preview['manifestVerified'], migrationPolicy=preview.get('migrationPolicy'))
+        schema.update(schemaTo=preview['schema'], manifestVerified=preview['manifestVerified'], migrationPolicy=preview.get('migrationPolicy'), minPhp=preview.get('minPhp'))
         verify_project(PROJECT_NAME, PROJECT_ROOT)
         guard_mutation_ownership(PROJECT_ROOT)
         schema['schemaFrom'] = installed_schema(PROJECT_ROOT)

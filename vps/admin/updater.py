@@ -18,6 +18,9 @@ import time
 from pathlib import Path
 from datetime import datetime, timezone
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from update_intake import safe_release_url, remove_own_request
+
 DATA = Path('/var/lib/alsistemas')
 TARGET = Path('/opt/alsistemas-vps/current')
 HELPER = Path('/usr/local/libexec/alsistemas-helper')
@@ -55,17 +58,7 @@ def status(stage, message, **extra):
 
 
 def safe_url(url, repo, asset=None):
-    parts = urllib.parse.urlparse(url)
-    if parts.scheme != 'https' or parts.username or parts.password or parts.port or parts.fragment:
-        return False
-    if parts.hostname == 'api.github.com':
-        if parts.query: return False
-        return parts.path == f'/repos/{repo}/releases/latest' and asset is None
-    if parts.hostname == 'github.com':
-        if parts.query: return False
-        return parts.path.startswith(f'/{repo}/releases/download/') and (asset is None or parts.path.endswith('/' + asset))
-    # Redirecionamento do próprio GitHub para armazenamento de assets de Release.
-    return parts.hostname in ('release-assets.githubusercontent.com', 'objects.githubusercontent.com') and asset is not None
+    return safe_release_url(url, repo, asset)
 
 
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -84,7 +77,7 @@ def fetch(url, repo, limit, asset=None, on_progress=None):
     handler = SafeRedirect()
     handler.repo, handler.asset = repo, asset
     opener = urllib.request.build_opener(handler)
-    req = urllib.request.Request(url, headers={'User-Agent': 'AL-Sistemas-VPS/2.0.12', 'Accept': 'application/vnd.github+json'})
+    req = urllib.request.Request(url, headers={'User-Agent': 'AL-Sistemas-VPS', 'Accept': 'application/vnd.github+json'})
     with opener.open(req, timeout=25) as res:
         length = res.headers.get('Content-Length')
         if length and int(length) > limit:
@@ -189,7 +182,7 @@ def trusted_local_archive(archive):
 
 def local_request():
     # O pedido e o arquivo ficam em diretórios root-only; o navegador não controla caminhos.
-    if REQUEST.is_symlink() or not REQUEST.is_file():
+    if REQUEST.is_symlink() or not REQUEST.is_file() or REQUEST.stat().st_uid != 0 or REQUEST.stat().st_mode & 0o077:
         raise RuntimeError('Solicitação de atualização ausente ou insegura')
     req = json.loads(REQUEST.read_text(encoding='utf-8'))
     if set(req) not in ({'id', 'mode'}, {'id', 'mode', 'archive', 'sha256'}, {'id', 'mode', 'version', 'repo'}):
@@ -288,7 +281,7 @@ def apply(request=None):
                 assets = {a.get('name'): a.get('browser_download_url') for a in release.get('assets', []) if isinstance(a, dict)}
                 archive_name = f'AL-Sistemas-v{version}-VPS.zip'
                 names = [archive_name, 'update-manifest.json']
-                if not all(n in assets and safe_url(assets[n], repo, n) for n in names):
+                if not all(n in assets and safe_release_url(assets[n], repo, n, tag=str(release.get('tag_name')), storage=False) for n in names):
                     raise RuntimeError('Release sem assets obrigatórios ou com URL inválida')
                 status('downloading', 'Baixando manifesto SHA-256 e ZIP da Release', target=version, repo=repo, archive=archive_name, installedBefore=current)
                 manifest = fetch(assets[names[1]], repo, 16384, names[1])
@@ -330,7 +323,9 @@ def apply(request=None):
             for source, name in ((HELPER, 'helper'), (UNIT, 'service'), (SUDOERS, 'sudoers')):
                 shutil.copy2(source, snapshot / name)
             for source, name in ((Path('/usr/local/libexec/alsistemas-updater'), 'updater'),
-                                 (Path('/etc/systemd/system/alsistemas-updater.service'), 'updater-service')):
+                                 (Path('/etc/systemd/system/alsistemas-updater.service'), 'updater-service'),
+                                 (Path('/usr/local/libexec/update_intake.py'), 'update-intake'),
+                                 (Path('/usr/local/libexec/update_cli.py'), 'update-cli')):
                 if source.is_file(): shutil.copy2(source, snapshot / name)
             status('installing', 'Instalando arquivos e reiniciando o serviço', target=installed, archive=archive_name, backupSnapshot=snapshot.name, candidateVersion=installed, installedBefore=current)
             try:
@@ -347,7 +342,9 @@ def apply(request=None):
                     rollback_errors.append('código: ' + str(restore_error))
                 for dest, name in ((HELPER, 'helper'), (UNIT, 'service'), (SUDOERS, 'sudoers'),
                                    (Path('/usr/local/libexec/alsistemas-updater'), 'updater'),
-                                   (Path('/etc/systemd/system/alsistemas-updater.service'), 'updater-service')):
+                                   (Path('/etc/systemd/system/alsistemas-updater.service'), 'updater-service'),
+                                   (Path('/usr/local/libexec/update_intake.py'), 'update-intake'),
+                                   (Path('/usr/local/libexec/update_cli.py'), 'update-cli')):
                     if (snapshot / name).is_file():
                         try:
                             shutil.copy2(snapshot / name, dest)
@@ -396,6 +393,7 @@ def apply(request=None):
 
 
 def main():
+    request = None
     try:
         BACKUP.mkdir(parents=True, exist_ok=True, mode=0o700)
         global OPERATION_ID, OPERATION_MODE
@@ -414,14 +412,10 @@ def main():
         sys.exit(1)
     finally:
         # O pedido só existe enquanto é consumido; nunca repetir upload automaticamente.
-        if REQUEST.exists():
-            try:
-                req = local_request()
-                if req['mode'] == 'file':
-                    (BACKUP / req['archive']).unlink(missing_ok=True)
-                REQUEST.unlink(missing_ok=True)
-            except (RuntimeError, OSError, ValueError):
-                pass
+        if request and remove_own_request(REQUEST, request['id']):
+            if request['mode'] == 'file':
+                (BACKUP / request['archive']).unlink(missing_ok=True)
+
 
 
 if __name__ == '__main__':

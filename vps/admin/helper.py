@@ -31,6 +31,7 @@ from host_reboot import RebootError, schedule as schedule_host_reboot
 from project_diagnostics import collect as collect_diagnostics, repair_timer, repair_project, GROUPS
 from project_upload_limits import execute as upload_limits
 from admin_services import ServiceError, control_service
+from update_intake import stage_archive, publish_request, remove_own_request
 
 DATA = Path('/var/lib/alsistemas')
 PROJECTS = Path('/var/www/projetos')
@@ -787,31 +788,16 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
             source = DATA / task['upload']
             if source.is_symlink():
                 raise TaskError('Arquivo recebido não é regular.')
-            fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             try:
-                st = os.fstat(fd)
-                owner = pwd.getpwnam('alsistemas').pw_uid
-                if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_nlink != 1 or not (512 <= st.st_size <= 32 * 1024 * 1024):
-                    raise TaskError('ZIP recebido não é seguro.')
                 private_backup_root(PROJECT_BACKUPS)
-                staged = PROJECT_BACKUPS / ('project-upload-' + token + '.zip')
-                sha = hashlib.sha256()
-                with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as output:
-                    while True:
-                        chunk = os.read(fd, 131072)
-                        if not chunk: break
-                        sha.update(chunk)
-                        output.write(chunk)
-                    output.flush(); os.fsync(output.fileno())
-                if sha.hexdigest() != task['sha256']:
-                    raise TaskError('Hash divergente do upload.')
+                candidate = PROJECT_BACKUPS / ('project-upload-' + token + '.zip')
+                stage_archive(source, candidate, expected_hash=task['sha256'], owner=pwd.getpwnam('alsistemas').pw_uid)
+                staged = candidate
                 request['archive'] = staged.name
                 request['sha256'] = task['sha256']
-            except Exception:
-                if staged: staged.unlink(missing_ok=True)
-                raise
+            except (OSError, RuntimeError) as exc:
+                raise TaskError(str(exc)) from exc
             finally:
-                os.close(fd)
                 source.unlink(missing_ok=True)
         temp = DATA / ('.project-status-' + token + '.tmp')
         queued = False
@@ -827,10 +813,10 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
                 os.replace(temp, existing)
             finally:
                 temp.unlink(missing_ok=True)
+        published = False
         try:
-            with os.fdopen(os.open(request_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'w') as output:
-                json.dump(request, output)
-                output.flush(); os.fsync(output.fileno())
+            publish_request(request_file, request)
+            published = True
             write_status('queued', 'Atualização enfileirada, aguardando serviço root')
             queued = True
             result = subprocess.run(['/usr/bin/systemctl', 'start', '--no-block',
@@ -838,13 +824,11 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
             if result.returncode:
                 raise TaskError('Serviço de atualização do projeto não iniciou.')
         except Exception:
-            # Se o worker já consumiu o pedido, não remova seu arquivo nem sobrescreva seu progresso.
-            if request_file.exists():
-                request_file.unlink(missing_ok=True)
+            if published and remove_own_request(request_file, token):
                 if staged: staged.unlink(missing_ok=True)
                 if queued:
                     write_status('failed', 'Não foi possível iniciar o serviço de atualização. Consulte o histórico.')
-            elif not queued and staged:
+            elif not published and staged:
                 staged.unlink(missing_ok=True)
             raise
         return {'ok': True, 'operationId': token, 'started': True}
@@ -918,37 +902,21 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
                 raise TaskError('SHA-256 inválido.')
             source = DATA / upload
             if source.is_symlink(): raise TaskError('Upload é link simbólico.')
-            fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             try:
-                st = os.fstat(fd)
-                owner = pwd.getpwnam('alsistemas').pw_uid
-                if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_nlink != 1 or st.st_size > 32 * 1024 * 1024 or st.st_size < 512:
-                    raise TaskError('Upload não é um arquivo regular válido.')
-                staged = backup_dir / f'upload-{token}.zip'
-                # Destino exclusivo e root-only, fora do alcance do processo web.
-                with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as out:
-                    digest = hashlib.sha256()
-                    while True:
-                        chunk = os.read(fd, 131072)
-                        if not chunk: break
-                        digest.update(chunk)
-                        out.write(chunk)
-                    out.flush(); os.fsync(out.fileno())
-                if digest.hexdigest() != expected_hash:
-                    raise TaskError('SHA-256 do upload divergente.')
-            except Exception:
-                if staged: staged.unlink(missing_ok=True)
-                raise
+                candidate = backup_dir / f'upload-{token}.zip'
+                stage_archive(source, candidate, expected_hash=expected_hash, owner=pwd.getpwnam('alsistemas').pw_uid)
+                staged = candidate
+            except (OSError, RuntimeError) as exc:
+                raise TaskError(str(exc)) from exc
             finally:
-                os.close(fd)
                 source.unlink(missing_ok=True)
             request = {'id': token, 'mode': 'file', 'archive': staged.name, 'sha256': expected_hash}
+        published = False
+        status_file = DATA / 'update-status.json'
         try:
             request_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with os.fdopen(os.open(request_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'w') as out:
-                json.dump(request, out)
-                out.flush(); os.fsync(out.fileno())
-            status_file = DATA / 'update-status.json'
+            publish_request(request_file, request)
+            published = True
             temp_status = DATA / f'.update-status-{token}.tmp'
             data = {'id': token, 'mode': request['mode'], 'stage': 'queued',
                     'message': 'Atualização autorizada; aguardando o serviço iniciar',
@@ -961,11 +929,12 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
                                    'alsistemas-updater.service'], capture_output=True, timeout=12)
             if proc.returncode != 0: raise TaskError('Não foi possível iniciar o serviço de atualização.')
         except Exception:
-            request_file.unlink(missing_ok=True)
-            if staged: staged.unlink(missing_ok=True)
-            try:
-                status_file.unlink(missing_ok=True)
-            except OSError: pass
+            if published and remove_own_request(request_file, token):
+                if staged: staged.unlink(missing_ok=True)
+                # Não apaga o histórico anterior se a publicação do status falhou.
+                remove_own_request(status_file, token)
+            elif not published and staged:
+                staged.unlink(missing_ok=True)
             raise
         return {'ok': True, 'started': True, 'operationId': token,
                 'message': 'Atualização iniciada. Acompanhe as etapas no painel.'}

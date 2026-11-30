@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AL Sistemas VPS 2.0.63: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
+# AL Sistemas VPS 2.0.65: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 umask 027
@@ -146,6 +146,11 @@ if [[ -f /opt/alsistemas-vps/current/src/server.js ]]; then
   chmod 0600 "$backup"
   log "Backup do núcleo anterior: $backup"
 fi
+# Dependência comum deve estar instalada antes dos executores que a importam.
+for candidate in update_intake.py update_cli.py; do
+  [[ ! -L "/usr/local/libexec/$candidate" ]] || fail 'Adaptador existente é link simbólico.'
+  install -o root -g root -m 0700 "$BASE/vps/admin/$candidate" "/usr/local/libexec/$candidate"
+done
 [[ ! -L /usr/local/libexec/alsistemas-helper ]] || fail 'Helper existente é um link simbólico; operação recusada.'
 install -o root -g root -m 0700 "$BASE/vps/admin/helper.py" /usr/local/libexec/alsistemas-helper
 # Rotinas isoladas de manutenção de projetos externos; somente o helper fixo usa sudo.

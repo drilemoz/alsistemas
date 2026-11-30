@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { finished } from 'node:stream/promises'
 import { findTrusted, rememberDevice, revokeDevice, revokeAllDevices, trustedDevices, TRUST_MS } from './trusted.js'
-import { updateInfo, checkRelease, createReleaseCache, compareVersion, validateRepo, configureRepo } from './updates.js'
+import { updateInfo, checkRelease, createReleaseCache, compareVersion, validateRepo, configureRepo, updateTargets } from './updates.js'
 import { lookupProjectRelease, PORTAL_REPO } from './project_release.js'
 import { audit, dataPath, lastAudit, readJson, writeJson } from './store.js'
 import { base32, constantEquals, hashPassword, matchingTotpStep, randomToken, strongPassword, verifyPassword, verifyTotp } from './security.js'
@@ -26,7 +26,7 @@ import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePo
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 
-const VERSION = '2.0.63'
+const VERSION = '2.0.65'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -508,6 +508,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return fail(res, 422, error.message)
         }
       }
+      if (path === '/api/updates/targets' && req.method === 'GET') return json(res, 200, updateTargets(VERSION, PORTAL_REPO))
       if (path === '/api/updates' && req.method === 'GET') return json(res, 200, updateInfo(VERSION))
       if (path === '/api/updates/availability' && req.method === 'GET') {
         if (!limit(ip, 'update-availability', 180)) return fail(res, 429, 'Muitas consultas')

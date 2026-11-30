@@ -26,10 +26,23 @@ test('atualização usa sessão, CSRF e repositório, sem senha repetida', async
   }
   try {
     assert.equal((await call('/api/updates')).code, 401)
+    assert.equal((await call('/api/updates/targets')).code, 401)
     const login = await call('/api/login', 'POST', { password, otp: totp(secret) })
     assert.equal(login.code, 200)
     const cookie = login.cookies.find(c => c.startsWith('als_session=')).split(';')[0]
     const csrf = login.body.csrf
+    fs.writeFileSync(path.join(dir, 'project-update-status.json'), JSON.stringify({project:'iguatamaonline',operationId:'site-op',stage:'complete',updatedAt:'2026-11-27T00:00:00Z',version:'1.0.161'}))
+    const catalog = await call('/api/updates/targets', 'GET', undefined, cookie)
+    assert.equal(catalog.code, 200)
+    assert.equal(catalog.body.schema, 1)
+    assert.equal(catalog.body.maxUploadBytes, 33554432)
+    assert.deepEqual(catalog.body.targets.map(t => t.id), ['al-sistemas-vps', 'iguatamaonline'])
+    assert.equal(catalog.body.targets[1].status.operationId, 'site-op')
+    assert.equal(catalog.body.targets[1].status.stage, 'completed')
+    assert.equal(catalog.body.targets[1].status.terminal, true)
+    assert.equal(catalog.body.targets[0].routes.upload, '/api/updates/upload')
+    assert.equal(calls.length, 0)
+
     assert.equal((await call('/api/updates/apply', 'POST', { password, otp: totp(secret) }, cookie)).code, 403)
     assert.equal((await call('/api/updates/configure', 'POST', { repo: '../../admin' }, cookie, csrf)).code, 400)
     const info = await call('/api/updates', 'GET', undefined, cookie)

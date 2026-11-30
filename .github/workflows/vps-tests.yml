@@ -4,6 +4,7 @@ on:
     paths:
       - 'vps/**'
       - 'instalar.sh'
+      - 'atualizar-vps.sh'
       - 'inicio-termux.sh'
       - 'bootstrap-vps.sh'
       - 'tutorial-instalacao.html'
@@ -15,6 +16,7 @@ on:
     paths:
       - 'vps/**'
       - 'instalar.sh'
+      - 'atualizar-vps.sh'
       - 'inicio-termux.sh'
       - 'bootstrap-vps.sh'
       - 'tutorial-instalacao.html'
@@ -39,9 +41,11 @@ jobs:
         run: cd vps && npm test
       - name: Ensure GPG for encrypted-backup tests
         run: command -v gpg || (sudo apt-get update && sudo apt-get install -y gnupg)
+      - name: Ensure PHP CLI for migration contract tests
+        run: command -v php || (sudo apt-get update && sudo apt-get install -y php-cli)
       - name: Python helper unit tests
         run: python3 -m unittest discover -s vps/tests -p 'test_*.py' -v
       - name: Bash syntax
-        run: bash -n instalar.sh inicio-termux.sh bootstrap-vps.sh
+        run: bash -n instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh
       - name: Tutorial integrity
         run: cmp tutorial-instalacao.html vps/public/tutorial-instalacao.html
