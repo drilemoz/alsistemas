@@ -26,7 +26,7 @@ import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePo
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 
-const VERSION = '2.0.65'
+const VERSION = '2.0.68'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -164,7 +164,7 @@ function acceptedOrigin(req) {
 }
 function serveUi(req, res) {
   const pathname = new URL(req.url, 'http://localhost').pathname
-  const paths = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/integrations.js': ['integrations.js', 'text/javascript; charset=utf-8'], '/domains.js': ['domains.js', 'text/javascript; charset=utf-8'], '/hosting.js': ['hosting.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/tutorial-instalacao.html': ['tutorial-instalacao.html', 'text/html; charset=utf-8'] }
+  const paths = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/terminal-screen.js': ['terminal-screen.js','text/javascript; charset=utf-8'], '/integrations.js': ['integrations.js', 'text/javascript; charset=utf-8'], '/domains.js': ['domains.js', 'text/javascript; charset=utf-8'], '/hosting.js': ['hosting.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/tutorial-instalacao.html': ['tutorial-instalacao.html', 'text/html; charset=utf-8'] }
   Object.assign(paths, { '/maintenance-worker.js':['maintenance-worker.js','text/javascript; charset=utf-8'], '/maintenance-offline.html':['maintenance-offline.html','text/html; charset=utf-8'], '/maintenance-offline.js':['maintenance-offline.js','text/javascript; charset=utf-8'], '/maintenance-offline.css':['maintenance-offline.css','text/css; charset=utf-8'] })
   const asset = paths[pathname]
   if (!asset) return fail(res, 404, 'Não encontrado')
@@ -337,11 +337,12 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           if(!limit(ip,'terminal-open',12)) return fail(res,429,'Muitas aberturas de terminal.')
           return json(res,200,await terminal.open(sess.key,sess.expires))
         }
-        const match=/^\/api\/terminal\/([a-f0-9]{48})\/(poll|input|close)$/.exec(path)
+        const match=/^\/api\/terminal\/([a-f0-9]{48})\/(poll|input|resize|close)$/.exec(path)
         if(!match) return fail(res,404,'Rota de terminal inválida.')
         const [,id,op]=match
         if(op==='poll'&&Object.keys(input).length===1) return json(res,200,terminal.poll(sess.key,id,input.cursor))
         if(op==='input'&&Object.keys(input).length===1) return json(res,200,terminal.input(sess.key,id,input.value))
+        if(op==='resize'&&Object.keys(input).length===2) return json(res,200,terminal.resize(sess.key,id,input.cols,input.rows))
         if(op==='close'&&!Object.keys(input).length) return json(res,200,terminal.close(sess.key,id))
         return fail(res,400,'Parâmetros inválidos.')
       }
@@ -861,10 +862,10 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if (repair ? req.method !== 'POST' : req.method !== 'GET') return fail(res,405,'Método não permitido.')
         const params = new URL(req.url,'http://localhost').searchParams
         const group = params.get('group') || 'all'
-        if ([...params.keys()].some(k=>k!=='group') || !['all','files','services','web','database','host','deploy'].includes(group)) return fail(res,400,'Consulta inválida.')
+        if ([...params.keys()].some(k=>k!=='group') || !['all','files','services','web','database','host','deploy','health'].includes(group)) return fail(res,400,'Consulta inválida.')
         const input = repair ? await body(req) : {}
         const operation = input.repair ?? 'deploy-timer'
-        if (repair && (Object.keys(input).some(k=>k!=='repair') || !['deploy-timer','nginx-start','php-start','mariadb-start','terminal-start','deploy-control-permissions','deploy-backup-permissions'].includes(operation) || (operation.startsWith('deploy-') && name!=='iguatamaonline'))) return fail(res,400,'Reparo inválido.')
+        if (repair && (Object.keys(input).some(k=>k!=='repair') || !['deploy-timer','nginx-start','php-start','mariadb-start','terminal-start','inbox-start','nginx-reload','php-reload','deploy-control-permissions','deploy-backup-permissions'].includes(operation) || (operation.startsWith('deploy-') && name!=='iguatamaonline'))) return fail(res,400,'Reparo inválido.')
         try {
           const task = repair ? {action:'project_diagnostic_repair',name,repair:operation} : {action:'project_diagnostics',name,group}
           const result = await taskRunner(task)

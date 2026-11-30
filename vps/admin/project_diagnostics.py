@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from project_maintenance import PROJECT_ROOT, schema_diagnostics
 
-GROUPS = ('all', 'files', 'services', 'web', 'database', 'host', 'deploy')
+GROUPS = ('all', 'files', 'services', 'web', 'database', 'host', 'deploy', 'health')
 
 @contextmanager
 def parent_fd(root, rel):
@@ -45,6 +45,7 @@ def redact(s):
 
 def collect(root, runner=subprocess.run, group='all'):
     if group not in GROUPS: raise ValueError('Consulta desconhecida')
+    if group == 'health': return collect_health(root, runner)
     results = []
     def add(label, code, output):
         results.append(dict(label=label, code=code, output=output))
@@ -171,8 +172,54 @@ REPAIRS = {
     'php-start': ('php8.3-fpm.service', ('/usr/sbin/php-fpm8.3','-t')),
     'mariadb-start': ('mariadb.service', None),
     'terminal-start': ('alsistemas-terminal.socket', None),
+    'inbox-start': ('alsistemas-inbox.path', None),
+    'nginx-reload': ('nginx.service', ('/usr/sbin/nginx','-t')),
+    'php-reload': ('php8.3-fpm.service', ('/usr/sbin/php-fpm8.3','-t')),
 }
 REPAIR_IDS = ('deploy-timer', *REPAIRS, 'deploy-control-permissions', 'deploy-backup-permissions')
+
+
+def collect_health(root, runner=subprocess.run):
+    """Quick bounded probes; recommendations are advisory, never executed here."""
+    checks, suggestions = [], []
+    env = {'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C','LC_ALL':'C'}
+    def add(label, code, output):
+        checks.append(dict(label=label, code=code, output=output))
+    for label, path in [('Disco do sistema', Path('/')), ('Disco do projeto', root)]:
+        try:
+            fs = os.statvfs(path)
+            for suffix, total, available in [('espaço', fs.f_blocks, fs.f_bavail), ('inodes', fs.f_files, fs.f_favail)]:
+                if total <= 0:
+                    add(label+' · '+suffix, 2, 'Contador indisponível neste sistema de arquivos.')
+                    continue
+                percent = max(0, min(100, (total-available)*100/total))
+                add(label+' · '+suffix, int(percent >= 90), f'{percent:.1f}% utilizado ou reservado; alerta a partir de 90%.')
+        except OSError:
+            add(label, 2, 'Não foi possível consultar o sistema de arquivos.')
+    targets = [(key, unit, validation) for key, (unit, validation) in REPAIRS.items() if key.endswith('-start')]
+    def probe(target):
+        key, unit, validation = target
+        result = {'label':unit, 'code':2, 'output':'Estado indisponível.'}
+        suggestion = None
+        try:
+            p = runner(['/bin/systemctl','show',unit,'-p','LoadState,ActiveState,SubState,UnitFileState,Result'], capture_output=True,text=True,timeout=5,env=env)
+            if p.returncode: return result, suggestion
+            state = dict(line.split('=',1) for line in p.stdout.splitlines() if '=' in line)
+            load, active, sub, enabled, outcome = (state.get(k,'') for k in ('LoadState','ActiveState','SubState','UnitFileState','Result'))
+            # Only emit fixed property names; no logs or arbitrary configuration.
+            vals = [v if re.fullmatch(r'[a-zA-Z0-9_-]{1,48}',v) else 'desconhecido' for v in (load,active,sub,enabled,outcome)]
+            result['output'] = ' / '.join(f'{k}: {v}' for k,v in zip(('instalação','estado','subestado','habilitação','resultado'),vals))
+            usable = load=='loaded' and not enabled.startswith('masked')
+            result['code'] = 0 if usable and active=='active' else 1
+            if usable and active in ('inactive','failed'):
+                suggestion = {'repair':key,'reason':unit+' está '+('parado' if active=='inactive' else 'em falha')+'. O reparo faz nova verificação antes de agir.'}
+        except (OSError, subprocess.TimeoutExpired): pass
+        return result, suggestion
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for check, suggestion in pool.map(probe, targets):
+            checks.append(check)
+            if suggestion: suggestions.append(suggestion)
+    return {'ok':True,'project':root.name,'group':'health','checks':checks,'suggestions':suggestions}
 
 
 def repair_project(root, repair, runner=subprocess.run):
@@ -191,19 +238,32 @@ def repair_project(root, repair, runner=subprocess.run):
         return runner(args,capture_output=True,text=True,timeout=timeout,
                       env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C','LC_ALL':'C'})
     def state():
-        p=call(['/bin/systemctl','show',unit,'-p','LoadState,ActiveState,UnitFileState,SubState'])
+        p=call(['/bin/systemctl','show',unit,'-p','LoadState,ActiveState,UnitFileState,SubState,CanReload'])
         if p.returncode: raise ValueError('Não foi possível consultar '+unit+': '+redact(p.stderr or '')[:250])
         return dict(line.split('=',1) for line in p.stdout.splitlines() if '=' in line)
     before=state()
     if before.get('LoadState')!='loaded' or before.get('UnitFileState','').startswith('masked'):
         raise ValueError('Serviço não instalado ou mascarado: '+unit)
-    if before.get('ActiveState')=='active':
+    reload = repair.endswith('-reload')
+    if reload and (before.get('ActiveState')!='active' or before.get('CanReload')!='yes'):
+        raise ValueError('Recarga disponível somente para serviço ativo que aceita reload.')
+    if not reload and before.get('ActiveState')=='active':
         return {'ok':True,'changed':False,'message':unit+' já está ativo. Nenhuma alteração realizada.','before':before,'after':before}
-    if before.get('ActiveState') not in ('inactive','failed'):
+    if not reload and before.get('ActiveState') not in ('inactive','failed'):
         raise ValueError('Serviço em transição ou estado desconhecido. Consulte novamente.')
     if validation:
         p=call(list(validation),8)
-        if p.returncode: raise ValueError('Configuração inválida; serviço não iniciado: '+redact((p.stderr or '')+(p.stdout or ''))[:500])
+        if p.returncode: raise ValueError('Configuração inválida; nenhuma operação solicitada: '+redact((p.stderr or '')+(p.stdout or ''))[:500])
+    if reload:
+        # Reconsultar estado após validar; não iniciar um serviço que parou durante a validação.
+        current=state()
+        if current.get('LoadState')!='loaded' or current.get('ActiveState')!='active' or current.get('CanReload')!='yes' or current.get('UnitFileState','').startswith('masked'):
+            raise ValueError('Estado do serviço mudou durante a validação. Consulte novamente.')
+        p=call(['/bin/systemctl','--no-block','reload',unit],8)
+        if p.returncode: raise ValueError('Systemd recusou a recarga: '+redact(p.stderr or '')[:300])
+        # A aceitação do job não prova que a recarga terminou com sucesso.
+        return {'ok':True,'changed':True,'submitted':True,'before':before,'after':state(),
+                'message':unit+': recarga solicitada; consulte o estado e os eventos do serviço.'}
     p=call(['/bin/systemctl','--no-block','start',unit],8)
     if p.returncode: raise ValueError('Systemd recusou a inicialização: '+redact(p.stderr or '')[:300])
     after=state()

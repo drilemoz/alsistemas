@@ -43,5 +43,5 @@ test('terminal global, protected by HTTPS, isolated service and no sudo expansio
   assert.equal((h.match(/data-tab="terminal"/g)||[]).length,2)
   assert.match(u,/DynamicUser=yes/);assert.match(u,/NoNewPrivileges=yes/);assert.match(u,/ProtectSystem=strict/);assert.match(u,/InaccessiblePaths=.*\/var\/lib\/alsistemas/)
   assert.match(socket,/SocketMode=0600/);assert.match(socket,/Accept=yes/)
-  assert.match(read('../public/app.js'),/out.textContent=terminalText/)
+  assert.match(read('../public/terminal-screen.js'),/document.createTextNode/);assert.doesNotMatch(read('../public/terminal-screen.js'),/innerHTML|insertAdjacentHTML/)
 })

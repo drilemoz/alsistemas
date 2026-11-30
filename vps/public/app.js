@@ -1910,6 +1910,15 @@ async function runDiagnosticCenter() {
   const lines = ['AL Sistemas · ' + name, new Date().toLocaleString('pt-BR'), 'Consulta: ' + group]
   const data = result[0].value
   const checks = data?.checks || []
+  if (group === 'health' && data) {
+    const suggestions = Array.isArray(data.suggestions) ? data.suggestions : []
+    lines.push('', 'Sugestões (nenhuma ação automática):')
+    for (const item of suggestions) {
+      const option = [...$('diagnostic-center-repair-kind').options].find(o => !o.disabled && o.value === item.repair)
+      if (option) lines.push(option.textContent + ' — ' + item.reason)
+    }
+    if (!suggestions.length) lines.push('Nenhum reparo de serviço sugerido. Revise os indicadores de recursos e estados desconhecidos.')
+  }
   for (const check of checks) lines.push('', '['+check.code+'] '+check.label, check.output)
   if (result[0].status === 'rejected') lines.push('', 'Diagnóstico indisponível: '+result[0].reason.message)
   const labels = ['','Visão geral','Histórico','Logs do projeto']
@@ -1934,7 +1943,7 @@ $('diagnostic-center-download').addEventListener('click',()=>{
 $('diagnostic-center-repair').addEventListener('click',async()=>{
   const name=diagnosticProject, kind=$('diagnostic-center-repair-kind'), repair=kind.value
   if (!name) return
-  if (!await confirmAction(kind.selectedOptions[0].textContent+'? '+(repair.endsWith('-permissions') ? 'Ajusta somente as permissões de controle ou backup aprovadas. Não apaga locks nem altera conteúdo.' : 'A operação pode afetar serviços compartilhados pela VPS. Não modifica arquivos do site.'),'Executar reparo') || name!==diagnosticProject) return
+  if (!await confirmAction(kind.selectedOptions[0].textContent+'? '+(repair.endsWith('-permissions') ? 'Ajusta somente as permissões de controle ou backup aprovadas. Não apaga locks nem altera conteúdo.' : repair === 'inbox-start' ? 'Pode processar atualizações pendentes na caixa de entrada. Confira os pacotes antes de prosseguir.' : repair.endsWith('-reload') ? 'Aplica a configuração validada de um serviço compartilhado. Pode afetar todos os sites.' : 'A operação pode afetar serviços compartilhados pela VPS. Não modifica arquivos do site.'),'Executar reparo') || name!==diagnosticProject) return
   const button=$('diagnostic-center-repair');button.disabled=true
   $('diagnostic-center-run').disabled=true
   try {
@@ -3598,50 +3607,54 @@ async function openUploadLimits(item) {
 
 $('upload-limits-close').addEventListener('click',()=> $('upload-limits-dialog').close())
 
-// Bash real, com transporte HTTP autenticado e renderização exclusivamente textual.
+// Bash real, transporte HTTP autenticado e emulador ANSI local.
 let terminalId='', terminalCursor=0, terminalGeneration=0, terminalTimer=null, terminalBusy=false
-let terminalLast='', terminalText='', terminalEscape=''
+let terminalPollGeneration=-1, terminalPollFailures=0
+let terminalLast='', terminalScreen=new ALTerminalScreen(), terminalQueue=null, terminalCtrl=false
 function terminalStatus(message){$('terminal-status').textContent=message}
+function terminalFeedback(message){$('terminal-feedback').textContent=message}
+function terminalStopInput(){terminalQueue?.close();terminalQueue=null;terminalSetCtrl(false)}
 function terminalControls(active){
   $('terminal-open').disabled=active||terminalBusy
-  for(const id of ['terminal-close','terminal-input','terminal-send','terminal-interrupt','terminal-eof']) $(id).disabled=!active||terminalBusy
+  for(const id of ['terminal-close','terminal-input','terminal-send','terminal-interrupt','terminal-eof','terminal-live','terminal-ctrl','terminal-history']) $(id).disabled=!active||terminalBusy
+  for(const key of document.querySelectorAll('[data-terminal-key]')) key.disabled=!active||terminalBusy
 }
+function terminalSetCtrl(active){terminalCtrl=active;$('terminal-ctrl').setAttribute('aria-pressed',String(active))}
 function resetTerminalView(){
-  terminalGeneration++;clearTimeout(terminalTimer);terminalId='';terminalCursor=0;terminalBusy=false;terminalLast='';terminalText='';terminalEscape='';$('terminal-output').textContent='';$('terminal-input').value='';terminalControls(false);terminalStatus('Desconectado')
+  terminalGeneration++;clearTimeout(terminalTimer);terminalId='';terminalCursor=0;terminalBusy=false;terminalLast='';terminalScreen.reset();terminalStopInput();terminalFeedback('');$('terminal-output').replaceChildren();$('terminal-input').value='';$('terminal-live').value='';$('terminal-size').textContent='';terminalControls(false);terminalStatus('Desconectado')
 }
-function terminalAppend(raw){
-  // Descartar sequências ANSI, incluindo OSC (clipboard/título), mesmo divididas entre respostas.
-  let clean=''
-  for(const c of raw){
-    if(terminalEscape==='esc'){terminalEscape=c==='['?'csi':c===']'||c==='P'||c==='_'||c==='^'?'str':'';continue}
-    if(terminalEscape==='csi'){if(c>='@'&&c<='~')terminalEscape='';continue}
-    if(terminalEscape==='str'){if(c==='\x07')terminalEscape='';else if(c==='\x1b')terminalEscape='str-esc';continue}
-    if(terminalEscape==='str-esc'){terminalEscape=c==='\\'?'':'str';continue}
-    if(c==='\x1b'){terminalEscape='esc';continue}
-    if(c==='\r')continue
-    if(c==='\b'){if(clean&&!clean.endsWith('\n'))clean=clean.slice(0,-1);continue}
-    if(c==='\n'||c==='\t'||c>=' '&&c!=='\x7f'&&!(c>='\x80'&&c<='\x9f'))clean+=c
-  }
-  terminalText=(terminalText+clean).slice(-262144)
-  const out=$('terminal-output'), atBottom=out.scrollHeight-out.scrollTop-out.clientHeight<50
-  out.textContent=terminalText
-  if(atBottom)out.scrollTop=out.scrollHeight
-}
+function terminalAppend(raw){if(raw){terminalScreen.write(raw);terminalScreen.render($('terminal-output'))}}
 async function terminalPoll(generation){
-  if(generation!==terminalGeneration||!terminalId||!csrf)return
+  if(generation!==terminalGeneration||!terminalId||!csrf||terminalBusy||terminalPollGeneration===generation)return
+  terminalPollGeneration=generation
   try{
     const data=await api(`/api/terminal/${terminalId}/poll`,'POST',{cursor:terminalCursor},{timeoutMs:5000})
     if(generation!==terminalGeneration)return
-    if(data.truncated){terminalEscape='';terminalAppend('\n[Saída anterior truncada]\n')}
+    if(data.truncated){terminalScreen.reset();terminalAppend('[Saída anterior truncada]\r\n')}
     terminalAppend(data.output||'');terminalCursor=data.cursor
-    if(data.closed){terminalId='';terminalControls(false);terminalStatus(data.reason||'Encerrado');return}
-    terminalStatus('Conectado · Bash isolado')
+    if(data.closed){terminalId='';terminalStopInput();terminalControls(false);terminalStatus(data.reason||'Encerrado');return}
+    terminalStatus(terminalPollFailures?'Conexão restabelecida · Bash isolado':'Conectado · Bash isolado')
+    terminalPollFailures=0
   }catch(e){
     if(generation!==terminalGeneration)return
-    if([401,403,404,410].includes(e.httpStatus)){terminalId='';terminalControls(false);terminalStatus(e.message);return}
+    if([401,403,404,410].includes(e.httpStatus)){terminalId='';terminalStopInput();terminalControls(false);terminalStatus(e.message);return}
+    terminalPollFailures=Math.min(4,terminalPollFailures+1)
     terminalStatus('Conexão temporariamente indisponível. Tentando novamente…')
-  }
-  if(generation===terminalGeneration&&terminalId)terminalTimer=setTimeout(()=>terminalPoll(generation),document.hidden||currentAppRoute!=='terminal'?2500:700)
+  }finally{if(terminalPollGeneration===generation)terminalPollGeneration=-1}
+  if(generation===terminalGeneration&&terminalId)terminalTimer=setTimeout(()=>terminalPoll(generation),Math.max(document.hidden||currentAppRoute!=='terminal'?2500:300,terminalPollFailures?500*2**terminalPollFailures:0))
+}
+function terminalWake(){
+  if(document.hidden||!terminalId||terminalBusy||terminalPollGeneration===terminalGeneration)return
+  clearTimeout(terminalTimer);void terminalPoll(terminalGeneration)
+}
+document.addEventListener('visibilitychange',terminalWake)
+window.addEventListener('online',terminalWake)
+function terminalDimensions(){
+  const out=$('terminal-output'),css=getComputedStyle(out),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+  ctx.font=`${css.fontSize} ${css.fontFamily}`
+  const width=out.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)-4
+  const height=out.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom)
+  return {cols:Math.max(20,Math.min(160,Math.floor(width/ctx.measureText('M').width))),rows:Math.max(10,Math.min(60,Math.floor(height/parseFloat(css.lineHeight))))}
 }
 $('terminal-open').addEventListener('click',async()=>{
   if(terminalBusy||terminalId)return
@@ -3651,27 +3664,48 @@ $('terminal-open').addEventListener('click',async()=>{
   try{
     const data=await api('/api/terminal/open','POST',{confirm:'ABRIR'},{timeoutMs:6000})
     if(g!==terminalGeneration)return
-    terminalId=data.id;terminalCursor=0;terminalText='';terminalEscape='';$('terminal-output').textContent='';terminalBusy=false;terminalControls(true);terminalStatus('Conectado · Bash isolado');void terminalPoll(g)
-  }catch(e){if(g===terminalGeneration){terminalBusy=false;terminalControls(false);terminalStatus(e.message)}}
+    terminalId=data.id;terminalCursor=0;terminalPollFailures=0;terminalStopInput();terminalFeedback(data.resumed?'Sessão existente retomada.':'');
+    terminalQueue=new ALTerminalInputQueue(value=>api(`/api/terminal/${data.id}/input`,'POST',{value},{timeoutMs:5000}),message=>{if(g===terminalGeneration&&terminalId===data.id)terminalFeedback(message)})
+    let cols=data.cols||100,rows=data.rows||30
+    if(!data.resumed){try{const size=terminalDimensions();await api(`/api/terminal/${terminalId}/resize`,'POST',size,{timeoutMs:5000});cols=size.cols;rows=size.rows}catch{ /* fallback: dimensões do PTY original */ }}
+    if(g!==terminalGeneration)return
+    terminalScreen=new ALTerminalScreen(cols,rows);terminalScreen.render($('terminal-output'));$('terminal-size').textContent=`${cols} colunas × ${rows} linhas · tamanho definido ao conectar`
+    terminalBusy=false;terminalControls(true);terminalStatus(data.resumed?'Sessão retomada · Bash isolado':'Conectado · Bash isolado');void terminalPoll(g)
+  }catch(e){if(g===terminalGeneration){terminalBusy=false;terminalControls(!!terminalId);terminalStatus(e.message)}}
 })
-async function terminalSend(value){
-  if(!terminalId||terminalBusy)return false
-  const g=terminalGeneration
-  try{await api(`/api/terminal/${terminalId}/input`,'POST',{value},{timeoutMs:5000});return g===terminalGeneration}
-  catch(e){if(g===terminalGeneration)terminalStatus(e.message);return false}
+function terminalSend(value){
+  if(!terminalId||terminalBusy||!terminalQueue||!value)return Promise.resolve(false)
+  if(value==='\x03')terminalSetCtrl(false)
+  return terminalQueue.push(value)
 }
-$('terminal-form').addEventListener('submit',async e=>{e.preventDefault();const field=$('terminal-input'), value=field.value;if(await terminalSend(value+'\n')){terminalLast=value;if(field.value===value)field.value=''}})
-$('terminal-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('terminal-form').requestSubmit()}else if(e.ctrlKey&&e.key==='c'&&e.target.selectionStart===e.target.selectionEnd){e.preventDefault();void terminalSend('\x03')}})
+function terminalLiveText(value){if(!value)return;let text=value;if(terminalCtrl){terminalSetCtrl(false);if(/^[a-z]$/i.test(text))text=String.fromCharCode(text.toUpperCase().charCodeAt(0)-64)}void terminalSend(text)}
+function terminalKeydown(e){
+  if(e.isComposing||e.key==='Process'||!terminalId)return
+  if(e.ctrlKey&&!e.altKey&&!e.metaKey&&/^[a-z]$/i.test(e.key)){if(e.key.toLowerCase()==='c'&&(e.currentTarget.id==='terminal-output'?window.getSelection()?.toString():e.target.selectionStart!==e.target.selectionEnd))return;if(e.key.toLowerCase()==='v')return;e.preventDefault();void terminalSend(String.fromCharCode(e.key.toUpperCase().charCodeAt(0)-64));return}
+  const value=terminalScreen.key(e.key)
+  if(value){e.preventDefault();void terminalSend(value)}else if(e.currentTarget.id==='terminal-output'&&e.key.length===1&&!e.metaKey&&!e.altKey&&!e.ctrlKey){e.preventDefault();terminalLiveText(e.key)}
+}
+$('terminal-form').addEventListener('submit',async e=>{e.preventDefault();const field=$('terminal-input'),value=field.value;if(await terminalSend(value+'\n')){terminalLast=value;if(field.value===value)field.value=''}})
+$('terminal-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('terminal-form').requestSubmit()}else if(e.ctrlKey&&e.key.toLowerCase()==='c'&&e.target.selectionStart===e.target.selectionEnd){e.preventDefault();void terminalSend('\x03')}})
+$('terminal-output').addEventListener('keydown',terminalKeydown)
+const live=$('terminal-live');live.addEventListener('keydown',terminalKeydown)
+function terminalFlushLive(){const value=live.value;live.value='';terminalLiveText(value)}
+live.addEventListener('paste',e=>{e.preventDefault();const text=e.clipboardData?.getData('text/plain')||'';if(text)void terminalSend(terminalScreen.pasteMode?'\x1b[200~'+text+'\x1b[201~':text)})
+live.addEventListener('input',e=>{if(!e.isComposing)terminalFlushLive()});live.addEventListener('compositionend',terminalFlushLive)
+live.addEventListener('beforeinput',e=>{if(e.inputType==='deleteContentBackward'&&!live.value&&!e.isComposing){e.preventDefault();void terminalSend('\x7f')}})
+for(const el of document.querySelectorAll('[data-terminal-key]')){el.addEventListener('click',()=>void terminalSend(terminalScreen.key(el.dataset.terminalKey)))}
+$('terminal-ctrl').addEventListener('click',()=>{terminalSetCtrl(!terminalCtrl);live.focus()})
 $('terminal-interrupt').addEventListener('click',()=>void terminalSend('\x03'))
 $('terminal-eof').addEventListener('click',()=>void terminalSend('\x04'))
 $('terminal-history').addEventListener('click',()=>{$('terminal-input').value=terminalLast;$('terminal-input').focus()})
-$('terminal-clear').addEventListener('click',()=>{terminalText='';$('terminal-output').textContent=''})
+$('terminal-clear').addEventListener('click',()=>{if(terminalId){terminalScreen.history=[];terminalScreen.render($('terminal-output'));void terminalSend('\x0c')}else{terminalScreen.reset();$('terminal-output').replaceChildren()}})
 $('terminal-close').addEventListener('click',async()=>{
   if(!terminalId||terminalBusy)return
-  const g=terminalGeneration;terminalBusy=true;terminalControls(false)
-  try{await api(`/api/terminal/${terminalId}/close`,'POST',{}, {timeoutMs:5000});if(g===terminalGeneration){terminalId='';clearTimeout(terminalTimer);terminalGeneration++;terminalStatus('Encerrado')}}catch(e){if(g===terminalGeneration)terminalStatus(e.message)}finally{terminalBusy=false;terminalControls(!!terminalId)}
+  const g=terminalGeneration;terminalBusy=true;terminalControls(false);terminalQueue?.cancelWaiting()
+  try{await api(`/api/terminal/${terminalId}/close`,'POST',{}, {timeoutMs:5000});if(g===terminalGeneration){terminalId='';terminalStopInput();clearTimeout(terminalTimer);terminalGeneration++;terminalStatus('Encerrado')}}catch(e){if(g===terminalGeneration)terminalStatus(e.message)}finally{if(!terminalId||g===terminalGeneration){terminalBusy=false;terminalControls(!!terminalId);if(terminalId&&terminalPollGeneration!==g){clearTimeout(terminalTimer);void terminalPoll(g)}}}
 })
-$('terminal-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(terminalText);terminalStatus('Saída copiada')}catch(e){terminalStatus('Não foi possível copiar: '+e.message)}})
-$('terminal-download').addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([terminalText],{type:'text/plain;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`terminal-vps-${new Date().toISOString().slice(0,10)}.txt`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})
-
+$('terminal-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(terminalScreen.text());terminalStatus('Saída copiada')}catch(e){terminalStatus('Não foi possível copiar: '+e.message)}})
+$('terminal-download').addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([terminalScreen.text()],{type:'text/plain;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`terminal-vps-${new Date().toISOString().slice(0,10)}.txt`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})
 $('terminal-preset').addEventListener('change',e=>{if(e.target.value){$('terminal-input').value=e.target.value;e.target.value='';if(terminalId)$('terminal-input').focus()}})
+terminalControls(false)
+

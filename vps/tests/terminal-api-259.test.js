@@ -33,6 +33,11 @@ test('API terminal exige sessão, origem, CSRF e confirmação; fecha no logout'
   assert.equal((await post(route+'/poll',{cursor:0},cookie,csrf)).body.output,'hello')
   assert.equal((await post(route+'/input',{value:'id\n'},cookie,csrf)).status,200)
   assert.deepEqual(socket.written,['id\n'])
+  assert.equal((await post(route+'/resize',{cols:10,rows:30},cookie,csrf)).status,400)
+  assert.equal((await post(route+'/resize',{cols:40,rows:20},cookie)).status,403)
+  assert.equal((await post(route+'/resize',{cols:40,rows:20},cookie,csrf)).status,200)
+  assert.deepEqual(socket.written[1],Buffer.from([255,0,40,0,20]))
+  const resumed=await post('/api/terminal/open',{confirm:'ABRIR'},cookie,csrf);assert.equal(resumed.body.cols,40);assert.equal(resumed.body.rows,20)
   assert.equal((await post('/api/logout',{},cookie,csrf)).status,200);assert.equal(socket.destroyed,true)
   assert.equal((await post(route+'/poll',{cursor:0},cookie,csrf)).status,401)
  }finally{await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true})}

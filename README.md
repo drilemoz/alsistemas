@@ -1,3 +1,24 @@
+## 2.0.68 — Saúde rápida e novos reparos assistidos
+
+- Consulta de saúde com indicadores de disco/inodes e estado de cinco unidades, com sugestões explícitas de reparo sem execução automática.
+- Recarga de Nginx e PHP 8.3-FPM após validação da configuração e nova consulta de estado; sem solicitar reinício.
+- Recuperação do monitor da caixa de entrada (`alsistemas-inbox.path`), com aviso sobre pacotes pendentes.
+- API, executor e interface com lista fixa de ações; aceitação de job não equivale à conclusão. Consulte [diagnósticos 2.0.68](vps/docs/DIAGNOSTICOS-2.0.68.md).
+
+## 2.0.67 — Estabilidade do Ctrl+C e sessões
+
+- Ctrl+C tem prioridade na fila do navegador: descarta entradas não enviadas, aguarda apenas a requisição em andamento e envia o byte ao PTY; não força sinais a processos em modo raw.
+- Falhas de envio não provocam repetição automática de comandos. A fila pendente é descartada e a mensagem de entrega não confirmada permanece separada do estado de conexão.
+- Aberturas concorrentes aguardam o mesmo socket; sessão revogada durante a conexão é recusada. Encerramento limpa a fila e finaliza/recolhe o Bash filho.
+- Polling com espera progressiva em falhas e retomada ao voltar à página ou à rede, sem abrir novo Bash automaticamente. Limites, autenticação e isolamento preservados. Consulte [terminal 2.0.67](vps/docs/TERMINAL-2.0.67.md).
+
+## 2.0.66 — Terminal ANSI e teclado interativo
+
+- Emulador ANSI/VT local, sem CDN, com cores 16/256/RGB, cursor, histórico limitado, tela alternativa e operações básicas de edição de tela.
+- PTY `xterm-256color`, dimensões calculadas na abertura, teclado direto, teclas especiais e Ctrl de um toque; comandos tradicionais e exportação TXT preservados.
+- API de resize autenticada, protocolo privado de controle, limites de entrada e envio sequencial. Permissões e isolamento do serviço inalterados.
+- Compatibilidade parcial com programas de tela cheia; não é um emulador xterm completo. Consulte [limites e validação](vps/docs/TERMINAL-2.0.66.md). Nenhuma ação na EC2.
+
 ## 2.0.65 — Contrato de migração independente da revisão
 
 - Novo contrato opcional `self-contained-v1` no manifesto v2 do IguatamaOnline: o próprio pacote carrega as dependências de migração e fornece as rotinas de revisão, migração e verificação estrutural. O caminho legado permanece compatível.
