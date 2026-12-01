@@ -1,3 +1,11 @@
+## 2.0.78 — Inventário MariaDB e diagnóstico de desempenho
+
+- Inventário sob demanda em Serviços → MariaDB, com até 100 bancos de aplicação e 200 maiores tabelas, motores, linhas estimadas, dados e índices.
+- Indicadores globais de conexões, threads, consultas lentas e buffer pool; alerta indicativo a partir de 80% do limite de conexões.
+- API GET `/api/database/inventory`, autenticada, sem SQL livre, com cache de 10 segundos e limite de 20 consultas por IP em 15 minutos.
+- Consultas fixas via socket local, sem credenciais do projeto, usando o helper existente; sem leitura de registros ou alterações persistentes no banco. Falhas parciais são identificadas sem expor stderr.
+- Consulte [MariaDB 2.0.78](vps/docs/MARIADB-2.0.78.md).
+
 ## 2.0.77 — Gerenciador de arquivos
 
 - Busca por nome na pasta atual, antes da paginação, com filtro de tipo e ordenação por nome, modificação ou tamanho; pastas aparecem primeiro.

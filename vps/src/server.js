@@ -27,7 +27,7 @@ import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePo
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 
-const VERSION = '2.0.77'
+const VERSION = '2.0.78'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -179,7 +179,7 @@ function runTask(task) {
     const proc = spawn('/usr/bin/sudo', ['-n', '/usr/local/libexec/alsistemas-helper'], { stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true })
     const killSubprocessGroup = () => { try { process.kill(-proc.pid, 'SIGKILL') } catch { try { proc.kill('SIGKILL') } catch { /* sem permissão para sinalizar */ } } }
     let output = ''; let error = ''; let overflow = false
-    const outputLimit = ['project_file_explorer','project_diagnostics'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
+    const outputLimit = ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
     let outputBytes = 0, errorBytes = 0
     const deadline = task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
@@ -236,6 +236,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
     try { return await executeTask(task) }
     finally { if (task.action !== 'schedule_host_reboot') activeTasks-- }
   }
+  const readDatabase = createReadCache(() => taskRunner({action:'database_inventory'}), 10000)
   const hostingProvider = { ...spaceshipOptions, panelHost }
   const hosting = hostingWorkflow({runner:taskRunner, provider:hostingProvider, diagnosticOptions, catalog:hostingCatalog, note:audit, retryDelay})
   const terminal = createTerminalManager({...terminalOptions,isSessionActive:key=>!!activeSessions()[key],audit})
@@ -641,6 +642,13 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
       if (path === '/api/services/inventory' && req.method === 'GET') {
         if (!limit(ip,'services-inventory',120)) return fail(res,429,'Muitas consultas')
         return json(res,200,serviceInventory())
+      }
+      if (path === '/api/database/inventory') {
+        if (req.method !== 'GET') return fail(res,405,'Método não permitido')
+        if (new URL(req.url,origin).search) return fail(res,400,'Consulta inválida')
+        if (!limit(ip,'database-inventory',20)) return fail(res,429,'Muitas consultas ao MariaDB')
+        try { return json(res,200,await readDatabase()) }
+        catch (error) { return fail(res,error.status || 503,'Consulta MariaDB indisponível. Tente novamente.') }
       }
       if (path === '/api/services/timers') {
         if (req.method !== 'GET') return fail(res,405,'Método não permitido')

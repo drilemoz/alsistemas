@@ -29,7 +29,7 @@ from domain_redirects import RedirectError, execute_redirect
 from managed_hosting import HostingError, deploy, read_hosting
 from package_policy import ALLOWED as APPROVED_PACKAGES, package_status, package_gate, read_job, write_job
 from host_reboot import RebootError, schedule as schedule_host_reboot
-from project_diagnostics import collect as collect_diagnostics, repair_timer, repair_project, GROUPS
+from project_diagnostics import collect as collect_diagnostics, repair_timer, repair_project, GROUPS, database_inventory
 from project_upload_limits import execute as upload_limits
 from admin_services import ServiceError, control_service
 from update_intake import stage_archive, publish_request, remove_own_request
@@ -669,6 +669,9 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
     action = task.get('action')
     if action in ('list_domain_redirects', 'save_domain_redirect', 'delete_domain_redirect'):
         return execute_redirect(task, available, enabled, runner)
+    if action == 'database_inventory':
+        if set(task) != {'action'}: raise TaskError('Consulta MariaDB inválida.')
+        return database_inventory(runner)
     if action in ('project_diagnostics', 'project_diagnostic_repair'):
         name = task.get('name')
         if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',name) or name in ('alsistemas','iguatama-teste'):

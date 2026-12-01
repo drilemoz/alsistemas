@@ -1,0 +1,7 @@
+# MariaDB — 2.0.78
+
+Em Serviços, abra **MariaDB · Bancos e desempenho**. A consulta é manual, com uma coleta ao abrir. A API autenticada GET `/api/database/inventory` não aceita parâmetros ou mutações. O helper root-owned existente usa o cliente `/usr/bin/mariadb`, socket Unix e autenticação local root, sem ler senhas ou arquivos de configuração do portal. Se a autenticação por socket não estiver configurada, a consulta fica indisponível. Nenhuma regra sudoers nova.
+
+Quatro consultas fixas de metadados e indicadores globais, limitadas a 7 s cada e max_statement_time de 4 s por sessão. Não executa SQL do usuário nem lista conteúdo, usuários, processos ou texto das consultas. Exclui information_schema, performance_schema, mysql e sys. Lista até 100 bancos e 200 maiores tabelas base de aplicação (não views), globalmente, com sinalização de truncamento; a busca filtra somente esse inventário. Tamanho e linhas podem ser estimativas, não equivalem ao uso físico do disco. Nomes de bancos e tabelas são visíveis ao administrador autenticado.
+
+Indicadores acumulados desde o início do servidor ou reset de status; não são taxas por segundo. Conexões incluem a própria consulta. Alerta de 80% é indicativo. Cada seção pode falhar independentemente; valores ausentes não são tratados como zero. Cache informativo de 10 s e 20 pedidos por IP/15 min. Nenhuma coleta em segundo plano, nenhum ajuste de configuração ou criação/exclusão de banco. A homologação deve testar socket root, versão do MariaDB e desempenho reais na VPS; não alterar produção automaticamente.

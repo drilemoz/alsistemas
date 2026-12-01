@@ -341,6 +341,12 @@
 <button id="services-more" class="outline button-small" type="button" hidden>Mostrar mais</button>
 <div class="services-tools"><button class="outline button-small" id="nginx-test" type="button">Testar Nginx</button><p aria-live="polite" class="small muted" id="nginx-diagnostic"></p></div>
 </section>
+<section class="panel services-manager"><details id="database-panel" class="compact-disclosure"><summary>MariaDB · Bancos e desempenho</summary>
+<p class="small muted">Inventário somente leitura. Não mostra registros, usuários ou consultas SQL. Tamanhos e linhas são estimativas do MariaDB.</p>
+<button id="database-refresh" class="outline button-small" type="button">Consultar MariaDB</button><p id="database-status" class="small muted" role="status">Abra para consultar.</p>
+<div id="database-metrics"></div><div id="database-list"></div>
+<label>Buscar tabelas<input type="search" id="database-query" placeholder="Banco ou tabela"></label><p id="database-table-status" class="small muted"></p><div id="database-tables"></div><button id="database-more" class="outline button-small" type="button" hidden>Mostrar mais tabelas</button>
+</details></section>
 <section class="panel services-manager timer-manager"><details id="timers-panel" class="compact-disclosure"><summary>Tarefas agendadas (systemd)</summary><p class="small muted">Consulte os timers da VPS. Os horários são exibidos em UTC; o disparo não confirma que a tarefa terminou com sucesso.</p>
 <div class="services-filters"><label>Mostrar<select id="timers-filter"><option value="all">Todos</option><option value="active">Ativos</option><option value="failed">Com falhas</option><option value="inactive">Inativos</option></select></label><label>Buscar<input type="search" id="timers-query" placeholder="Nome ou serviço"></label></div>
 <button type="button" id="timers-refresh" class="outline button-small">Atualizar tarefas</button><p id="timers-status" class="small muted" role="status">Abra para consultar.</p><div id="timers-list"></div><button type="button" id="timers-more" class="outline button-small" hidden>Mostrar mais</button></details></section></section>

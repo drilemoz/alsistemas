@@ -407,3 +407,66 @@ def repair_backup_permissions(root, backup=None):
         if before['mode']!='0700': os.fchmod(fd,0o700)
         after=_snapshot(fd)
         return {'ok':True,'changed':created or before!=after,'created':created,'before':None if created else before,'after':after,'message':'Pasta privada de backups verificada (0700). Nenhum backup foi alterado.'}
+
+# Inventário administrativo somente leitura. SQL fixo: nenhum valor da API entra nas consultas.
+_DB_EXCLUDED = "('information_schema','performance_schema','mysql','sys')"
+_DB_QUERIES = {
+    'databases': f"SELECT HEX(s.SCHEMA_NAME), COUNT(t.TABLE_NAME), COALESCE(SUM(t.DATA_LENGTH),0)+COALESCE(SUM(t.INDEX_LENGTH),0) FROM information_schema.SCHEMATA s LEFT JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=s.SCHEMA_NAME AND t.TABLE_TYPE='BASE TABLE' WHERE s.SCHEMA_NAME NOT IN {_DB_EXCLUDED} GROUP BY s.SCHEMA_NAME ORDER BY 3 DESC, s.SCHEMA_NAME LIMIT 101",
+    'tables': f"SELECT HEX(TABLE_SCHEMA), HEX(TABLE_NAME), HEX(COALESCE(ENGINE,'')), TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN {_DB_EXCLUDED} AND TABLE_TYPE='BASE TABLE' ORDER BY COALESCE(DATA_LENGTH,0)+COALESCE(INDEX_LENGTH,0) DESC, TABLE_SCHEMA, TABLE_NAME LIMIT 201",
+    'status': "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Max_used_connections','Aborted_connects','Slow_queries','Questions','Uptime','Innodb_buffer_pool_reads','Innodb_buffer_pool_read_requests')",
+    'variables': "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('max_connections','innodb_buffer_pool_size','long_query_time')",
+}
+_DB_STATUS = {'threads_connected','threads_running','max_used_connections','aborted_connects','slow_queries','questions','uptime','innodb_buffer_pool_reads','innodb_buffer_pool_read_requests'}
+_DB_VARIABLES = {'max_connections','innodb_buffer_pool_size','long_query_time'}
+
+
+def _db_number(value):
+    if value == 'NULL': return None
+    if not re.fullmatch(r'[0-9]{1,20}', value): raise ValueError('Indicador inválido')
+    return int(value)
+
+
+def _db_name(value):
+    if len(value)>512 or not re.fullmatch(r'(?:[0-9A-Fa-f]{2})*',value): raise ValueError('Nome inválido')
+    return bytes.fromhex(value).decode('utf-8')
+
+
+def database_inventory(runner=subprocess.run):
+    result = {'ok':True,'checkedAt':int(time.time()*1000),'available':{},'databases':[], 'tables':[], 'status':{},'variables':{},'truncated':{'databases':False,'tables':False}}
+    for section, sql in _DB_QUERIES.items():
+        result['available'][section]=False
+        args=['/usr/bin/mariadb','--no-defaults','--protocol=socket','--user=root','--connect-timeout=3','--default-character-set=utf8mb4','--batch','--raw','--skip-column-names','--execute=SET SESSION max_statement_time=4; '+sql]
+        try:
+            p=runner(args,capture_output=True,text=True,timeout=7,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C.UTF-8','LC_ALL':'C.UTF-8'})
+            if p.returncode or not isinstance(p.stdout,str) or len(p.stdout)>400000: continue
+            lines=p.stdout.splitlines()
+            if section in ('databases','tables'):
+                cap=100 if section=='databases' else 200
+                if len(lines)>cap+1: continue
+                parsed=[]
+                for line in lines[:cap]:
+                    cells=line.split('\t')
+                    if section=='databases':
+                        name,count,size=cells
+                        parsed.append({'name':_db_name(name),'tableCount':_db_number(count),'bytes':_db_number(size)})
+                    else:
+                        schema,name,engine,rows,data,index=cells
+                        parsed.append({'database':_db_name(schema),'name':_db_name(name),'engine':_db_name(engine),'estimatedRows':_db_number(rows),'dataBytes':_db_number(data),'indexBytes':_db_number(index)})
+                result[section]=parsed
+                result['truncated'][section]=len(lines)>cap
+            else:
+                allowed=_DB_STATUS if section=='status' else _DB_VARIABLES
+                parsed={}
+                for line in lines:
+                    name,value=line.split('\t'); name=name.lower()
+                    if name not in allowed or name in parsed: raise ValueError('Indicador inesperado')
+                    if name=='long_query_time':
+                        if not re.fullmatch(r'[0-9]{1,10}(?:\.[0-9]{1,6})?',value): raise ValueError('Indicador inválido')
+                        parsed[name]=float(value)
+                    else: parsed[name]=_db_number(value)
+                result[section]=parsed
+            result['available'][section]=True
+        except (OSError,subprocess.TimeoutExpired,ValueError):
+            # Não repassar stderr do cliente ou detalhes da conexão.
+            continue
+    return result

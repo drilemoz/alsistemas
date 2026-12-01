@@ -664,7 +664,8 @@ function showAppRoute(route, { keepPopup = null } = {}) {
   const navTab = matched ? 'projects' : route
   if (page === 'overview') void loadDashboardOverview()
   else stopOverviewRefresh()
-  if (page === 'services') {void updateDiagnostics();void loadTimers()}
+  if (page === 'services') {void updateDiagnostics();void loadTimers();void loadDatabase()}
+  else if ($('database-panel').open) resetDatabaseView()
   if (page === 'backups') void updateBackups()
   if (page === 'audit') void loadAuditPage()
   if (page === 'projects' || page === 'project-detail') void loadProjectCatalog()
@@ -2748,9 +2749,55 @@ async function updateDiagnostics() {
     if(req===serviceRequest && currentAppRoute==='services' && csrf===session) $('services-manager-status').textContent=error.message
   } finally { if(req===serviceRequest) $('refresh-services').disabled=false }
 }
+// MariaDB: inventário somente leitura; descarta respostas de outra sessão/tela.
+let databaseSnapshot=null, databaseRequest=0, databaseLimit=15
+function resetDatabaseView(){
+  databaseRequest++;databaseSnapshot=null;databaseLimit=15
+  for(const id of ['database-metrics','database-list','database-tables']) $(id).replaceChildren()
+  $('database-status').textContent='Abra para consultar.';$('database-table-status').textContent='';$('database-query').value='';$('database-more').hidden=true;$('database-refresh').disabled=false;$('database-panel').open=false
+}
+function paintDatabaseTables(){
+  if(!databaseSnapshot)return
+  const query=$('database-query').value.trim().toLowerCase(), rows=databaseSnapshot.tables.filter(t=>(t.database+'.'+t.name).toLowerCase().includes(query))
+  $('database-table-status').textContent=databaseSnapshot.available.tables?`${rows.length} tabelas no inventário${databaseSnapshot.truncated.tables?' (200 maiores; parcial)':''}`:'Tabelas indisponíveis.'
+  $('database-more').hidden=rows.length<=databaseLimit
+  $('database-tables').replaceChildren(...rows.slice(0,databaseLimit).map(t=>{
+    const card=node('details','','timer-row'), head=node('summary',t.database+'.'+t.name,'break-text'), meta=node('div','','timer-meta small')
+    appendLine(meta,'Motor',t.engine||'Indisponível');appendLine(meta,'Linhas estimadas',t.estimatedRows==null?'Indisponível':t.estimatedRows.toLocaleString('pt-BR'));appendLine(meta,'Dados',formatBytes(t.dataBytes));appendLine(meta,'Índices',formatBytes(t.indexBytes));card.append(head,meta);return card
+  }))
+}
+function paintDatabase(){
+  const d=databaseSnapshot, m=$('database-metrics'), list=$('database-list');m.replaceChildren();list.replaceChildren()
+  const val=(x)=>x==null?'Indisponível':x.toLocaleString('pt-BR')
+  $('database-status').textContent=(Object.values(d.available).every(Boolean)?'Consulta concluída':Object.values(d.available).some(Boolean)?'Consulta parcial':'MariaDB indisponível para consulta')+' · '+new Date(d.checkedAt).toLocaleTimeString('pt-BR')
+  m.append(node('h3','Conexões e atividade'))
+  appendLine(m,'Conexões atuais / limite',val(d.status.threads_connected)+' / '+val(d.variables.max_connections));appendLine(m,'Threads em execução',val(d.status.threads_running));appendLine(m,'Pico de conexões',val(d.status.max_used_connections));appendLine(m,'Conexões abortadas (acumulado)',val(d.status.aborted_connects));appendLine(m,'Consultas lentas (acumulado)',val(d.status.slow_queries));appendLine(m,'Consultas (acumulado)',val(d.status.questions));appendLine(m,'Tempo ligado (s)',val(d.status.uptime));appendLine(m,'Buffer pool InnoDB',formatBytes(d.variables.innodb_buffer_pool_size));appendLine(m,'Limiar de consulta lenta (s)',val(d.variables.long_query_time))
+  const reads=d.status.innodb_buffer_pool_reads,requests=d.status.innodb_buffer_pool_read_requests
+  if(Number.isFinite(reads)&&Number.isFinite(requests)&&requests>0&&reads<=requests)appendLine(m,'Acertos estimados do buffer InnoDB',((1-reads/requests)*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%')
+  const n=d.status.threads_connected,max=d.variables.max_connections
+  if(Number.isFinite(n)&&Number.isFinite(max)&&max>0&&n/max>=.8)m.append(node('p','Atenção: conexões próximas do limite. Confira a aplicação antes de alterar configurações.','small bad'))
+  list.append(node('h3','Bancos de dados'))
+  if(!d.available.databases)list.append(node('p','Inventário indisponível.','small muted'))
+  else {list.append(node('p',`${d.databases.length} bancos${d.truncated.databases?' (100 maiores; parcial)':''} · bancos internos excluídos`,'small muted'));for(const b of d.databases){const row=node('div','','timer-row');row.append(node('strong',b.name,'break-text'));appendLine(row,'Tabelas / tamanho',val(b.tableCount)+' / '+formatBytes(b.bytes));list.append(row)}}
+  paintDatabaseTables()
+}
+async function loadDatabase(){
+  if(!csrf||currentAppRoute!=='services'||!$('database-panel').open||$('database-refresh').disabled)return
+  const req=++databaseRequest,session=csrf,current=()=>req===databaseRequest&&csrf===session&&currentAppRoute==='services'&&$('database-panel').open
+  $('database-refresh').disabled=true;$('database-status').textContent='Consultando MariaDB…'
+  try{const data=await api('/api/database/inventory','GET',undefined,{timeoutMs:35000});if(current()){databaseSnapshot=data;databaseLimit=15;paintDatabase()}}
+  catch(e){if(current()){$('database-status').textContent='Consulta não concluída: '+e.message;databaseSnapshot=null;for(const id of ['database-metrics','database-list','database-tables'])$(id).replaceChildren();$('database-table-status').textContent='';$('database-more').hidden=true}}
+  finally{if(req===databaseRequest)$('database-refresh').disabled=false}
+}
+$('database-panel').addEventListener('toggle',()=>{if($('database-panel').open)void loadDatabase();else resetDatabaseView()})
+$('database-refresh').addEventListener('click',()=>void loadDatabase())
+$('database-query').addEventListener('input',()=>{databaseLimit=15;paintDatabaseTables()})
+$('database-more').addEventListener('click',()=>{databaseLimit+=15;paintDatabaseTables()})
+
 let timerSnapshot=null, timerRequest=0, timerLimit=15
 const timerEnabledLabels={enabled:'Habilitado',disabled:'Desabilitado',static:'Estático',masked:'Mascarado',generated:'Gerado',unknown:'Indisponível','enabled-runtime':'Habilitado temporariamente'}
 function resetServiceView() {
+  resetDatabaseView()
   serviceRequest++;clearTimeout(serviceTimer);serviceSnapshot=null;serviceFocus=null;serviceLimit=20
   $('services').replaceChildren();$('services-manager-status').textContent='';$('refresh-services').disabled=false
   timerRequest++;timerSnapshot=null;timerLimit=15;$('timers-list').replaceChildren();$('timers-status').textContent='Abra para consultar.';$('timers-refresh').disabled=false;$('timers-more').hidden=true;$('timers-panel').open=false
@@ -2789,7 +2836,7 @@ $('timers-refresh').addEventListener('click',()=>void loadTimers())
 $('timers-filter').addEventListener('change',()=>{timerLimit=15;paintTimers()})
 $('timers-query').addEventListener('input',()=>{timerLimit=15;paintTimers()})
 $('timers-more').addEventListener('click',()=>{timerLimit+=15;paintTimers()})
-$('refresh-services').addEventListener('click',()=>{void updateDiagnostics();void loadTimers()})
+$('refresh-services').addEventListener('click',()=>{void updateDiagnostics();void loadTimers();void loadDatabase()})
 for(const id of ['services-filter','services-query']) $(id).addEventListener(id==='services-query'?'input':'change',()=>{serviceLimit=20;paintServices()})
 $('services-more').addEventListener('click',()=>{serviceLimit+=25;paintServices()})
 $('nginx-test').addEventListener('click', async () => {
@@ -4005,4 +4052,5 @@ $('terminal-history-use').addEventListener('click',()=>{const value=$('terminal-
 $('terminal-history-forget').addEventListener('click',terminalForgetHistory)
 terminalPaintPrefs()
 terminalControls(false)
+
 

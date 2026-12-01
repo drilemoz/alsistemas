@@ -4,7 +4,7 @@ import fs from 'node:fs'
 const read = p => fs.readFileSync(new URL(p,import.meta.url),'utf8')
 test('diagnóstico usa limite ampliado e consulta por grupo',()=>{
  const s=read('../src/server.js')
- assert.match(s,/\['project_file_explorer','project_diagnostics'\]\.includes\(task.action\) \? 262144/)
+ assert.match(s,/\['project_file_explorer','project_diagnostics','database_inventory'\]\.includes\(task.action\) \? 262144/)
  assert.match(s,/action:'project_diagnostics',name,group/)
 })
 test('central exporta resultado parcial e tem reparo explícito',()=>{
