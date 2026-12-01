@@ -1151,3 +1151,16 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .timer-meta .line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:.5rem;align-items:start}
 .timer-meta .line>div{overflow-wrap:anywhere;min-width:0}
 #timers-more{margin-top:.5rem}
+
+/* 2.0.77 — pesquisa e propriedades dos arquivos */
+.explorer-filter-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin:0 0 8px}
+.explorer-filter-form button{min-height:44px}
+.explorer-filter-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.explorer-filter-options label{min-width:0;margin:0}
+.explorer-filter-options select{width:100%;min-width:0;margin:4px 0 0;min-height:44px}
+.explorer-navigation{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.explorer-navigation button{flex:1;min-width:0;min-height:44px;font-size:.78rem}
+.explorer-properties{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;font-size:.82rem;margin:10px 0 16px;padding:10px;background:var(--bg);border-radius:10px}
+.explorer-properties dt{color:var(--muted)}
+.explorer-properties dd{margin:0;overflow-wrap:anywhere;text-align:right}
+.explorer-entry-action{min-height:44px;min-width:44px}

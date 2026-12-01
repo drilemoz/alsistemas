@@ -714,6 +714,9 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
     if action == 'project_file_explorer':
         if task.get('mode') == 'browse' and set(task) == {'action', 'name', 'mode', 'directory', 'offset'}:
             return browse_project(task['name'], task['directory'], task['offset'])
+        if task.get('mode') == 'browse' and set(task) == {'action', 'name', 'mode', 'directory', 'offset', 'query', 'sort', 'kind'}:
+            return browse_project(task['name'], task['directory'], task['offset'],
+                                  query=task['query'], sort=task['sort'], kind=task['kind'])
         if task.get('mode') == 'chmod' and set(task) == {'action', 'name', 'mode', 'path', 'newMode', 'expectedMode', 'inode'}:
             ensure_project_worker_idle()
             return update_mode(task['name'], task['path'], task['newMode'], task['inode'], task['expectedMode'])

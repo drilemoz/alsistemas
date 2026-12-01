@@ -1,3 +1,11 @@
+## 2.0.77 — Gerenciador de arquivos
+
+- Busca por nome na pasta atual, antes da paginação, com filtro de tipo e ordenação por nome, modificação ou tamanho; pastas aparecem primeiro.
+- Navegação para pasta superior, contagem de resultados carregados, indicação de varredura parcial, tamanho de arquivos e data local de modificação nas propriedades.
+- Até 4.000 entradas examinadas por consulta e 120 itens por página; resolução de usuários e grupos limitada à página. Preserva a lista se a paginação falhar.
+- Mesmas raízes autorizadas, restrições de permissões e proteção contra links; nenhuma nova operação destrutiva ou ampliação de privilégios.
+- Consulte [gerenciador de arquivos 2.0.77](vps/docs/ARQUIVOS-2.0.77.md).
+
 ## 2.0.76 — Serviços e tarefas agendadas
 
 - Inventário sob demanda dos timers systemd instalados e carregados, com filtros, busca, último e próximo disparo (UTC), serviço acionado e resultado do timer quando disponível.

@@ -101,4 +101,37 @@ class Explorer(unittest.TestCase):
         with self.assertRaises(exp.ProfileError):self.list('public',-1)
         with self.assertRaises(exp.ProfileError):self.list('public',4001)
 
+    def test_search_before_pagination_and_sort(self):
+        for i in range(130): (self.dir/f'a-{i:03}.txt').touch()
+        target = self.dir/'Z-Relatório.txt'; target.write_bytes(b'x'*300)
+        def query(**kwargs):
+            return exp.browse_project('site-a','public',root_base=self.base,require_root=False,**kwargs)
+        result = query(query='RELATÓRIO',kind='file')
+        self.assertEqual([x['name'] for x in result['items']], [target.name])
+        self.assertEqual(result['scanned'],132)
+        self.assertEqual(query(sort='size')['items'][0]['name'],target.name)
+        os.utime(target,(1,1)); self.assertNotEqual(query(sort='modified')['items'][0]['name'],target.name)
+        self.assertEqual(query(query='a-',offset=120)['total'],130)
+        self.assertEqual(len(query(query='a-',offset=120)['items']),10)
+
+    def test_filters_do_not_expand_access_and_scan_is_bounded(self):
+        (self.dir/'secret-link').symlink_to('/etc/passwd')
+        (self.dir/'.env').touch()
+        (self.dir/'sub').mkdir()
+        (self.dir/'sub'/'nested.txt').touch()
+        def query(**kwargs):
+            return exp.browse_project('site-a','public',root_base=self.base,require_root=False,**kwargs)
+        self.assertEqual(query(query='nested')['total'],0)
+        result=query(kind='other'); self.assertEqual(result['total'],1)
+        self.assertFalse(result['items'][0]['editable'])
+        self.assertFalse(query(query='.env')['items'][0]['editable'])
+        self.assertEqual(query(kind='directory')['items'][0]['name'],'sub')
+        for args in [dict(query='x'*101),dict(query='\n'),dict(kind='bad'),dict(sort='path')]:
+            with self.subTest(args=args), self.assertRaises(exp.ProfileError): query(**args)
+        with patch.object(exp,'SCAN_LIMIT',2):
+            result=query(query='impossível')
+            self.assertEqual(result['scanned'],2)
+            self.assertTrue(result['limited'])
+            self.assertEqual(result['total'],0)
+
 if __name__ == '__main__':unittest.main()

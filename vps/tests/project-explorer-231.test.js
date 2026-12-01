@@ -28,6 +28,11 @@ test('rotas do explorador exigem sessão CSRF e ignoram caminhos arbitrários',a
   assert.deepEqual(tasks.at(-1),{action:'project_file_explorer',name:'site-a',mode:'browse',directory:'public/css',offset:0})
   assert.equal((await fetch(base+'/api/projects/iguatama-teste/files',{headers:{Cookie:cookie}})).status,404)
   assert.equal((await fetch(base+'/api/projects/site-a/files?foo=bar',{headers:{Cookie:cookie}})).status,400)
+  assert.equal((await fetch(base+'/api/projects/site-a/files?q=relat%C3%B3rio&sort=modified&kind=file',{headers:{Cookie:cookie}})).status,200)
+  assert.deepEqual(tasks.at(-1),{action:'project_file_explorer',name:'site-a',mode:'browse',directory:'',offset:0,query:'relatório',sort:'modified',kind:'file'})
+  for(const query of ['sort=arbitrary','kind=unknown','q=%00','q='+ 'x'.repeat(101)]) {
+    assert.equal((await fetch(base+'/api/projects/site-a/files?'+query,{headers:{Cookie:cookie}})).status,400)
+  }
   const data={path:'public/index.php',inode:'123456',expectedMode:420,newMode:416}
   const route='/api/projects/site-a/files/mode'
   assert.equal((await post(route,data,cookie)).status,403)
@@ -48,4 +53,15 @@ test('explorador tem elementos para navegar, modal de permissões, ajuda e prote
  assert.match(js,/function explorerOpenMode/)
  assert.match(js,/'\/api\/projects\/' \+ encodeURIComponent\(name\) \+ '\/files\/mode'/)
  assert.match(css,/\.explorer-entry/)
+})
+
+
+test('pesquisa do explorador usa filtros no servidor e propriedades de tamanho e data',()=>{
+ const html=fs.readFileSync(new URL('../public/index.html', import.meta.url),'utf8')
+ const js=fs.readFileSync(new URL('../public/app.js', import.meta.url),'utf8')
+ for(const id of ['explorer-filter-form','explorer-kind','explorer-sort','explorer-up','explorer-properties']) assert.ok(html.includes(`id="${id}"`))
+ assert.match(js,/new URLSearchParams\(\{ dir: directory, offset: String\(offset\), q: explorerFilters.query/)
+ assert.match(js,/explorerModified\(item\)/)
+ assert.match(js,/result.limited\) notes.push/)
+ assert.match(js,/if \(offset\) \{\s+\$\('explorer-note'\)/)
 })

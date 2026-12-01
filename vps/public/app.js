@@ -1154,6 +1154,8 @@ let explorerProject = ''
 let explorerDir = ''
 let explorerOffset = 0
 let explorerEntries = []
+let explorerFilters = { query: '', sort: 'name', kind: 'all' }
+let explorerTotal = 0
 let explorerRequest = 0
 let explorerCurrentItem = null
 let explorerHasActiveGrant = false
@@ -1213,12 +1215,22 @@ function explorerSetChecked(item) {
   }
   explorerUpdateModeControls()
 }
+function explorerModified(item) {
+  if (!Number.isFinite(item.modified)) return 'Indisponível'
+  const date = new Date(item.modified * 1000)
+  return Number.isFinite(date.getTime()) ? date.toLocaleString('pt-BR') : 'Indisponível'
+}
 function explorerOpenMode(item) {
   explorerCurrentItem = item
   explorerModeBusy = false
   explorerModeSession++
   $('explorer-mode-title').textContent = item.name
   $('explorer-mode-meta').textContent = `${item.path} · ${item.owner}:${item.group} · ${item.kind === 'directory' ? 'pasta' : item.kind === 'file' ? 'arquivo' : 'link ou item especial'}`
+  const properties = $('explorer-properties')
+  properties.replaceChildren()
+  for (const [label, value] of [['Tamanho', item.kind === 'file' ? formatBytes(item.size) : 'Não calculado'], ['Modificado em', explorerModified(item)], ['Proprietário', item.owner], ['Grupo', item.group]]) {
+    properties.append(node('dt', label), node('dd', String(value ?? 'Indisponível')))
+  }
   $('explorer-mode-inline').textContent = ''
   explorerSetChecked(item)
   $('explorer-mode-dialog').showModal()
@@ -1233,11 +1245,10 @@ function explorerModeFeedback(message, error = false) {
   $('explorer-mode-result-dialog').showModal()
 }
 function explorerRenderEntries() {
-  const search = $('explorer-search').value.trim().toLocaleLowerCase('pt-BR')
   const container = $('explorer-items')
   container.replaceChildren()
-  const matching = explorerEntries.filter(item => !search || item.name.toLocaleLowerCase('pt-BR').includes(search))
-  if (!matching.length) container.append(node('p', search ? 'Nenhum item encontrado nesta pasta.' : 'Esta pasta está vazia.', 'explorer-empty small muted'))
+  const matching = explorerEntries
+  if (!matching.length) container.append(node('p', explorerFilters.query || explorerFilters.kind !== 'all' ? 'Nenhum resultado nas entradas examinadas.' : 'Nenhum item encontrado nas entradas examinadas.', 'explorer-empty small muted'))
   for (const item of matching) {
     const row = node('div', '', 'explorer-entry')
     const glyph = node('span', '', 'explorer-entry-glyph ' + (item.kind === 'directory' ? 'is-folder' : item.kind === 'link' ? 'is-link' : 'is-file'))
@@ -1246,7 +1257,7 @@ function explorerRenderEntries() {
     main.type = 'button'
     main.addEventListener('click', () => item.enterable ? void explorerBrowse(item.path) : explorerOpenMode(item))
     const title = node('strong', item.name, 'explorer-entry-title')
-    const description = node('small', `${item.kind === 'directory' ? 'Pasta' : item.kind === 'file' ? 'Arquivo' : item.kind === 'link' ? 'Atalho simbólico' : 'Especial'} · ${item.owner}:${item.group} · ${item.mode}`, 'muted')
+    const description = node('small', `${item.kind === 'directory' ? 'Pasta' : item.kind === 'file' ? formatBytes(item.size) : item.kind === 'link' ? 'Atalho simbólico' : 'Especial'} · ${item.mode}${item.protected ? ' · Protegido' : ''}`, 'muted')
     main.append(title, description)
     row.append(glyph, main)
     const action = node('button', '', 'outline explorer-entry-action')
@@ -1262,6 +1273,7 @@ function explorerCrumbs() {
   const crumbs = $('explorer-crumbs')
   crumbs.replaceChildren()
   const parts = explorerDir ? explorerDir.split('/') : []
+  $('explorer-up').disabled = !parts.length
   if (!parts.length) { crumbs.hidden = true; return }
   crumbs.hidden = false
   const root = node('button', '', 'outline explorer-crumb explorer-crumb-root')
@@ -1280,44 +1292,77 @@ function explorerCrumbs() {
     crumbs.append(part)
   }
 }
-async function explorerBrowse(directory = '', offset = 0) {
+async function explorerBrowse(directory = '', offset = 0, { keepFilters = false } = {}) {
   if (!explorerProject) return
   const requestId = ++explorerRequest
   const name = explorerProject
   if (!offset) {
+    if (!keepFilters && directory !== explorerDir) {
+      explorerFilters = { ...explorerFilters, query: '', kind: 'all' }
+      $('explorer-search').value = ''
+      $('explorer-kind').value = 'all'
+    }
     explorerDir = directory
     explorerEntries = []
-    $('explorer-search').value = ''
+    explorerOffset = null
+    explorerTotal = 0
+    $('explorer-more').hidden = true
+    $('explorer-summary').textContent = 'Consultando pasta…'
+    $('explorer-clear').disabled = !explorerFilters.query && explorerFilters.kind === 'all' && explorerFilters.sort === 'name'
     $('explorer-items').replaceChildren(node('p', 'Abrindo pasta…', 'small muted explorer-empty'))
     $('explorer-note').hidden = true
     explorerCrumbs()
   }
   $('explorer-more').disabled = true
   try {
-    const result = await api(`/api/projects/${encodeURIComponent(name)}/files?dir=${encodeURIComponent(directory)}&offset=${offset}`)
+    const params = new URLSearchParams({ dir: directory, offset: String(offset), q: explorerFilters.query, sort: explorerFilters.sort, kind: explorerFilters.kind })
+    const result = await api(`/api/projects/${encodeURIComponent(name)}/files?${params}`)
     if (requestId !== explorerRequest || name !== explorerProject || currentAppRoute !== `project/${name}/permissions`) return
     explorerDir = directory
     explorerOffset = result.nextOffset
-    explorerEntries = offset ? [...explorerEntries, ...(result.items || [])] : (result.items || [])
-    $('explorer-summary').textContent = result.total === 1 ? '1 item' : result.total + ' itens'
-    $('explorer-note').textContent = result.limited ? 'Esta lista mostra até 4.000 itens.' : ''
-    $('explorer-note').hidden = !result.limited
+    explorerEntries = offset ? [...new Map([...explorerEntries, ...(result.items || [])].map(item => [item.path, item])).values()] : (result.items || [])
+    explorerTotal = result.total
+    $('explorer-summary').textContent = `${explorerEntries.length} de ${explorerTotal} ${explorerTotal === 1 ? 'item' : 'itens'}`
+    const notes = []
+    if (result.limited) notes.push('Busca parcial: até 4.000 entradas examinadas nesta pasta.')
+    if (result.skipped) notes.push('Alguns itens desapareceram durante a consulta. Atualize a pasta.')
+    $('explorer-note').textContent = notes.join(' ')
+    $('explorer-note').hidden = !notes.length
     $('explorer-more').hidden = result.nextOffset == null
     $('explorer-more').disabled = false
     explorerCrumbs()
     explorerRenderEntries()
   } catch (error) {
-    if (requestId !== explorerRequest) return
+    if (requestId !== explorerRequest || name !== explorerProject || currentAppRoute !== `project/${name}/permissions`) return
     $('explorer-summary').textContent = 'Não foi possível acessar a pasta'
-    $('explorer-items').replaceChildren(node('p', error.message, 'small bad explorer-empty'))
-    $('explorer-more').hidden = true
+    if (offset) {
+      $('explorer-note').textContent = 'Não foi possível carregar mais itens: ' + error.message
+      $('explorer-note').hidden = false
+      $('explorer-more').disabled = false
+    } else {
+      $('explorer-items').replaceChildren(node('p', error.message, 'small bad explorer-empty'))
+      $('explorer-more').hidden = true
+    }
   }
 }
 $('explorer-refresh').addEventListener('click', () => {
   void explorerBrowse(explorerDir)
   if (explorerProject) void refreshGeneralPermissions(explorerProject)
 })
-$('explorer-search').addEventListener('input', explorerRenderEntries)
+function explorerApplyFilters() {
+  explorerFilters = { query: $('explorer-search').value.trim(), sort: $('explorer-sort').value, kind: $('explorer-kind').value }
+  void explorerBrowse(explorerDir, 0, { keepFilters: true })
+}
+$('explorer-filter-form').addEventListener('submit', event => { event.preventDefault(); explorerApplyFilters() })
+$('explorer-kind').addEventListener('change', explorerApplyFilters)
+$('explorer-sort').addEventListener('change', explorerApplyFilters)
+$('explorer-up').addEventListener('click', () => { if (explorerDir) void explorerBrowse(explorerDir.split('/').slice(0, -1).join('/')) })
+$('explorer-clear').addEventListener('click', () => {
+  $('explorer-search').value = ''
+  $('explorer-sort').value = 'name'
+  $('explorer-kind').value = 'all'
+  explorerApplyFilters()
+})
 $('explorer-more').addEventListener('click', () => { if (explorerOffset != null) void explorerBrowse(explorerDir, explorerOffset) })
 for (const check of document.querySelectorAll('#explorer-mode-table input[data-bit]')) check.addEventListener('change', explorerUpdateModeControls)
 $('explorer-mode-dialog').addEventListener('close', () => {
@@ -1455,6 +1500,12 @@ async function refreshGeneralPermissions(name, { catalog = false } = {}) {
 function loadGeneralPermissions(name) {
   generalPermissionsName = name
   explorerProject = name
+  explorerFilters = { query: '', sort: 'name', kind: 'all' }
+  $('explorer-search').value = ''
+  $('explorer-kind').value = 'all'
+  $('explorer-sort').value = 'name'
+  explorerGrantKnown = false
+  explorerHasActiveGrant = false
   generalBusy = false
   $('general-project-permissions-title').textContent = 'Arquivos · ' + name
   $('general-permissions-back').textContent = '‹ ' + (history.state?.fromRoute === 'project/iguatamaonline/aws' ? 'Manutenção AWS' : name)

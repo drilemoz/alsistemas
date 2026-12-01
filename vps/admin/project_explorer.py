@@ -127,31 +127,56 @@ def _item(name, st, parts, owner_id):
             'protected': bool(protected), 'modified': int(st.st_mtime)}
 
 
-def browse_project(name, directory='', offset=0, *, root_base=PROJECTS_ROOT, require_root=True):
+def browse_project(name, directory='', offset=0, *, query='', sort='name', kind='all',
+                   root_base=PROJECTS_ROOT, require_root=True):
     parts = _parts(directory, allow_root=True)
     if _protected(parts):
         raise ProfileError('Esta pasta é protegida.')
     if type(offset) is not int or offset < 0 or offset > SCAN_LIMIT:
         raise ProfileError('Página de listagem inválida.')
+    if (not isinstance(query, str) or len(query) > 100 or any(ord(c) < 32 for c in query)
+            or sort not in ('name', 'modified', 'size') or kind not in ('all', 'directory', 'file', 'other')):
+        raise ProfileError('Filtro de arquivos inválido.')
+    query = query.strip().casefold()
     try:
         folder_fd, owner_id, owner = _directory_fd(name, parts, root_base, require_root)
         try:
-            items = []
-            # scandir(fd) lista o diretório já fixado, sem seguir links.
+            matches = []
+            scanned = 0
+            skipped = 0
+            limited = False
+            # Limite de entradas examinadas, inclusive as que não correspondem ao filtro.
             with os.scandir(folder_fd) as iterator:
                 for entry in iterator:
-                    if len(items) >= SCAN_LIMIT:
+                    if scanned >= SCAN_LIMIT:
+                        limited = True
                         break
-                    st = entry.stat(follow_symlinks=False)
-                    items.append(_item(entry.name, st, (*parts, entry.name), owner_id))
-            items.sort(key=lambda item: (item['kind'] != 'directory', item['name'].lower(), item['name']))
+                    scanned += 1
+                    if query and query not in entry.name.casefold():
+                        continue
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        skipped += 1
+                        continue
+                    item_kind = _kind(st)
+                    if kind != 'all' and (item_kind not in ('link', 'special') if kind == 'other' else item_kind != kind):
+                        continue
+                    matches.append((entry.name, st, item_kind))
+            def sort_key(item):
+                filename, st, item_kind = item
+                metric = -st.st_mtime_ns if sort == 'modified' else -st.st_size if sort == 'size' and item_kind == 'file' else 0
+                return (item_kind != 'directory', metric, filename.casefold(), filename)
+            matches.sort(key=sort_key)
             current = os.fstat(folder_fd)
-            listing = items[offset:offset + LIMIT]
+            # Resolve usuários/grupos apenas dos itens da página, evitando milhares de consultas NSS.
+            listing = [_item(filename, st, (*parts, filename), owner_id)
+                       for filename, st, _ in matches[offset:offset + LIMIT]]
             return {'ok': True, 'name': name, 'directory': directory,
                     'owner': owner, 'current': _item(parts[-1] if parts else name, current, parts, owner_id),
-                    'items': listing, 'total': len(items),
-                    'nextOffset': offset + LIMIT if offset + LIMIT < len(items) else None,
-                    'limited': len(items) >= SCAN_LIMIT}
+                    'items': listing, 'total': len(matches), 'scanned': scanned, 'skipped': skipped,
+                    'nextOffset': offset + LIMIT if offset + LIMIT < len(matches) else None,
+                    'limited': limited}
         finally:
             os.close(folder_fd)
     except OSError as error:

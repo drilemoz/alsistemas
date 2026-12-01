@@ -27,7 +27,7 @@ import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePo
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 
-const VERSION = '2.0.76'
+const VERSION = '2.0.77'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -727,12 +727,18 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         let task
         if (req.method === 'GET' && !section) {
           const params = new URL(req.url, 'http://localhost').searchParams
-          if ([...params.keys()].some(key => !['dir', 'offset'].includes(key))) return fail(res, 400, 'Parâmetros inesperados')
+          if ([...params.keys()].some(key => !['dir', 'offset', 'q', 'sort', 'kind'].includes(key))) return fail(res, 400, 'Parâmetros inesperados')
           const directory = params.get('dir') || ''
           const offset = Number(params.get('offset') || '0')
           if (directory.length > 512 || !Number.isSafeInteger(offset) || offset < 0 || offset > 4000)
             return fail(res, 400, 'Caminho ou página inválida')
           task = { action: 'project_file_explorer', name, mode: 'browse', directory, offset }
+          if (['q', 'sort', 'kind'].some(key => params.has(key))) {
+            const query = params.get('q') ?? '', sort = params.get('sort') ?? 'name', kind = params.get('kind') ?? 'all'
+            if (query.length > 100 || /[\x00-\x1f]/.test(query) || !['name', 'modified', 'size'].includes(sort) || !['all', 'directory', 'file', 'other'].includes(kind))
+              return fail(res, 400, 'Filtro de arquivos inválido')
+            Object.assign(task, { query, sort, kind })
+          }
         } else if (req.method === 'POST' && section === 'mode') {
           const input = await body(req)
           if (Object.keys(input).sort().join(',') !== 'expectedMode,inode,newMode,path' ||
