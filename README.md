@@ -1,3 +1,10 @@
+## 2.0.81 — Workflow único e correção de testes no GitHub Actions
+
+- Corrige a inicialização prematura do armazenamento nos testes de timers e TLS: `ALS_DATA_DIR` é definido antes de importar módulos dependentes, com checagem explícita do diretório temporário. Os testes não acessam `/var/lib/alsistemas`.
+- Unifica validação e publicação em `.github/workflows/vps-signed-release.yml` (nome de arquivo legado); remove `vps-tests.yml`. A publicação depende da validação e somente ocorre na main, com permissão de escrita restrita ao job de Release. PRs apenas validam.
+- Mantém ZIP e manifesto SHA-256, sem sobrescrever Release existente. Se o envio ao GitHub for por mesclagem de ZIP, remova explicitamente `.github/workflows/vps-tests.yml` do repositório.
+- Sem alteração em produção, permissões da VPS ou dependências de execução. Consulte [Workflow único 2.0.81](vps/docs/WORKFLOW-2.0.81.md).
+
 ## 2.0.80 — Consolidação e validação de Releases
 
 - Consulta de metadados GitHub limitada pelos bytes recebidos, compartilhada entre núcleo e portal; leitura parcial de README e changelog extensos mantém as notas atuais.

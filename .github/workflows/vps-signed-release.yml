@@ -1,19 +1,19 @@
-name: AL Sistemas VPS - publicar Release automática
+name: AL Sistemas VPS - validação e Release
 on:
   push:
     branches: [main]
-    paths:
-      - 'VERSION'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: als-vps-release
+  group: als-vps-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
   cancel-in-progress: false
 jobs:
-  release:
+  validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,11 +37,24 @@ jobs:
           assert re.fullmatch(r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}',v), 'VERSION inválida'
           assert json.loads(Path('vps/package.json').read_text())['version']==v
           assert json.loads(Path('github-manager.json').read_text())['version']==v
+          assert json.loads(Path('app_identity.json').read_text())['version']==v
           print('Versão:',v)
           PYCODE
           (cd vps && npm run check && npm test)
           python3 -m unittest discover -s vps/tests -p 'test_*.py' -q
           for script in instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh; do bash -n "$script" || exit 1; done
+          cmp tutorial-instalacao.html vps/public/tutorial-instalacao.html
+  release:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verificar se a Release já existe
         id: version
         env:

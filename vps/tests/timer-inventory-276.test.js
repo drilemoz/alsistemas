@@ -4,12 +4,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { timerInventory } from '../src/timer_inventory.js'
-import { serviceInventory } from '../src/service_inventory.js'
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'als-timers-'))
 process.env.ALS_DATA_DIR=dir
+const { timerInventory }=await import('../src/timer_inventory.js')
+const { serviceInventory }=await import('../src/service_inventory.js')
 const {createServer}=await import('../src/server.js')
-const {writeJson}=await import('../src/store.js')
+const {writeJson,dataPath}=await import('../src/store.js')
 test.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
 const loaded='backup.timer loaded active waiting Backup\nfailed.timer loaded failed failed Error\nabsent.timer not-found inactive dead Missing\n--bad.timer loaded active waiting Bad\n'
 const files='backup.timer enabled enabled\nfailed.timer disabled disabled\nold.timer static -\n'
@@ -48,6 +48,7 @@ test('limita quantidade de timers e consulta detalhes em lote priorizando falhas
 })
 test('API de timers exige autenticação, compartilha consultas e não aceita mutações',async()=>{
   const token='a'.repeat(64), csrf='b'.repeat(64)
+  assert.equal(dataPath('sessions.json'),path.join(dir,'sessions.json'))
   writeJson('sessions.json',{[createHash('sha256').update(token).digest('hex')]:{csrf,expires:Date.now()+60000}})
   let calls=0
   const server=createServer({timersReader:async()=>{calls++;return {timers:[],filesAvailable:true,unitsAvailable:true}},taskRunner:async()=>{assert.fail('Não deve executar tarefa privilegiada')}})

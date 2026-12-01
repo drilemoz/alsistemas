@@ -5,12 +5,12 @@ import os from 'node:os'
 import path from 'node:path'
 import {EventEmitter} from 'node:events'
 import {createHash} from 'node:crypto'
-import {nginxHostInventory,indexSiteDomains} from '../src/project_inspector.js'
-import {certificateSummary,probeLocalCertificate,createTlsInventory} from '../src/tls_inventory.js'
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'als-tls-'))
 process.env.ALS_DATA_DIR=dir
+const {nginxHostInventory,indexSiteDomains}=await import('../src/project_inspector.js')
+const {certificateSummary,probeLocalCertificate,createTlsInventory}=await import('../src/tls_inventory.js')
 const {createServer}=await import('../src/server.js')
-const {writeJson}=await import('../src/store.js')
+const {writeJson,dataPath}=await import('../src/store.js')
 test.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
 const host='painel.example.com', peer={subject:{CN:host},subjectaltname:'DNS:'+host,issuer:{CN:'Teste'},valid_from:'Jan 1 00:00:00 2026 GMT',valid_to:'Jan 1 00:00:00 2027 GMT'}
 const time=Date.parse('2026-10-01T00:00:00Z')
@@ -53,7 +53,7 @@ test('somente hosts locais habilitados e com HTTPS, máximo duas sondagens',asyn
  const a=inventory.check(host),b=inventory.check(host);await assert.rejects(inventory.check(host),{status:429});finish({state:'valid'});await Promise.all([a,b]);assert.equal((await inventory.check(host)).certificate.state,'valid')
 })
 test('API autenticada, somente GET e parâmetros estritos',async()=>{
- const token='c'.repeat(64),csrf='d'.repeat(64);writeJson('sessions.json',{[createHash('sha256').update(token).digest('hex')]:{csrf,expires:Date.now()+60000}})
+ const token='c'.repeat(64),csrf='d'.repeat(64);assert.equal(dataPath('sessions.json'),path.join(dir,'sessions.json'));writeJson('sessions.json',{[createHash('sha256').update(token).digest('hex')]:{csrf,expires:Date.now()+60000}})
  const calls=[];const inventory=createTlsInventory({list:()=>({items:[{host,enabled:true,https:true}]}),probe:async h=>{calls.push(h);return {state:'valid'}}})
  const server=createServer({tlsInventory:inventory});await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}/api/web/`,headers={Cookie:`als_session=${token}`,'X-CSRF-Token':csrf,Origin:'http://localhost:8181'}
  try{
