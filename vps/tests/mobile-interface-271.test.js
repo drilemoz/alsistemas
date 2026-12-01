@@ -1,0 +1,48 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+const read = file => readFileSync(new URL('../public/'+file, import.meta.url), 'utf8')
+const html=read('index.html'), css=read('style.css'), app=read('app.js')
+const slice=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)))
+test('atalhos da VPS incluem as seis ações e o aviso de reinício fica separado',()=>{
+  const actions=slice('<div class="host-quick-actions">','</div>')
+  assert.equal((actions.match(/<button /g)||[]).length,6)
+  assert.equal((actions.match(/aria-hidden="true"/g)||[]).length,6)
+  for(const id of ['host-logs-open','host-nginx-test','host-ec2-open']) assert.ok(actions.includes(`id="${id}"`))
+  for(const tab of ['services','terminal','updates']) assert.ok(actions.includes(`data-tab="${tab}"`))
+  assert.doesNotMatch(actions,/host-reboot-open/)
+  assert.match(html,/id="host-reboot-note"[^>]*>O painel e os sites ficam indisponíveis/)
+  assert.match(css,/\.host-quick-actions\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/)
+})
+test('consulta está junto das versões e apenas a instalação manual está recolhida',()=>{
+  const primary=slice('class="panel update-primary-card"','</section>')
+  for(const id of ['check-update','update-installed-version','update-available-version','update-source-label','update-check-time','apply-update']) assert.ok(primary.includes(`id="${id}"`))
+  const manual=slice('<details class="compact-disclosure update-manual"','</details>')
+  assert.match(manual,/id="upload-update"/)
+  assert.match(manual,/id="github-releases-link"/)
+  assert.doesNotMatch(manual,/update-last-operation|view-update-progress|core-update-history-open/)
+})
+test('Ctrl+C e as teclas essenciais ficam visíveis; todas as teclas originais são preservadas',()=>{
+  const session=slice('class="terminal-toolbar terminal-session"','</div>')
+  assert.match(session,/id="terminal-interrupt"[^>]*disabled/)
+  assert.match(session,/id="terminal-open"/)
+  assert.match(session,/id="terminal-close"/)
+  const keys=slice('class="terminal-toolbar terminal-keys"','</div>')
+  for(const key of ['Escape','Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Backspace']) assert.ok(keys.includes(`data-terminal-key="${key}"`))
+  const extra=slice('<details class="compact-disclosure terminal-extra"','</details>')
+  for(const key of ['Home','End','PageUp','PageDown','Delete']) assert.ok(extra.includes(`data-terminal-key="${key}"`))
+  assert.match(extra,/id="terminal-preset"/)
+  const all=[...html.matchAll(/data-terminal-key="([^"]+)"/g)].map(x=>x[1])
+  assert.equal(all.length,13);assert.equal(new Set(all).size,13)
+  assert.match(app,/\$\('terminal-interrupt'\)\.addEventListener\('click',\(\)=>void terminalSend/)
+})
+test('cartões mobile mantêm rótulos completos, foco e áreas de toque',()=>{
+  assert.match(css,/\.project-management-panel \.project-tool\{flex-direction:column;align-items:flex-start/)
+  assert.match(css,/\.compact-disclosure summary:focus-visible/)
+  assert.match(css,/\.terminal-panel \.terminal-keys button\{min-height:44px\}/)
+  assert.match(css,/\.host-quick-actions button\{[^}]*min-height:44px/)
+})
+test('botão de nova tentativa respeita hidden e comando recebe tema do painel',()=>{
+  assert.match(css,/#page-project-detail \[hidden\]\{display:none!important\}/)
+  assert.match(css,/\.terminal-panel textarea\{display:block;background:var\(--input\);color:var\(--text\)/)
+})

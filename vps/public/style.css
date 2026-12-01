@@ -1054,3 +1054,64 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .terminal-output{white-space:pre;overflow-wrap:normal;line-height:1.4;font-variant-ligatures:none;box-sizing:border-box;overscroll-behavior:contain;height:clamp(260px,44dvh,550px)}
 .terminal-row{white-space:pre;min-height:1.4em;width:max-content;min-width:100%}.terminal-row .vt-bold{font-weight:bold}.terminal-row .vt-under{text-decoration:underline}.terminal-row .vt-dim{opacity:.65}.terminal-row .vt-italic{font-style:italic}
 .terminal-keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(44px,1fr));gap:5px}.terminal-keys button{padding:7px 4px;min-width:0;min-height:38px;font-size:12px}.terminal-keys [aria-pressed=true]{background:#245bb2;color:white}.terminal-panel #terminal-live{width:100%;font-family:ui-monospace,monospace;box-sizing:border-box}.terminal-panel #terminal-size{margin:4px 0 10px}
+
+/* Histórico de implantações: detalhes sob demanda, sem largura fixa. */
+.update-history-list { display: grid; gap: 8px; min-width: 0; }
+.update-history-entry { min-width: 0; padding: 12px; border: 1px solid var(--border, #8794a3); border-radius: 10px; overflow-wrap: anywhere; }
+.update-history-entry summary { cursor: pointer; font-weight: 600; }
+.update-history-entry pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+
+/* 2.0.71: atalhos alinhados, leitura progressiva e controles de toque. */
+.host-quick-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.host-quick-actions button{justify-content:flex-start;min-width:0;min-height:44px;gap:8px;padding:8px 10px;white-space:normal;text-align:left}
+.host-quick-actions button .icon{flex:none;width:18px;height:18px;color:var(--accent)}
+.host-quick-actions button span{min-width:0;overflow-wrap:anywhere}
+.host-reboot-row{margin-top:.7rem;padding-top:.7rem}
+.host-reboot-row button{min-height:44px;white-space:normal}
+.host-reboot-row p{overflow-wrap:anywhere}
+.host-overview #host-nginx-feedback:empty,.terminal-panel #terminal-feedback:empty,.terminal-panel #terminal-size:empty{display:none}
+.update-check-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;margin:.65rem 0}
+.update-check-row>div{min-width:0;overflow-wrap:anywhere}
+.update-check-row p{margin:.15rem 0}
+.update-check-row button{flex:none;min-height:44px;white-space:normal;max-width:48%}
+.update-primary-card #update-release-help{width:100%;min-height:44px}
+.update-option-row>div{overflow-wrap:anywhere}
+.compact-disclosure{min-width:0;border-top:1px solid var(--border);margin-top:8px;padding-top:2px}
+.compact-disclosure summary{cursor:pointer;color:var(--accent);font-size:.85rem;font-weight:650;min-height:44px;align-content:center;overflow-wrap:anywhere}
+.compact-disclosure[open] summary{margin-bottom:4px}
+.compact-disclosure summary:focus-visible,.host-quick-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.update-manual .update-option-row{padding:.25rem 0 .55rem;border:0}
+.update-manual>a{display:inline-block;padding:6px 0;font-size:.82rem}
+.terminal-panel .terminal-session{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.terminal-session button,.terminal-export button,#terminal-form .terminal-toolbar button{min-width:0;min-height:44px;white-space:normal;padding-inline:8px}
+.terminal-panel #terminal-interrupt:not(:disabled){border-color:var(--danger);color:var(--danger)}
+.terminal-panel .terminal-keys{grid-template-columns:repeat(auto-fit,minmax(44px,1fr));gap:5px}
+.terminal-panel .terminal-keys button{min-height:44px}
+.terminal-panel #terminal-form{margin-top:12px}
+.terminal-panel .terminal-export{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.terminal-panel #terminal-live{margin-bottom:8px}
+.project-management-panel .project-tool{min-height:64px}
+.project-management-panel .project-tool>span:nth-child(2){overflow-wrap:anywhere}
+.project-management-panel .project-site-toggle{min-height:44px;margin-top:4px;border-color:var(--border)}
+@media(min-width:850px){.host-quick-actions{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:520px){
+  .project-management-panel .project-tool{flex-direction:column;align-items:flex-start;gap:6px;padding:10px;position:relative;justify-content:flex-start}
+  .project-management-panel .project-tool>span:nth-child(2){width:100%;flex:1}
+  .project-management-panel .project-tool>span:last-child{position:absolute;right:10px;top:10px}
+  .project-management-panel .project-tool strong{font-size:.89rem}
+  .project-management-panel .project-tool small{font-size:.75rem}
+  .terminal-panel .terminal-session button,.terminal-panel .terminal-export button{font-size:.78rem}
+  .host-reboot-row{grid-template-columns:minmax(0,1fr)}
+  .host-reboot-row button{justify-self:start}
+}
+@media(max-width:339px){.terminal-panel .terminal-export{grid-template-columns:1fr 1fr}.terminal-panel .terminal-export #terminal-clear{grid-column:1/-1}}
+/* O atributo hidden deve prevalecer sobre display inline-flex dos botões. */
+#page-project-detail [hidden]{display:none!important}
+.terminal-panel textarea{display:block;background:var(--input);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:10px;font-size:1rem;line-height:1.4;margin-top:4px}
+.terminal-panel textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.update-secondary-card .update-option-row:has(+.update-manual){border-bottom:0}
+@media(max-width:520px){
+  .terminal-panel .terminal-output{height:clamp(240px,30dvh,360px);min-height:240px}
+  .terminal-panel .terminal-keys{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .terminal-panel .terminal-keys button{min-width:0}
+}

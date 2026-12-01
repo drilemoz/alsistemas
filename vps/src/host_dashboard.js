@@ -6,7 +6,7 @@ import tls from 'node:tls'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {setTimeout as pause} from 'node:timers/promises'
-import {monitor,projects} from './monitor.js'
+import {monitor,projects,monitorServiceStates} from './monitor.js'
 import {packageProgress} from './dependencies.js'
 
 const REBOOT_FILE = '/etc/alsistemas-vps/reboot-request.json'
@@ -101,9 +101,9 @@ export function hostInterfaces(read=os.networkInterfaces) {
 }
 export async function hostOverview({transfers=0,networkInterfaces=os.networkInterfaces}={}) {
   const before=os.cpus()
-  const [maintenance]=await Promise.all([hostMaintenance(),pause(310)])
+  const [maintenance,serviceStates]=await Promise.all([hostMaintenance(),monitorServiceStates(),pause(310)])
   const cpuPercent=cpuUtilization(before,os.cpus())
-  const sample=monitor()
+  const sample=monitor({serviceStates})
   const network=hostInterfaces(networkInterfaces)
   const rebootRequired=fs.existsSync('/run/reboot-required')
   if (transfers>0) maintenance.busy.push('Transferência de arquivo pelo painel')

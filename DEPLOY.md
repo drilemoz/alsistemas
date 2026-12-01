@@ -1,3 +1,24 @@
+## 2.0.71 — Interface mais simples no celular
+
+- Visão geral com seis atalhos alinhados, ícones e acesso direto ao terminal e às atualizações; avisos de reinício preservados.
+- Atualizações com consulta junto das versões, histórico e última operação visíveis e opções manuais expansíveis.
+- Ferramentas dos projetos com melhor espaço para títulos e descrições no celular; terminal com Ctrl+C próximo da conexão, teclas principais e opções adicionais expansíveis.
+- Nenhuma alteração nos contratos de API ou nas permissões; consulte [interface 2.0.71](vps/docs/INTERFACE-2.0.71.md).
+
+## 2.0.70 — Segurança, estabilidade e desempenho
+
+- Limites de 2 tarefas administrativas e 2 uploads simultâneos por processo, sem liberar a vaga do upload prematuramente quando a conexão fecha.
+- Limites de requisições preservam bloqueios ativos quando a tabela lota; upload em fluxo com erros tratados e limpeza de temporários; saída do helper delimitada em memória.
+- Dashboard compartilha consultas concorrentes, usa cache informativo curto e consulta estados de serviços em lote assíncrono. Sem alteração de privilégios ou dos locks dos workers.
+- Consulte [auditoria direcionada 2.0.70](vps/docs/SEGURANCA-2.0.70.md) para limites, testes e pendências. Sem benchmark ou homologação na EC2.
+
+## 2.0.69 — Histórico de atualizações e recuperação
+
+- Histórico persistente e delimitado por alvo, com etapas, versões, schema, backup e resultado da recuperação.
+- Classificação indicativa de falhas e identificação do estágio original mesmo após tentativa de reversão.
+- API autenticada, janela de consulta compartilhada e exportação TXT; sem gravar mensagens livres ou stderr no novo histórico.
+- Retenção de 30 operações por alvo, sem exclusão de backups. Registro iniciado pelos novos executores, sem reconstruir eventos antigos. Consulte [histórico 2.0.69](vps/docs/HISTORICO-2.0.69.md).
+
 ## 2.0.68 — Saúde rápida e novos reparos assistidos
 
 - Consulta de saúde com indicadores de disco/inodes e estado de cinco unidades, com sugestões explícitas de reparo sem execução automática.

@@ -2410,6 +2410,7 @@ $('logout').addEventListener('click', async () => {
     await api('/api/logout', 'POST')
     resetTerminalView()
     csrf = ''
+    if ($('update-history-dialog').open) $('update-history-dialog').close()
     stopReleaseWatch()
     clearTimeout(aptTimer)
     clearTimeout(hostPoll)
@@ -3106,6 +3107,7 @@ $('revoke-devices').addEventListener('submit', e => {
     e.target.reset()
     resetTerminalView()
     csrf = ''
+    if ($('update-history-dialog').open) $('update-history-dialog').close()
     stopReleaseWatch()
     shown('login')
     $('logout').classList.add('hidden')
@@ -3320,6 +3322,76 @@ function updateConnectionTimestamp(state) {
   const recent = date && !Number.isNaN(date.getTime()) ? ` · último registro da etapa às ${date.toLocaleTimeString('pt-BR')}` : ''
   progressConnection(`Conectado ao painel · consulta às ${new Date().toLocaleTimeString('pt-BR')}${recent}`)
 }
+const updateHistoryLabels = {queued:'Na fila',checking:'Consultando release',downloading:'Download',validating:'Validação',backup:'Backup',installing:'Instalação',verifying:'Verificação',migrating:'Migração do banco',rolling_back:'Reversão',completed:'Concluída',failed:'Falhou',up_to_date:'Já atualizado'}
+const updateHistoryRecovery = {attempted:'Reversão iniciada; resultado não registrado',confirmed:'Reversão concluída pelo executor',unconfirmed:'Reversão não confirmada',assisted_required:'Recuperação assistida necessária'}
+const updateHistoryBackup = {creating:'Criação iniciada, não confirmada',ready:'Criação concluída na operação',removed:'Cópia parcial removida',unconfirmed:'Não confirmado'}
+const updateHistoryReasons = {integrity:'Possível divergência de integridade',compatibility:'Possível incompatibilidade do pacote',capacity:'Possível falta de espaço',download:'Consulta ou download',health:'Verificação após instalação',migration:'Migração ou verificação do banco',backup:'Preparação ou criação do backup',installation:'Instalação',validation:'Validação do pacote ou pré-requisitos',startup:'Inicialização do serviço',unknown:'Causa não classificada'}
+let historyReport = '', historyGeneration = 0
+function historyDate(value) {
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? 'Data não informada' : d.toLocaleString('pt-BR')
+}
+function historyDetails(op) {
+  const lines = []
+  const add = (label, value) => { if (value !== undefined && value !== null) lines.push(`${label}: ${value}`) }
+  add('Operação', op.operationId)
+  add('Início', historyDate(op.startedAt))
+  add('Último evento', historyDate(op.updatedAt))
+  add('Origem', op.mode === 'file' ? 'ZIP' : op.mode === 'github' ? 'GitHub' : undefined)
+  add('Versão anterior', op.installedBefore)
+  add('Versão alvo', op.targetVersion)
+  add('Versão após execução', op.installed)
+  if (Number.isInteger(op.schemaFrom) || Number.isInteger(op.schemaTo)) add('Schema', `${op.schemaFrom ?? '?'} → ${op.schemaTo ?? '?'}`)
+  add('Backup', op.backupSnapshot)
+  add('Estado do backup', updateHistoryBackup[op.backupState])
+  if (typeof op.databaseBackup === 'boolean') add('Exportação SQL registrada', op.databaseBackup ? 'Sim' : 'Não')
+  add('Recuperação', updateHistoryRecovery[op.recovery])
+  add('Etapa da falha', updateHistoryLabels[op.failedStage])
+  add('Indício da causa', updateHistoryReasons[op.reasonCode])
+  add('Tipo de erro', op.errorType)
+  add('Retorno do instalador', op.installerExitCode)
+  lines.push('Etapas registradas:')
+  for (const step of op.steps || []) lines.push(`  ${historyDate(step.updatedAt)} — ${updateHistoryLabels[step.stage] || step.stage}${step.backupState ? ' · ' + (updateHistoryBackup[step.backupState] || '') : ''}${step.recovery ? ' · ' + (updateHistoryRecovery[step.recovery] || '') : ''}`)
+  return lines
+}
+async function loadUpdateHistory() {
+  const generation = ++historyGeneration, session = csrf, target = $('update-history-target').value
+  const list = $('update-history-list'), message = $('update-history-state')
+  historyReport = ''; $('update-history-download').disabled = true; list.replaceChildren(); message.textContent = 'Consultando histórico…'
+  const current = () => generation === historyGeneration && session === csrf && $('update-history-dialog').open
+  try {
+    const data = await api('/api/updates/history', 'GET', undefined, {timeoutMs:8000})
+    if (!current()) return
+    const result = data.targets.find(t => t.id === target)
+    if (!result?.available) { message.textContent = 'Histórico indisponível. O status atual continua acessível na tela de atualização.'; return }
+    const lines = ['AL Sistemas | Histórico de atualizações', `Alvo: ${target}`, 'Registro informativo; backups podem ter sido removidos após a operação. Não comprova recuperação em produção.', '']
+    message.textContent = result.operations.length ? `${result.operations.length} operação(ões) registrada(s).` : 'Nenhuma operação registrada desde a ativação.'
+    for (const op of result.operations) {
+      const details = node('details', '', 'update-history-entry')
+      const stage = updateHistoryLabels[op.stage] || op.stage
+      const terminal = ['completed','failed','up_to_date'].includes(op.stage)
+      const summary = `${stage}${op.targetVersion ? ' · v' + op.targetVersion : ''} · ${historyDate(op.updatedAt)}`
+      details.append(node('summary', summary), node('p', terminal ? '' : 'Última etapa registrada; não confirma que o processo esteja ativo.', 'small muted'), node('pre', historyDetails(op).join('\n'), 'release-text'))
+      list.append(details); lines.push(summary, ...historyDetails(op), '')
+    }
+    historyReport = lines.join('\n'); $('update-history-download').disabled = !result.operations.length
+  } catch (error) { if (current()) message.textContent = 'Não foi possível consultar: ' + error.message }
+}
+function openUpdateHistory(target) {
+  $('update-history-target').value = target
+  if (!$('update-history-dialog').open) $('update-history-dialog').showModal()
+  void loadUpdateHistory()
+}
+$('core-update-history-open').addEventListener('click', () => openUpdateHistory('al-sistemas-vps'))
+$('project-update-history-open').addEventListener('click', () => openUpdateHistory('iguatamaonline'))
+$('update-history-target').addEventListener('change', loadUpdateHistory)
+$('update-history-refresh').addEventListener('click', loadUpdateHistory)
+$('update-history-dialog').addEventListener('close', () => { historyGeneration++; historyReport = ''; $('update-history-list').replaceChildren(); $('update-history-download').disabled = true })
+$('update-history-download').addEventListener('click', () => {
+  if (!csrf || !historyReport) return
+  const url = URL.createObjectURL(new Blob([historyReport], {type:'text/plain;charset=utf-8'}))
+  const a = document.createElement('a'); a.href = url; a.download = `historico-${$('update-history-target').value}-${new Date().toISOString().slice(0,10)}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+})
 function composeUpdateReport(state) {
   const when = state?.time || new Date().toISOString()
   const error = String(state?.message || 'Falha sem mensagem do serviço.').slice(0, 2400)

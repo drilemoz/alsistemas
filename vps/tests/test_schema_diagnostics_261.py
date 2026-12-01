@@ -56,7 +56,7 @@ class WorkerStatusTests(unittest.TestCase):
             request = base / 'request.json'
             request.write_text(json.dumps(dict(id=op,name=p.PROJECT_NAME,mode='file',archive=archive.name,sha256=hashlib.sha256(b'example').hexdigest())))
             request.chmod(0o600)
-            def fail_deploy(archive, update_status):
+            def fail_deploy(archive, update_status, update_context):
                 update_status('backup','backup')
                 update_status('installing','installing')
                 update_status('rolling_back','rollback')

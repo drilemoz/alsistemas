@@ -4,10 +4,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { finished } from 'node:stream/promises'
+import { createRateLimiter, createReadCache } from './runtime_limits.js'
 import { findTrusted, rememberDevice, revokeDevice, revokeAllDevices, trustedDevices, TRUST_MS } from './trusted.js'
 import { updateInfo, checkRelease, createReleaseCache, compareVersion, validateRepo, configureRepo, updateTargets } from './updates.js'
+import { updateHistory } from './update_history.js'
 import { lookupProjectRelease, PORTAL_REPO } from './project_release.js'
 import { audit, dataPath, lastAudit, readJson, writeJson } from './store.js'
 import { base32, constantEquals, hashPassword, matchingTotpStep, randomToken, strongPassword, verifyPassword, verifyTotp } from './security.js'
@@ -26,13 +26,13 @@ import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePo
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 
-const VERSION = '2.0.68'
+const VERSION = '2.0.71'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
 const panelHost = new URL(origin).hostname.toLowerCase()
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url))
-const attempts = new Map()
+const attempts = createRateLimiter()
 const challenges = new Map()
 const csrfSafe = new Set(['GET', 'HEAD'])
 
@@ -123,7 +123,8 @@ async function uploadZip(req, onPercent = () => {}, min = 512) {
     throw Object.assign(new Error('Tipo de arquivo inválido; selecione um ZIP'), { status: 415 })
   const name = `upload-${crypto.randomBytes(12).toString('hex')}.zip`
   const dest = dataPath(name)
-  const output = fs.createWriteStream(dest, { flags: 'wx', mode: 0o600 })
+  const output = await fs.promises.open(dest, 'wx', 0o600)
+  let completed = false
   let count = 0
   const digest = crypto.createHash('sha256')
   try {
@@ -132,26 +133,20 @@ async function uploadZip(req, onPercent = () => {}, min = 512) {
       if (count > maximum || count > length)
         throw Object.assign(new Error('Upload excede o limite informado'), { status: 413 })
       digest.update(chunk)
-      if (!output.write(chunk)) await once(output, 'drain')
+      await output.writeFile(chunk)
     }
     if (count !== length) throw Object.assign(new Error('Upload incompleto'), { status: 400 })
-    output.end()
-    await finished(output)
+    await output.close()
+    completed = true
     return { name, sha256: digest.digest('hex') }
-  } catch (error) {
-    output.destroy()
-    throw error
   } finally {
-    if (!output.writableFinished) fs.rmSync(dest, { force: true })
+    if (!completed) {
+      try { await output.close() } finally { await fs.promises.rm(dest, { force: true }) }
+    }
   }
 }
 function limit(ip, name, max = 5) {
-  const key = `${ip}:${name}`
-  const old = attempts.get(key) || { count: 0, until: Date.now() + 15 * 60000 }
-  if (old.until < Date.now()) { old.count = 0; old.until = Date.now() + 15 * 60000 }
-  old.count += 1; attempts.set(key, old)
-  if (attempts.size > 1000) attempts.clear()
-  return old.count <= max
+  return attempts.allow(`${ip}:${name}`, max)
 }
 function clientIp(req) {
   // Usa o endereço do socket: X-Real-IP pode ser forjado por processos locais.
@@ -167,25 +162,35 @@ function serveUi(req, res) {
   const paths = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/terminal-screen.js': ['terminal-screen.js','text/javascript; charset=utf-8'], '/integrations.js': ['integrations.js', 'text/javascript; charset=utf-8'], '/domains.js': ['domains.js', 'text/javascript; charset=utf-8'], '/hosting.js': ['hosting.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/tutorial-instalacao.html': ['tutorial-instalacao.html', 'text/html; charset=utf-8'] }
   Object.assign(paths, { '/maintenance-worker.js':['maintenance-worker.js','text/javascript; charset=utf-8'], '/maintenance-offline.html':['maintenance-offline.html','text/html; charset=utf-8'], '/maintenance-offline.js':['maintenance-offline.js','text/javascript; charset=utf-8'], '/maintenance-offline.css':['maintenance-offline.css','text/css; charset=utf-8'] })
   const asset = paths[pathname]
-  if (!asset) return fail(res, 404, 'Não encontrado')
+  if (!Object.hasOwn(paths, pathname)) return fail(res, 404, 'Não encontrado')
   const source = path.join(publicDir, asset[0])
   res.writeHead(200, { 'content-type': asset[1], 'x-content-type-options': 'nosniff', 'cache-control': 'no-store',
     'content-security-policy': pathname === '/tutorial-instalacao.html' ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'" : "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' })
-  fs.createReadStream(source).pipe(res)
+  if (req.method === 'HEAD') return res.end()
+  const stream = fs.createReadStream(source)
+  stream.on('error', () => res.destroy())
+  res.on('close', () => stream.destroy())
+  stream.pipe(res)
 }
 function runTask(task) {
   return new Promise((resolve, reject) => {
     const proc = spawn('/usr/bin/sudo', ['-n', '/usr/local/libexec/alsistemas-helper'], { stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true })
-    const killSubprocessGroup = () => { try { process.kill(-proc.pid, 'SIGKILL') } catch { proc.kill('SIGKILL') } }
-    let output = ''; let error = ''
+    const killSubprocessGroup = () => { try { process.kill(-proc.pid, 'SIGKILL') } catch { try { proc.kill('SIGKILL') } catch { /* sem permissão para sinalizar */ } } }
+    let output = ''; let error = ''; let overflow = false
+    const outputLimit = ['project_file_explorer','project_diagnostics'].includes(task.action) ? 262144 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
+    let outputBytes = 0, errorBytes = 0
     const deadline = task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
-    proc.stdout.on('data', c => { output += c; if (output.length > (['project_file_explorer','project_diagnostics'].includes(task.action) ? 262144 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192)) killSubprocessGroup() })
-    proc.stderr.on('data', c => { error += c; if (error.length > 8192) killSubprocessGroup() })
+    proc.stdout.setEncoding('utf8'); proc.stderr.setEncoding('utf8')
+    function tooMuch() { if (!overflow) { overflow = true; killSubprocessGroup() } }
+    proc.stdout.on('data', c => { if (!overflow) { outputBytes += Buffer.byteLength(c); if (outputBytes > outputLimit) tooMuch(); else output += c } })
+    proc.stderr.on('data', c => { if (!overflow) { errorBytes += Buffer.byteLength(c); if (errorBytes > 8192) tooMuch(); else error += c } })
+    proc.stdin.on('error', () => { /* EPIPE: close/error do processo informa o resultado. */ })
     proc.on('error', err => { clearTimeout(timer); reject(err) })
     proc.on('close', code => {
       clearTimeout(timer)
+      if (overflow) return reject(new Error('Resposta do executor excedeu o limite permitido.'))
       try {
         const result = JSON.parse(output)
         if (code !== 0 || !result.ok) reject(new Error(result.error || 'Erro na tarefa'))
@@ -216,11 +221,15 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
   hostStatus = hostRebootStatus, hostMonitor = hostOverview, siteHealth = hostSites, releaseLookup = checkRelease, projectReleaseLookup = lookupProjectRelease,
   ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {} } = {}) {
   const releaseCache = createReleaseCache({load:releaseLookup})
+  const readHost = createReadCache(() => hostMonitor({transfers:0}), 3000)
+  const readSites = createReadCache(siteHealth, 10000)
   let rebootRequesting = false, activeTransfers = 0, activeTasks = 0
   const executeTask = taskRunner
   taskRunner = async task => {
     if (task.action !== 'schedule_host_reboot' && (rebootRequesting || rebootPending(hostStatus())))
       throw new Error('Há um reinício solicitado. Aguarde a VPS voltar.')
+    if (task.action !== 'schedule_host_reboot' && activeTasks >= 2)
+      throw Object.assign(new Error('Limite de tarefas simultâneas atingido. Aguarde a conclusão e tente novamente.'), {status: 429})
     if (task.action !== 'schedule_host_reboot') activeTasks++
     try { return await executeTask(task) }
     finally { if (task.action !== 'schedule_host_reboot') activeTasks-- }
@@ -233,6 +242,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
     res.setHeader('referrer-policy', 'no-referrer')
     res.setHeader('x-frame-options', 'DENY')
     const ip = clientIp(req)
+    let transferTracked = false
     try {
       const path = new URL(req.url || '/', 'http://localhost').pathname
       if (!path.startsWith('/api/')) {
@@ -282,7 +292,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           audit('login_failed', { ip }); return fail(res, 401, 'Senha ou código TOTP inválido')
         }
         if (totpValid) writeJson('admin.json', { ...admin, lastTotpStep: step })
-        attempts.delete(`${ip}:login`)
+        attempts.reset(`${ip}:login`)
         const info = newSession(res)
         if (input.trustDevice === true && totpValid) {
           const device = rememberDevice(req.headers['user-agent'])
@@ -373,10 +383,9 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
       }
       if (req.method==='POST' && (path==='/api/updates/upload' || path==='/api/projects/iguatamaonline/update/upload' ||
           /^\/api\/projects\/[a-z][a-z0-9-]{1,39}\/hosting\/upload$/.test(path))) {
+        if (activeTransfers >= 2) return fail(res,429,'Limite de uploads simultâneos atingido. Aguarde os envios em andamento.')
         activeTransfers++
-        let released=false
-        const release=()=>{ if (!released) {released=true;activeTransfers--} }
-        res.once('finish',release);res.once('close',release)
+        transferTracked = true
       }
       if (path === '/api/security/devices' && req.method === 'GET') return json(res, 200, { devices: trustedDevices(), currentId: findTrusted(cookies(req).als_trusted)?.id || null })
       if (path === '/api/security/forget-device' && req.method === 'POST') {
@@ -468,7 +477,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
             return json(res,200,await dnsDiagnostics(zone,{host,type,mode:servers ? 'servers' : 'record'},diagnosticOptions))
           }
           if (resource === 'dns') return json(res, 200, { records:await listSpaceshipDns(zone, provider) })
-          try { return json(res, 200, await taskRunner(listed)) } catch (error) { return fail(res, 422, error.message) }
+          try { return json(res, 200, await taskRunner(listed)) } catch (error) { return fail(res, error.status || 422, error.message) }
         }
         const input = await body(req)
         if (resource === 'pointer' || resource === 'settings') {
@@ -480,7 +489,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           if (Object.keys(input).sort().join(',') !== 'host,ip') return fail(res, 400, 'Parâmetros do diagnóstico inválidos.')
           const {host} = redirectSource(zone, input.host, panelHost)
           let rules
-          try { rules = await taskRunner(listed) } catch (error) { return fail(res, 422, error.message) }
+          try { rules = await taskRunner(listed) } catch (error) { return fail(res, error.status || 422, error.message) }
           const rule = rules.items.find(item => item.host === host)
           if (!rule) return fail(res, 404, 'Redirecionamento não encontrado no painel.')
           return json(res, 200, await redirectDiagnostics(rule, input.ip))
@@ -506,9 +515,10 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return json(res, 200, result)
         } catch (error) {
           audit('domain_redirect_change', { ip, name:host, action:saving ? 'salvar' : 'excluir', success:false })
-          return fail(res, 422, error.message)
+          return fail(res, error.status || 422, error.message)
         }
       }
+      if (path === '/api/updates/history' && req.method === 'GET') return json(res, 200, updateHistory())
       if (path === '/api/updates/targets' && req.method === 'GET') return json(res, 200, updateTargets(VERSION, PORTAL_REPO))
       if (path === '/api/updates' && req.method === 'GET') return json(res, 200, updateInfo(VERSION))
       if (path === '/api/updates/availability' && req.method === 'GET') {
@@ -608,17 +618,21 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return json(res, 202, result)
         } catch (error) {
           audit('package_' + operation + '_rejected', { ip, package: input.package })
-          return fail(res, 422, error.message)
+          return fail(res, error.status || 422, error.message)
         }
       }
       if (path === '/api/monitor' && req.method === 'GET') {
-        const sample = await hostMonitor({transfers:activeTransfers})
-        if (activeTasks>0 && sample.maintenance) sample.maintenance.busy.push('Tarefa administrativa em andamento')
+        const sample = await readHost()
+        if (sample.reboot) sample.reboot = hostStatus()
+        if (sample.maintenance) {
+          if (activeTransfers>0) sample.maintenance.busy.push('Transferência de arquivo pelo painel')
+          if (activeTasks>0) sample.maintenance.busy.push('Tarefa administrativa em andamento')
+        }
         return json(res,200,sample)
       }
       if (path === '/api/host/sites' && req.method === 'GET') {
         if (!limit(ip,'host-sites',45)) return fail(res,429,'Muitas consultas de sites.')
-        return json(res,200,await siteHealth())
+        return json(res,200,await readSites())
       }
       if (path === '/api/services' && req.method === 'GET') return json(res, 200, serviceDiagnostics())
       if (path === '/api/services/inventory' && req.method === 'GET') {
@@ -634,7 +648,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           const result=await taskRunner({action:'control_service',unit:input.unit,operation:input.operation})
           audit('service_action',{ip,name:input.unit,action:input.operation,success:true})
           return json(res,202,result)
-        } catch (error) { return fail(res,422,error.message) }
+        } catch (error) { return fail(res,error.status || 422,error.message) }
       }
       if (path === '/api/backups' && req.method === 'GET') {
         try { return json(res, 200, await taskRunner({ action: 'list_backups' })) }
@@ -661,7 +675,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           const result = await taskRunner({ action: 'verify_backup', name, archive: input.archive })
           audit('project_backup_verified', { ip, name, integrity: result.integrity })
           return json(res, 200, result)
-        } catch (error) { return fail(res, 422, error.message) }
+        } catch (error) { return fail(res, error.status || 422, error.message) }
       }
       // Diagnóstico e histórico por projeto: consulta autenticada e somente leitura.
       // Não fornece terminal, não lê .env e não confunde configuração HTTPS com teste público.
@@ -713,7 +727,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return json(res, 200, result)
         } catch (error) {
           if (task.mode === 'chmod') audit('project_file_mode_failed', { ip, name, path: task.path })
-          return fail(res, 422, error.message)
+          return fail(res, error.status || 422, error.message)
         }
       }
       // Gerenciador de arquivos do projeto: leitura e configuração por helper privilegiado.
@@ -748,14 +762,14 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return json(res, 200, result)
         } catch (error) {
           if (req.method === 'POST') audit('project_permissions_failed', { ip, name, mode: task.mode })
-          return fail(res, 422, error.message)
+          return fail(res, error.status || 422, error.message)
         }
       }
       // Manutenção de projeto externo: escopo fixo, nunca aceita caminhos do navegador.
       if (path === '/api/projects/iguatamaonline/maintenance' && req.method === 'GET') {
         if (!limit(ip, 'external-inspect', 24)) return fail(res, 429, 'Limite de inspeções excedido')
         try { return json(res, 200, await taskRunner({ action: 'inspect_external_project', name: 'iguatamaonline' })) }
-        catch (error) { return fail(res, 422, error.message) }
+        catch (error) { return fail(res, error.status || 422, error.message) }
       }
       if (path === '/api/projects/iguatamaonline/update/status' && req.method === 'GET') {
         const result = readJson('project-update-status.json')
@@ -780,7 +794,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return json(res, 200, result)
         } catch (error) {
           audit('task_failed', { ip, action: task.action, name: task.name, reason: error.message })
-          return fail(res, 422, error.message)
+          return fail(res, error.status || 422, error.message)
         }
       }
       if (path === '/api/projects/iguatamaonline/update/release' && req.method === 'GET') {
@@ -800,7 +814,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           const result = await taskRunner({ action: 'start_project_update', name: 'iguatamaonline', mode: 'github', repo: input.repo, ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}) })
           audit('task_requested', { ip, action: 'start_project_update', name: 'iguatamaonline' })
           return json(res, 202, result)
-        } catch (error) { audit('task_failed', { ip, action: 'start_project_update', name: 'iguatamaonline', reason: error.message }); return fail(res, 422, error.message) }
+        } catch (error) { audit('task_failed', { ip, action: 'start_project_update', name: 'iguatamaonline', reason: error.message }); return fail(res, error.status || 422, error.message) }
       }
       if (path === '/api/projects/iguatamaonline/update/upload' && req.method === 'POST') {
         if (!limit(ip, 'external-upload', 5)) return fail(res, 429, 'Limite de uploads excedido')
@@ -873,7 +887,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return json(res,200,result)
         } catch (error) {
           if (repair) audit('project_diagnostic_repair',{name,ip,repair:operation,success:false})
-          return fail(res,422,error.message)
+          return fail(res,error.status || 422,error.message)
         }
       }
       const uploadLimitsRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/upload-limits$/.exec(path)
@@ -887,7 +901,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           Object.assign(task,{mode:'apply',nginx:input.nginx,upload:input.upload,post:input.post})
         }
         try { const result = await taskRunner(task); if (req.method==='POST') audit('project_upload_limits',{ip,name,success:true}); return json(res,200,result) }
-        catch (error) { return fail(res,422,error.message) }
+        catch (error) { return fail(res,error.status || 422,error.message) }
       }
       if (path === '/api/projects' && req.method === 'GET') return json(res, 200, { projects: projects() })
       if (path === '/api/audit' && req.method === 'GET') return json(res, 200, { events: lastAudit() })
@@ -915,7 +929,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return json(res, 200, result)
         } catch (err) {
           audit('task_failed', { ip, action: task.action, name: task.name, reason: err.message, ...taskDetails })
-          return fail(res, 422, err.message)
+          return fail(res, err.status || 422, err.message)
         }
       }
       return fail(res, 404, 'Rota não encontrada')
@@ -923,6 +937,8 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
       if (err.code === 'ENOENT') return fail(res, 503, 'Instalação incompleta: execute o instalador')
       console.error('[AL Sistemas]', err.message)
       return fail(res, err.status || 500, err.status ? err.message : 'Falha interna')
+    } finally {
+      if (transferTracked) activeTransfers--
     }
   })
   server.on('close',()=>terminal.dispose())

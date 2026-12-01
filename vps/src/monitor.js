@@ -1,7 +1,8 @@
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { indexSiteDomains } from './project_inspector.js'
 const root = '/var/www/projetos'
 const allowed = ['nginx', 'php8.3-fpm', 'mariadb', 'alsistemas-vps']
@@ -16,7 +17,7 @@ export function parseMeminfo(text) {
   }
   return result
 }
-export function monitor({ read = fs.readFileSync, statfs = fs.statfsSync } = {}) {
+export function monitor({ read = fs.readFileSync, statfs = fs.statfsSync, serviceStates } = {}) {
   let mem = {}
   let total = null, free = null
   try { mem = parseMeminfo(read('/proc/meminfo', 'utf8')) } catch { /* fallback para RAM */ }
@@ -27,7 +28,7 @@ export function monitor({ read = fs.readFileSync, statfs = fs.statfsSync } = {})
       free = disk.bavail * disk.bsize
     }
   } catch { /* o restante da leitura continua disponível */ }
-  const services = Object.fromEntries(allowed.map(name => {
+  const services = serviceStates ?? Object.fromEntries(allowed.map(name => {
     try {
       const status = execFileSync('/bin/systemctl', ['is-active', name], { timeout: 1500, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
       return [name, status]
@@ -41,6 +42,22 @@ export function monitor({ read = fs.readFileSync, statfs = fs.statfsSync } = {})
     swap: { total: mem.SwapTotal ?? null, free: mem.SwapFree ?? null },
     disk: { total, free, used: total === null ? null : total - free }, services,
   }
+}
+// Um único subprocesso assíncrono para o dashboard; estado ausente não é inferido.
+export async function monitorServiceStates(exec = promisify(execFile)) {
+  const states = Object.fromEntries(allowed.map(name => [name, 'inactive/unknown']))
+  let raw
+  try {
+    const result = await exec('/bin/systemctl', ['show', '--property=Id,ActiveState,LoadState', '--no-pager', '--', ...allowed.map(name => name + '.service')],
+      { timeout: 2000, encoding: 'utf8', maxBuffer: 16 * 1024 })
+    raw = result.stdout
+  } catch { return states }
+  for (const block of String(raw).trim().split(/\n\s*\n/)) {
+    const fields = Object.fromEntries(block.split('\n').filter(line => line.includes('=')).map(line => line.split(/=(.*)/, 2)))
+    const name = typeof fields.Id === 'string' ? fields.Id.replace(/\.service$/, '') : ''
+    if (Object.hasOwn(states, name) && fields.LoadState === 'loaded' && ['active','inactive','failed','activating','deactivating','reloading','refreshing','maintenance'].includes(fields.ActiveState)) states[name] = fields.ActiveState
+  }
+  return states
 }
 // Catálogo estritamente informativo. As autorizações continuam nas rotas e no helper.
 export function discoverProjectDomain(folder, configDir = '/etc/nginx/sites-enabled') {

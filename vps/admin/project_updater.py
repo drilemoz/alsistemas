@@ -12,6 +12,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from update_intake import safe_release_url
+from update_history import record_safely
 from project_maintenance import (
     PROJECT_NAME, BACKUP_ROOT, MAX_ARCHIVE, ProjectError, backup_list,
     deploy_archive, validate_archive, private_backup_root, installed_schema, PROJECT_ROOT, verify_project, guard_mutation_ownership,
@@ -35,6 +36,7 @@ def status(op_id, stage, message, percent=None, **extra):
         als = pwd.getpwnam('alsistemas')
         os.fchown(stream.fileno(), als.pw_uid, als.pw_gid)
     os.replace(out, STATUS)
+    record_safely(STATUS.parent, 'iguatamaonline', obj)
 
 
 class RestrictedRedirect(urllib.request.HTTPRedirectHandler):
@@ -113,13 +115,16 @@ def main():
     failed_stage = 'validating'
     schema = {}
     rollback_attempted = False
+    context = {}
+    def update_context(**extra):
+        context.update(extra)
     def progress(stage, message, **extra):
         nonlocal failed_stage, rollback_attempted
         if stage == 'rolling_back':
             rollback_attempted = True
         else:
             failed_stage = stage
-        status(op_id, stage, message, **schema, **extra)
+        status(op_id, stage, message, **context, **schema, **extra)
     try:
         progress('validating', 'Validando solicitação', mode=requested_mode, archive=requested_archive, sha256Prefix=requested_sha)
         private_backup_root(BACKUP_ROOT)
@@ -149,10 +154,10 @@ def main():
         guard_mutation_ownership(PROJECT_ROOT)
         schema['schemaFrom'] = installed_schema(PROJECT_ROOT)
         progress('validating', 'Pacote validado; preparando verificações de compatibilidade', version=preview['version'], mode=requested_mode, archive=archive.name if archive else requested_archive, repo=details.get('repo'))
-        installed = deploy_archive(archive, update_status=lambda stage, message: progress(stage, message, version=preview['version'], mode=requested_mode, archive=archive.name if archive else requested_archive, repo=details.get('repo')))
-        status(op_id, 'complete', 'Atualização concluída; código e revisão do banco verificados', percent=100, result=installed, **schema, version=preview['version'], mode=requested_mode, archive=archive.name if archive else requested_archive, **details)
+        installed = deploy_archive(archive, update_status=lambda stage, message: progress(stage, message, version=preview['version'], mode=requested_mode, archive=archive.name if archive else requested_archive, repo=details.get('repo')), update_context=update_context)
+        status(op_id, 'complete', 'Atualização concluída; código e revisão do banco verificados', percent=100, result=installed, **context, **schema, version=preview['version'], mode=requested_mode, archive=archive.name if archive else requested_archive, **details)
     except Exception as exc:
-        status(op_id, 'failed', 'Falha na atualização: ' + (str(exc)[:400] if isinstance(exc, ProjectError) else type(exc).__name__), mode=requested_mode, repo=details.get('repo') or req.get('repo'), archive=archive.name if archive else requested_archive, sha256Prefix=requested_sha, version=preview['version'] if preview else None, errorType=type(exc).__name__, failedStage=failed_stage, rollbackAttempted=rollback_attempted, **schema)
+        status(op_id, 'failed', 'Falha na atualização: ' + (str(exc)[:400] if isinstance(exc, ProjectError) else type(exc).__name__), mode=requested_mode, repo=details.get('repo') or req.get('repo'), archive=archive.name if archive else requested_archive, sha256Prefix=requested_sha, version=preview['version'] if preview else None, errorType=type(exc).__name__, failedStage=failed_stage, rollbackAttempted=rollback_attempted, **context, **schema)
         raise
     finally:
         if archive is not None and archive.name.startswith('project-upload-'):

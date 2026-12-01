@@ -51,7 +51,7 @@ export function hashPassword(password, salt = crypto.randomBytes(16).toString('h
   return `scrypt$${salt}$${key}`
 }
 export function verifyPassword(password, encoded) {
-  if (typeof password !== 'string' || typeof encoded !== 'string') return false
+  if (typeof password !== 'string' || password.length > 256 || typeof encoded !== 'string') return false
   const [algo, salt] = encoded.split('$')
   if (algo !== 'scrypt' || !/^[0-9a-f]{32}$/.test(salt || '')) return false
   return constantEquals(hashPassword(password, salt), encoded)

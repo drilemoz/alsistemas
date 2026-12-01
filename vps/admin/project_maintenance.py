@@ -749,7 +749,7 @@ def _copy_with_hash(source, destination):
 
 
 @coordinated
-def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_status=lambda s, msg: None):
+def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_status=lambda s, msg: None, update_context=lambda **extra: None):
     root = verify_project(PROJECT_NAME, root)
     guard_mutation_ownership(root)
     recovery_guard(backups)
@@ -816,6 +816,7 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
     maintenance = False
     migration_started = False
     recovery = backup_parent / 'schema-recovery.json'
+    update_context(backupSnapshot=snapshot.name, backupState='creating', databaseBackup=False, installedBefore=current)
     update_status('backup', 'Criando cópia privada dos arquivos que serão alterados')
     try:
         if old_schema is not None:
@@ -826,6 +827,7 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
             maintenance = True
             update_status('backup', 'Exportando banco MariaDB antes da atualização')
             metadata['database'] = database_backup(root, snapshot)
+            update_context(databaseBackup=bool(metadata['database']))
         for rel, entry in info['entries'].items():
             old = originals.get(rel)
             if old:
@@ -835,6 +837,7 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
             metadata['entries'].append({'path': rel, 'existed': bool(old), 'mode': stat.S_IMODE(old.st_mode) if old else 0o644,
                                         'uid': old.st_uid if old else root.stat().st_uid, 'gid': old.st_gid if old else root.stat().st_gid})
         _save_json_exclusive(snapshot / 'metadata.json', metadata)
+        update_context(backupState='ready')
         if old_schema is not None:
             _save_json_exclusive(recovery, {'backup': snapshot.name, 'from': old_schema, 'to': new_schema, 'version': info['version']})
         update_status('installing', 'Instalando os arquivos de código verificados')
@@ -880,9 +883,15 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
                 'note': 'Código verificado; banco exportado e schema conferido quando aplicável. Uploads preservados.'}
     except Exception as exc:
         if migration_started:
+            update_context(recovery='assisted_required')
             raise ProjectError('Migração/verificação interrompida; backup '+snapshot.name+' preservado. Recuperação assistida obrigatória. Causa: '+(str(exc)[:160] if isinstance(exc, ProjectError) else type(exc).__name__)) from exc
-        if maintenance and change_log and php_job(root, 'probe') != str(old_schema):
-            raise ProjectError('Schema alterado por outra execução; código e backup preservados para recuperação assistida.') from exc
+        if maintenance and change_log:
+            # Se o probe falhar, não se pode afirmar que a reversão é segura.
+            update_context(recovery='unconfirmed')
+            if php_job(root, 'probe') != str(old_schema):
+                update_context(recovery='assisted_required')
+                raise ProjectError('Schema alterado por outra execução; código e backup preservados para recuperação assistida.') from exc
+        update_context(recovery='unconfirmed')
         update_status('rolling_back', 'Erro antes da migração; revertendo arquivos alterados')
         for rel in reversed(change_log):
             target = checked_target(root, rel, must_exist=False, for_write=True)
@@ -897,12 +906,15 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
             # Admin/login do portal pode executar migração mesmo durante manutenção.
             # Caso a revisão tenha mudado, manter o bloqueio de recuperação.
             if php_job(root, 'probe') != str(old_schema):
+                update_context(recovery='assisted_required')
                 raise ProjectError('Schema alterado por outra execução; recuperação assistida necessária.') from exc
             php_job(root, 'maintenance-off')
         if old_schema is not None:
             recovery.unlink(missing_ok=True)
         if not (snapshot / 'metadata.json').exists():
             shutil.rmtree(snapshot)
+            update_context(backupState='removed', databaseBackup=False)
+        update_context(recovery='confirmed')
         raise
 
 

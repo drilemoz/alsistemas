@@ -73,8 +73,13 @@ class CumulativeSchemaTests(unittest.TestCase):
         def fail(root,name,output=None):
             if name=='migrate-verified': raise p.ProjectError('verificação estrutural falhou')
             return self.job(root,name,output)
+        context = {}
         with patch.object(p,'php_job',side_effect=fail), self.assertRaisesRegex(p.ProjectError,'Recuperação assistida'):
-            self.f.deploy()
+            p.deploy_archive(self.f.archive,root=self.f.root,backups=self.f.backups,update_context=lambda **extra: context.update(extra))
+        self.assertEqual(context['recovery'], 'assisted_required')
+        self.assertEqual(context['backupState'], 'ready')
+        self.assertTrue(context['databaseBackup'])
+        self.assertTrue((self.f.backups/context['backupSnapshot']/'database.sql').is_file())
         self.assertTrue(self.f.maintenance)
         self.assertTrue((self.f.backups/'schema-recovery.json').is_file())
         self.assertEqual(len(list(self.f.backups.glob('code-*/database.sql'))),1)
