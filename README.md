@@ -1,3 +1,10 @@
+## 2.0.82 — Pacote completo de continuidade com workflow único
+
+- Nova versão sequencial do código-fonte completo, mantendo as correções de testes da 2.0.81 e somente `.github/workflows/vps-signed-release.yml`.
+- Metadados, instalador, componentes, lockfiles e testes de identidade sincronizados.
+- O arquivo `.github/workflows/vps-tests.yml` permanece excluído do pacote. Se o importador não sincronizar exclusões, remova-o do repositório antes do envio para evitar duas execuções.
+- Esta versão não acrescenta operações de copiar, mover ou renomear arquivos; essas melhorias ficam para o próximo ciclo. Nenhuma mudança no servidor de produção.
+
 ## 2.0.81 — Workflow único e correção de testes no GitHub Actions
 
 - Corrige a inicialização prematura do armazenamento nos testes de timers e TLS: `ALS_DATA_DIR` é definido antes de importar módulos dependentes, com checagem explícita do diretório temporário. Os testes não acessam `/var/lib/alsistemas`.
