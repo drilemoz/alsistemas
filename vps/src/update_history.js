@@ -8,7 +8,7 @@ const textFields = {
   mode: /^(file|github)$/, installedBefore: /^\d{1,9}(\.\d{1,9}){2}$/, targetVersion: /^\d{1,9}(\.\d{1,9}){2}$/, installed: /^\d{1,9}(\.\d{1,9}){2}$/,
   backupSnapshot: /^(pre-update-\d{8}T\d{6}Z-\d{1,12}|code-\d{8}T\d{6}Z-[a-f0-9]{8})$/,
   backupState: /^(creating|ready|removed|unconfirmed)$/, recovery: /^(attempted|confirmed|unconfirmed|assisted_required)$/,
-  errorType: /^[A-Za-z][A-Za-z0-9_]{0,59}$/, reasonCode: /^(integrity|compatibility|capacity|download|health|migration|backup|installation|validation|startup|unknown)$/
+  errorType: /^[A-Za-z][A-Za-z0-9_]{0,59}$/, reasonCode: /^(integrity|compatibility|concurrency|capacity|download|health|migration|backup|installation|validation|startup|unknown)$/
 }
 function safeFields(raw) {
   const row = {}

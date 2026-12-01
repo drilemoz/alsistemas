@@ -19,7 +19,7 @@ export function parseMeminfo(text) {
 }
 export function monitor({ read = fs.readFileSync, statfs = fs.statfsSync, serviceStates } = {}) {
   let mem = {}
-  let total = null, free = null
+  let total = null, free = null, inodes = { total: null, free: null }
   try { mem = parseMeminfo(read('/proc/meminfo', 'utf8')) } catch { /* fallback para RAM */ }
   try {
     const disk = statfs('/')
@@ -27,6 +27,7 @@ export function monitor({ read = fs.readFileSync, statfs = fs.statfsSync, servic
       total = disk.blocks * disk.bsize
       free = disk.bavail * disk.bsize
     }
+    if (Number.isSafeInteger(disk.files) && disk.files > 0 && Number.isSafeInteger(disk.ffree) && disk.ffree >= 0 && disk.ffree <= disk.files) inodes = { total: disk.files, free: disk.ffree }
   } catch { /* o restante da leitura continua disponível */ }
   const services = serviceStates ?? Object.fromEntries(allowed.map(name => {
     try {
@@ -40,7 +41,7 @@ export function monitor({ read = fs.readFileSync, statfs = fs.statfsSync, servic
     uptimeSeconds: Math.floor(os.uptime()), cpuCount: os.cpus().length,
     loadAverage: load, ram: { total: mem.MemTotal || os.totalmem(), available: mem.MemAvailable ?? os.freemem(), source: mem.MemAvailable != null ? 'available' : 'free' },
     swap: { total: mem.SwapTotal ?? null, free: mem.SwapFree ?? null },
-    disk: { total, free, used: total === null ? null : total - free }, services,
+    disk: { total, free, used: total === null ? null : total - free, inodes }, services,
   }
 }
 // Um único subprocesso assíncrono para o dashboard; estado ausente não é inferido.

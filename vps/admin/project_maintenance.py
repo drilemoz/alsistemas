@@ -285,6 +285,23 @@ def copy_code(root, rel, destination):
         out.flush(); os.fsync(out.fileno())
 
 
+def backup_digest(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ProjectError('Arquivo de backup inseguro.')
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def checked_backup_copy(root, rel, destination):
+    copy_code(root, rel, destination)
+    digest = backup_digest(destination)
+    with open_code(root, rel) as source:
+        if hashlib.file_digest(source, 'sha256').hexdigest() != digest:
+            raise ProjectError('Integridade do backup divergente: ' + rel)
+    return digest
+
+
 def install_code(root, rel, content, uid, gid, mode):
     with code_parent(root, rel, create=True) as (fd, name, approved):
         if uid not in approved or mode & 0o7022:
@@ -707,6 +724,9 @@ def schema_diagnostics(root=PROJECT_ROOT, backups=BACKUP_ROOT):
             flag = backups / 'schema-recovery.json'
             pending = flag.exists() or flag.is_symlink()
             add('Recuperação de schema', 1 if pending else 0, 'Pendente; preservar código e SQL' if pending else 'Sem marcador de recuperação')
+            code_flag = backups / 'code-recovery.json'
+            code_pending = code_flag.exists() or code_flag.is_symlink()
+            add('Recuperação de código', 1 if code_pending else 0, 'Pendente; preservar cópia temporária' if code_pending else 'Sem marcador de recuperação')
     except FileNotFoundError:
         add('Pasta privada de backup', 0, 'Ainda não existe; criada apenas na implantação.')
     except OSError as exc:
@@ -733,6 +753,9 @@ def recovery_guard(backups):
     flag = backups / 'schema-recovery.json'
     if flag.exists() or flag.is_symlink():
         raise ProjectError('Recuperação de schema pendente. Confira schema-recovery.json e o backup privado por SSH antes de novas alterações.')
+    code_flag = backups / 'code-recovery.json'
+    if code_flag.exists() or code_flag.is_symlink():
+        raise ProjectError('Recuperação de código pendente. Preserve a cópia indicada em code-recovery.json e solicite recuperação assistida.')
 
 
 def _copy_with_hash(source, destination):
@@ -810,7 +833,7 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
     snapshot = backup_parent / ('code-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + os.urandom(4).hex())
     snapshot.mkdir(mode=0o700)
     change_log = []
-    metadata = {'project': PROJECT_NAME, 'from': current, 'to': info['version'], 'entries': [],
+    metadata = {'project': PROJECT_NAME, 'from': current, 'to': info['version'], 'entries': [], 'integritySchema': 1,
                 'schemaFrom': old_schema, 'schemaTo': new_schema, 'migrationPolicy': policy,
                 'minPhp': min_php, 'runtimePhp': runtime_php}
     maintenance = False
@@ -833,9 +856,10 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
             if old:
                 backup_file = snapshot / rel
                 backup_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                copy_code(root, rel, backup_file)
+                digest = checked_backup_copy(root, rel, backup_file)
             metadata['entries'].append({'path': rel, 'existed': bool(old), 'mode': stat.S_IMODE(old.st_mode) if old else 0o644,
-                                        'uid': old.st_uid if old else root.stat().st_uid, 'gid': old.st_gid if old else root.stat().st_gid})
+                                        'uid': old.st_uid if old else root.stat().st_uid, 'gid': old.st_gid if old else root.stat().st_gid,
+                                        **({'sha256': digest} if old else {})})
         _save_json_exclusive(snapshot / 'metadata.json', metadata)
         update_context(backupState='ready')
         if old_schema is not None:
@@ -892,7 +916,11 @@ def deploy_archive(archive, *, root=PROJECT_ROOT, backups=BACKUP_ROOT, update_st
                 update_context(recovery='assisted_required')
                 raise ProjectError('Schema alterado por outra execução; código e backup preservados para recuperação assistida.') from exc
         update_context(recovery='unconfirmed')
-        update_status('rolling_back', 'Erro antes da migração; revertendo arquivos alterados')
+        try:
+            update_status('rolling_back', 'Erro antes da migração; revertendo arquivos alterados')
+        except Exception:
+            # A telemetria não pode impedir a tentativa de recuperação.
+            pass
         for rel in reversed(change_log):
             target = checked_target(root, rel, must_exist=False, for_write=True)
             if rel in originals:
@@ -929,7 +957,7 @@ def restore_code(backup_id, *, root=PROJECT_ROOT, backups=BACKUP_ROOT):
     if folder.is_symlink() or not folder.is_dir():
         raise ProjectError('Backup indisponível.')
     metadata_file = folder / 'metadata.json'
-    if metadata_file.is_symlink() or not metadata_file.is_file() or metadata_file.stat().st_size > 100000:
+    if metadata_file.is_symlink() or not metadata_file.is_file() or metadata_file.stat().st_size > 512 * 1024:
         raise ProjectError('Manifesto do backup indisponível.')
     data = json.loads(metadata_file.read_text(encoding='utf8'))
     if data.get('project') != PROJECT_NAME or not isinstance(data.get('entries'), list):
@@ -945,20 +973,32 @@ def restore_code(backup_id, *, root=PROJECT_ROOT, backups=BACKUP_ROOT):
         if previous_schema != actual_schema or php_job(root, 'probe') != str(actual_schema):
             raise ProjectError('Backup incompatível com schema atual; restauração conjunta assistida necessária. Nenhum dado alterado.')
     entries = data['entries']
+    if 'integritySchema' in data and data['integritySchema'] != 1:
+        raise ProjectError('Formato de integridade do backup não suportado.')
+    seen = set()
     if len(entries) > MAX_FILES:
         raise ProjectError('Backup excede limite de arquivos.')
     for item in entries:
-        rel = item.get('path')
-        if not isinstance(rel, str) or not acceptable_rel(rel) or not isinstance(item.get('existed'), bool):
+        if not isinstance(item, dict):
             raise ProjectError('Entrada de backup inválida.')
+        rel = item.get('path')
+        if not isinstance(rel, str) or rel in seen or not acceptable_rel(rel) or not isinstance(item.get('existed'), bool):
+            raise ProjectError('Entrada de backup inválida.')
+        seen.add(rel)
         checked_target(root, rel, must_exist=False, for_write=True)
         if item['existed']:
             source = folder / rel
             if source.is_symlink() or not source.is_file() or source.stat().st_nlink != 1:
                 raise ProjectError('Arquivo de backup ausente ou inseguro.')
+            digest = item.get('sha256')
+            if data.get('integritySchema') == 1 or digest is not None:
+                if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or backup_digest(source) != digest:
+                    raise ProjectError('Integridade SHA-256 do backup divergente: ' + rel)
     stage = Path(tempfile.mkdtemp(prefix='restore-', dir=private_backup_root(backups)))
     applied = []
     prior = {}
+    recovery_flag = backups / 'code-recovery.json'
+    recovery_pending = False
     try:
         # Guarda estado atual antes de qualquer escrita para rollback se o restore falhar.
         for item in entries:
@@ -968,7 +1008,11 @@ def restore_code(backup_id, *, root=PROJECT_ROOT, backups=BACKUP_ROOT):
                 prior[rel] = current.stat()
                 stage_file = stage / rel
                 stage_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                copy_code(root, rel, stage_file)
+                checked_backup_copy(root, rel, stage_file)
+        _save_json_exclusive(stage / 'restore-metadata.json', {'project': PROJECT_NAME, 'version': data.get('to'),
+            'entries': [{'path': rel, 'existed': rel in prior, **({'uid': prior[rel].st_uid, 'gid': prior[rel].st_gid, 'mode': stat.S_IMODE(prior[rel].st_mode), 'sha256': backup_digest(stage / rel)} if rel in prior else {})} for rel in sorted(seen)]})
+        _save_json_exclusive(recovery_flag, {'backup': backup_id, 'stage': stage.name, 'version': data.get('to')})
+        recovery_pending = True
         for item in entries:
             rel = item['path']
             dest = checked_target(root, rel, must_exist=False, for_write=True)
@@ -978,22 +1022,42 @@ def restore_code(backup_id, *, root=PROJECT_ROOT, backups=BACKUP_ROOT):
                 with open(folder / rel, 'rb') as old:
                     install_code(root, rel, old, item['uid'], item['gid'], item['mode'])
             applied.append(rel)
+        for item in entries:
+            rel = item['path']
+            if item['existed']:
+                with open_code(root, rel) as restored:
+                    if hashlib.file_digest(restored, 'sha256').hexdigest() != backup_digest(folder / rel):
+                        raise ProjectError('Integridade após restauração divergente: ' + rel)
+            elif checked_target(root, rel, must_exist=False).exists():
+                raise ProjectError('Arquivo adicional não removido na restauração: ' + rel)
         if read_code(root, 'VERSION').decode('utf-8').strip() != data.get('from'):
             raise ProjectError('Reversão não passou na verificação de versão.')
+        recovery_flag.unlink()
+        recovery_pending = False
         return {'ok': True, 'restored': data['from'], 'backup': backup_id, 'note': 'Somente código foi revertido; banco e uploads não foram modificados.'}
     except Exception:
-        for rel in reversed(applied):
-            original = stage / rel
-            dest = checked_target(root, rel, must_exist=False, for_write=True)
-            if original.exists():
-                st = prior[rel]
-                with open(original, 'rb') as src:
-                    install_code(root, rel, src, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode))
-            else:
-                remove_code(root, rel)
+        try:
+            for rel in reversed(applied):
+                original = stage / rel
+                dest = checked_target(root, rel, must_exist=False, for_write=True)
+                if original.exists():
+                    st = prior[rel]
+                    with open(original, 'rb') as src:
+                        install_code(root, rel, src, st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode))
+                    with open_code(root, rel) as restored:
+                        if hashlib.file_digest(restored, 'sha256').hexdigest() != backup_digest(original):
+                            raise ProjectError('Integridade da reversão divergente: ' + rel)
+                else:
+                    remove_code(root, rel)
+        except Exception as rollback_error:
+            raise ProjectError('Reversão não confirmada; cópia de recuperação preservada em ' + stage.name + '.') from rollback_error
+        if recovery_pending:
+            recovery_flag.unlink()
+            recovery_pending = False
         raise
     finally:
-        shutil.rmtree(stage)
+        if not recovery_pending:
+            shutil.rmtree(stage)
 
 
 def backup_list(*, backups=BACKUP_ROOT):
@@ -1006,7 +1070,7 @@ def backup_list(*, backups=BACKUP_ROOT):
             if item.is_symlink() or not item.is_dir():
                 continue
             metadata = item / 'metadata.json'
-            if metadata.is_symlink() or metadata.stat().st_size > 100000:
+            if metadata.is_symlink() or metadata.stat().st_size > 512 * 1024:
                 continue
             info = json.loads(metadata.read_text(encoding='utf8'))
             if info.get('project') == PROJECT_NAME:
@@ -1058,11 +1122,121 @@ def backup_code(*, root=PROJECT_ROOT, backups=BACKUP_ROOT):
         for item in entries:
             backup_file = snapshot / item['path']
             backup_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            copy_code(root, item['path'], backup_file)
+            item['sha256'] = checked_backup_copy(root, item['path'], backup_file)
         _save_json_exclusive(snapshot / 'metadata.json', {
-            'project': PROJECT_NAME, 'from': current, 'to': current, 'entries': entries, 'scope': 'code-only', 'schemaFrom': installed_schema(root), 'schemaTo': installed_schema(root)})
+            'project': PROJECT_NAME, 'from': current, 'to': current, 'entries': entries, 'integritySchema': 1, 'scope': 'code-only', 'schemaFrom': installed_schema(root), 'schemaTo': installed_schema(root)})
         return {'ok': True, 'backup': snapshot.name, 'version': current,
                 'files': len(entries), 'bytes': aggregate, 'note': 'Backup privado do código. Sem banco, uploads ou armazenamento de usuários.'}
     except Exception:
         shutil.rmtree(snapshot)
         raise
+
+
+# Inventário explícito, independente da inspeção periódica do portal.
+PORTAL_VERIFY_LIMIT = 512 * 1024 * 1024
+PORTAL_BACKUP_ID = re.compile(r'code-\d{8}T\d{6}Z-[0-9a-f]{8}')
+
+
+def _inventory_object(path, owner, directory=False):
+    st = path.lstat()
+    if (st.st_uid != owner or st.st_mode & 0o022 or
+            (not stat.S_ISDIR(st.st_mode) if directory else
+             not stat.S_ISREG(st.st_mode) or st.st_nlink != 1)):
+        raise ProjectError('Objeto de backup inseguro.')
+    return st
+
+
+def _portal_backup_record(backups, backup_id, verify=False):
+    if not isinstance(backup_id, str) or not PORTAL_BACKUP_ID.fullmatch(backup_id):
+        raise ProjectError('Identificador de backup inválido.')
+    folder = backups / backup_id
+    owner = backups.stat().st_uid
+    _inventory_object(folder, owner, True)
+    manifest = folder / 'metadata.json'
+    if _inventory_object(manifest, owner).st_size > 512 * 1024:
+        raise ProjectError('Manifesto acima do limite.')
+    data = json.loads(manifest.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or data.get('project') != PROJECT_NAME:
+        raise ProjectError('Manifesto inválido.')
+    entries = data.get('entries')
+    if not isinstance(entries, list) or len(entries) > MAX_FILES or data.get('integritySchema', 1) != 1:
+        raise ProjectError('Formato de backup não suportado.')
+    seen, files = set(), []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ProjectError('Entrada inválida.')
+        rel = entry.get('path')
+        if not isinstance(rel, str) or not acceptable_rel(rel) or rel in seen or not isinstance(entry.get('existed'), bool):
+            raise ProjectError('Entrada inválida.')
+        seen.add(rel)
+        if entry['existed']:
+            digest = entry.get('sha256')
+            if (digest is not None or data.get('integritySchema') == 1) and (not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+                raise ProjectError('Hash de código inválido.')
+            files.append((rel, digest, None))
+    database = data.get('database')
+    if database is not None:
+        if (not isinstance(database, dict) or database.get('file') != 'database.sql' or
+                type(database.get('bytes')) is not int or database['bytes'] <= 0 or
+                not isinstance(database.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', database['sha256'])):
+            raise ProjectError('Manifesto SQL inválido.')
+        files.append(('database.sql', database['sha256'], database['bytes']))
+    total = sql_bytes = missing = mismatch = unhashed = 0
+    checked = []
+    for rel, digest, expected_size in files:
+        try:
+            target = folder
+            parts = rel.split('/')
+            for part in parts[:-1]:
+                target = target / part
+                _inventory_object(target, owner, True)
+            target = target / parts[-1]
+            size = _inventory_object(target, owner).st_size
+        except (OSError, ProjectError):
+            missing += 1
+            continue
+        total += size
+        if rel == 'database.sql': sql_bytes = size
+        if expected_size is not None and size != expected_size: mismatch += 1
+        if digest is None: unhashed += 1
+        else: checked.append((target, digest))
+    if verify and not (missing or mismatch) and total <= PORTAL_VERIFY_LIMIT:
+        for target, digest in checked:
+            if backup_digest(target) != digest: mismatch += 1
+    state = ('incomplete' if missing else 'mismatch' if mismatch else
+             'limit' if verify and total > PORTAL_VERIFY_LIMIT else
+             'legacy' if unhashed or not files else 'verified' if verify else 'unchecked')
+    # Não retorna conteúdo, caminhos de arquivos, hashes nem metadados livres.
+    return {'id': backup_id, 'bytes': total, 'sqlBytes': sql_bytes, 'files': len(files),
+            'databaseBackup': database is not None, 'integrity': state,
+            'missing': missing, 'mismatch': mismatch, 'unhashed': unhashed}
+
+
+def portal_backup_inventory(backups=BACKUP_ROOT, backup_id=None):
+    if backup_id is not None and (not isinstance(backup_id, str) or not PORTAL_BACKUP_ID.fullmatch(backup_id)):
+        raise ProjectError('Identificador de backup inválido.')
+    if backups.is_symlink():
+        raise ProjectError('Diretório de backup não confiável.')
+    if not backups.exists():
+        if backup_id is not None: raise ProjectError('Backup indisponível.')
+        return {'ok': True, 'backups': [], 'total': 0, 'listedBytes': 0, 'recoveryPending': False, 'diskFree': None, 'diskTotal': None}
+    # Consulta não cria diretórios; exige a mesma política privada das mutações.
+    private_backup_root(backups)
+    if backup_id is not None:
+        try:
+            return {'ok': True, **_portal_backup_record(backups, backup_id, verify=True)}
+        except (OSError, ValueError, ProjectError):
+            raise ProjectError('Backup ou manifesto indisponível ou inseguro.') from None
+    ids = sorted((p.name for p in backups.iterdir() if PORTAL_BACKUP_ID.fullmatch(p.name)), reverse=True)
+    rows = []
+    for name in ids[:20]:
+        try:
+            rows.append(_portal_backup_record(backups, name))
+        except (OSError, ValueError, ProjectError):
+            rows.append({'id': name, 'integrity': 'invalid', 'bytes': None})
+    usage = shutil.disk_usage(backups)
+    return {'ok': True, 'backups': rows, 'total': len(ids),
+            'listedBytes': sum(r['bytes'] or 0 for r in rows),
+            'diskFree': usage.free, 'diskTotal': usage.total,
+            'recoveryPending': any((backups / name).exists() or (backups / name).is_symlink()
+                                   for name in ('schema-recovery.json', 'code-recovery.json'))}

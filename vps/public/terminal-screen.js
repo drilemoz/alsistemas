@@ -71,3 +71,39 @@
   }
   globalThis.ALTerminalInputQueue=TerminalInputQueue
 })()
+
+// Presentation helpers: use structured monitor data, never interpret shell output.
+;(() => {
+  const validNumber = n => typeof n === 'number' && Number.isFinite(n) && n >= 0
+  const unavailable = 'Indisponível'
+  const number = (n,digits=0) => validNumber(n) ? n.toLocaleString('pt-BR',{maximumFractionDigits:digits,minimumFractionDigits:digits}) : unavailable
+  function duration(n){
+    if(!validNumber(n))return unavailable
+    const parts=[[Math.floor(n/86400),'dia','dias'],[Math.floor(n%86400/3600),'hora','horas'],[Math.floor(n%3600/60),'minuto','minutos']]
+    return parts.filter(([v])=>v>0).map(([v,s,p])=>`${number(v)} ${v===1?s:p}`).join(', ')||'Menos de 1 minuto'
+  }
+  function size(n){if(!validNumber(n))return unavailable;return n>=1073741824?number(n/1073741824,1)+' GiB':number(n/1048576)+' MiB'}
+  function pair(available,total){return validNumber(available)&&validNumber(total)&&available<=total?`${size(available)} de ${size(total)}`:unavailable}
+  function summary(m={}){
+    if(!m||typeof m!=='object')m={}
+    const load=Array.isArray(m.loadAverage)&&m.loadAverage.length>=3&&m.loadAverage.slice(0,3).every(validNumber)?m.loadAverage.slice(0,3).map(n=>number(n,2)).join(' / '):unavailable
+    const states={active:'Ativo',inactive:'Inativo',failed:'Falha',activating:'Iniciando',deactivating:'Encerrando',reloading:'Recarregando',refreshing:'Atualizando',maintenance:'Em manutenção'}
+    return [
+      ['Servidor',typeof m.hostname==='string'&&m.hostname.trim()?m.hostname:unavailable],
+      ['Tempo ligado',duration(m.uptimeSeconds)],
+      ['Carga média (1 / 5 / 15 min)',load],
+      ['CPUs virtuais',validNumber(m.cpuCount)&&m.cpuCount>0?number(m.cpuCount):unavailable],
+      [m.ram?.source==='free'?'RAM livre':'RAM disponível',pair(m.ram?.available,m.ram?.total)],
+      ['Disco livre',pair(m.disk?.free,m.disk?.total)],
+      ...[['nginx','Nginx'],['php8.3-fpm','PHP-FPM'],['mariadb','MariaDB']].map(([key,label])=>[label,Object.hasOwn(states,m.services?.[key])?states[m.services[key]]:unavailable])
+    ]
+  }
+  function preferences(value){return {mode:value?.mode==='raw'?'raw':'simple',font:[11,12,13,14,16].includes(value?.font)?value.font:13}}
+  class History {
+    constructor(){this.items=[]}
+    add(value){if(typeof value!=='string'||!value.trim()||value.length>2000)return;this.items=this.items.filter(item=>item!==value);this.items.unshift(value);this.items.length=Math.min(this.items.length,30)}
+    search(query=''){const q=String(query).slice(0,100).toLocaleLowerCase('pt-BR');return this.items.filter(item=>item.toLocaleLowerCase('pt-BR').includes(q))}
+    clear(){this.items=[]}
+  }
+  globalThis.ALTerminalView={summary,preferences,History}
+})()

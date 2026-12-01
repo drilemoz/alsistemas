@@ -8,6 +8,7 @@ import {promisify} from 'node:util'
 import {setTimeout as pause} from 'node:timers/promises'
 import {monitor,projects,monitorServiceStates} from './monitor.js'
 import {packageProgress} from './dependencies.js'
+import {resourceAlerts} from './resource_alerts.js'
 
 const REBOOT_FILE = '/etc/alsistemas-vps/reboot-request.json'
 const bootPattern=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
@@ -107,7 +108,7 @@ export async function hostOverview({transfers=0,networkInterfaces=os.networkInte
   const network=hostInterfaces(networkInterfaces)
   const rebootRequired=fs.existsSync('/run/reboot-required')
   if (transfers>0) maintenance.busy.push('Transferência de arquivo pelo painel')
-  return {...sample,cpuPercent,bootedAt:new Date(Date.now()-sample.uptimeSeconds*1000).toISOString(),
+  return {...sample,cpuPercent,resourceHealth:resourceAlerts({...sample,cpuPercent}),bootedAt:new Date(Date.now()-sample.uptimeSeconds*1000).toISOString(),
     system:{kernel:os.release(),...network,rebootRequired},maintenance,reboot:hostRebootStatus()}
 }
 

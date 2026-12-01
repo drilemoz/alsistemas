@@ -112,6 +112,7 @@ class RegressionTests(unittest.TestCase):
             root = Path(tmp)
             seen = []
             with patch.multiple(updater, DATA=root, BACKUP=root / 'b', REQUEST=root / 'nada.json'), \
+                 patch.object(updater, 'deployment_lock', return_value=__import__('contextlib').nullcontext()), \
                  patch.object(updater, 'apply', side_effect=RuntimeError('boom real')), \
                  patch.object(updater, 'status', lambda stage, message, **kw: seen.append((stage, message))):
                 with self.assertRaises(SystemExit) as caught: updater.main()

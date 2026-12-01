@@ -150,4 +150,56 @@ class ProjectMaintenanceTests(unittest.TestCase):
         with self.assertRaises(p.ProjectError): p.restore_code(result['backup'], root=self.root, backups=self.backups)
 
 
+    def test_new_backup_hash_refuses_tampering_before_writes(self):
+        result = p.backup_code(root=self.root, backups=self.backups)
+        saved = self.backups / result['backup']
+        (saved / 'public/admin.php').write_bytes(b'corrupted')
+        before = {name: (self.root / name).read_bytes() for name in self.files}
+        with self.assertRaisesRegex(p.ProjectError, 'SHA-256'):
+            p.restore_code(result['backup'], root=self.root, backups=self.backups)
+        self.assertEqual(before, {name: (self.root / name).read_bytes() for name in self.files})
+        self.assertTrue(saved.exists())
+        self.assertFalse((self.backups / 'code-recovery.json').exists())
+
+    def test_legacy_backup_without_hashes_remains_usable(self):
+        import json
+        result = p.backup_code(root=self.root, backups=self.backups)
+        meta = self.backups / result['backup'] / 'metadata.json'
+        data = json.loads(meta.read_text())
+        data.pop('integritySchema')
+        for entry in data['entries']: entry.pop('sha256')
+        meta.write_text(json.dumps(data))
+        (self.root / 'app/updater.php').write_bytes(b'changed')
+        p.restore_code(result['backup'], root=self.root, backups=self.backups)
+        self.assertEqual((self.root / 'app/updater.php').read_bytes(), self.files['app/updater.php'])
+
+    def test_failed_rollback_preserves_recovery_stage_and_blocks_next_operation(self):
+        import json
+        result = p.backup_code(root=self.root, backups=self.backups)
+        (self.root / 'app/updater.php').write_bytes(b'changed')
+        real_install = p.install_code
+        calls = []
+        def failing_install(*args, **kwargs):
+            calls.append(args[1])
+            if len(calls) > 1: raise OSError('simulated I/O failure')
+            return real_install(*args, **kwargs)
+        with patch.object(p, 'install_code', side_effect=failing_install):
+            with self.assertRaisesRegex(p.ProjectError, 'Reversão não confirmada'):
+                p.restore_code(result['backup'], root=self.root, backups=self.backups)
+        flag = self.backups / 'code-recovery.json'
+        stage = self.backups / json.loads(flag.read_text())['stage']
+        self.assertTrue((stage / 'restore-metadata.json').is_file())
+        self.assertEqual((stage / 'app/updater.php').read_bytes(), b'changed')
+        with self.assertRaisesRegex(p.ProjectError, 'Recuperação de código pendente'):
+            p.backup_code(root=self.root, backups=self.backups)
+
+    def test_failed_telemetry_does_not_block_deployment_rollback(self):
+        self.package()
+        def interrupt(stage, message):
+            if stage in ('verifying', 'rolling_back'): raise OSError('status unavailable')
+        with self.assertRaises(OSError):
+            p.deploy_archive(self.zip, root=self.root, backups=self.backups, update_status=interrupt)
+        for name, content in self.files.items():
+            self.assertEqual((self.root / name).read_bytes(), content)
+
 if __name__ == '__main__': unittest.main()

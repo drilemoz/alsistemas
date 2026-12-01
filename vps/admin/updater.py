@@ -19,7 +19,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from update_intake import safe_release_url, remove_own_request
+from update_intake import safe_release_url, remove_own_request, deployment_lock
 from update_history import record_safely
 import secrets
 
@@ -241,6 +241,33 @@ def restore_core_safely(saved, target):
     return failed
 
 
+def tree_bytes(root):
+    total = 0
+    for base, dirs, files in os.walk(root, followlinks=False):
+        for name in files:
+            item = Path(base) / name
+            if not item.is_symlink() and item.is_file():
+                total += item.stat().st_size
+    return total
+
+
+def ensure_capacity(unpacked_bytes):
+    reserve = 128 * 1024 * 1024
+    code_bytes = tree_bytes(TARGET)
+    data_bytes = tree_bytes(DATA)
+    # Snapshot, installer tar, new stage and possible rollback stage.
+    requirements = [(BACKUP, code_bytes * 2 + data_bytes),
+                    (TARGET.parent, unpacked_bytes + code_bytes)]
+    by_device = {}
+    for path, size in requirements:
+        dev = path.stat().st_dev
+        previous = by_device.get(dev, (path, 0))[1]
+        by_device[dev] = (path, previous + size)
+    for path, size in by_device.values():
+        if shutil.disk_usage(path).free < size + reserve:
+            raise RuntimeError('Espaço insuficiente para backup, instalação e reversão do painel.')
+
+
 def apply(request=None):
     if os.geteuid() != 0:
         raise RuntimeError('Execução somente pelo serviço root')
@@ -313,6 +340,9 @@ def apply(request=None):
             progress('validating', 'Validando conteúdo, caminhos e versão do ZIP', target=target_version, archive=archive_name, sha256Prefix=sha256_prefix, installedBefore=current)
             with zipfile.ZipFile(archive) as z:
                 archive_validate(z)
+                expanded_bytes = sum(item.file_size for item in z.infolist())
+                if shutil.disk_usage(folder).free < expanded_bytes + 128 * 1024 * 1024:
+                    raise RuntimeError('Espaço insuficiente para extrair e validar o pacote.')
                 unpack = folder / 'unpacked'
                 unpack.mkdir()
                 z.extractall(unpack)
@@ -328,6 +358,7 @@ def apply(request=None):
             if not health():
                 raise RuntimeError('Painel não respondeu à verificação inicial')
             progress('backup', 'Criando cópia de segurança antes da instalação', target=installed, archive=archive_name, candidateVersion=installed, installedBefore=current)
+            ensure_capacity(expanded_bytes)
             snapshot = BACKUP / f'pre-update-{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}-{os.getpid()}'
             backup_state = 'creating'
             snapshot.mkdir(mode=0o700)
@@ -351,7 +382,10 @@ def apply(request=None):
                     raise RuntimeError('A nova versão não passou na verificação de saúde: ' + json.dumps(health_diagnostics(installed), ensure_ascii=False))
             except Exception as err:
                 recovery = 'attempted'
-                progress('rolling_back', 'Instalação falhou; preparando restauração segura', recovery=recovery, target=installed, archive=archive_name, backupSnapshot=snapshot.name, candidateVersion=installed, installedBefore=current)
+                try:
+                    progress('rolling_back', 'Instalação falhou; preparando restauração segura', recovery=recovery, target=installed, archive=archive_name, backupSnapshot=snapshot.name, candidateVersion=installed, installedBefore=current)
+                except Exception:
+                    print('Não foi possível publicar status da reversão; continuando recuperação.', file=sys.stderr)
                 rollback_errors = []
                 try:
                     restore_core_safely(snapshot / 'current', TARGET)
@@ -422,7 +456,8 @@ def main():
         request = local_request() if REQUEST.exists() else None
         if request:
             OPERATION_ID, OPERATION_MODE = request['id'], request['mode']
-        apply(request)
+        with deployment_lock():
+            apply(request)
     except Exception as err:
         try:
             current_status = json.loads((DATA / 'update-status.json').read_text(encoding='utf-8')) if (DATA / 'update-status.json').exists() else {}

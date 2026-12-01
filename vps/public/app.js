@@ -149,6 +149,7 @@ function renderMetrics(m) {
   if(m.system?.kernel) put('Kernel Linux',m.system.kernel,'terminal')
   if(m.bootedAt) put('Último boot',hostShortDate(m.bootedAt),'backup')
   put('Em execução',uptime,'clock')
+  if(Number.isFinite(m.disk?.inodes?.total) && m.disk.inodes.total>0 && Number.isFinite(m.disk.inodes.free)) put('Inodes livres',m.disk.inodes.free.toLocaleString('pt-BR')+' / '+m.disk.inodes.total.toLocaleString('pt-BR'),'disk')
   if(Array.isArray(m.loadAverage)) put('Carga média · 1 / 5 / 15 min',m.loadAverage.map(value=>Number(value).toFixed(2)).join(' / '),'activity')
   if(m.system?.interfacesAvailable===false) put('Rede','Interfaces indisponíveis nesta leitura','network')
   else for(const item of m.system?.interfaces||[]) put(item.name+' · '+item.family,item.address,'network')
@@ -161,12 +162,14 @@ function renderMetrics(m) {
 function renderHostAlerts() {
   if(!hostSample) return
   const m=hostSample, alerts=[]
-  if(m.ram.source!=='free' && m.ram.total>0 && Number.isFinite(m.ram.available) && m.ram.available/m.ram.total<.12) alerts.push('Pouca RAM disponível')
-  if(m.disk.total>0 && Number.isFinite(m.disk.free) && m.disk.free/m.disk.total<.1) alerts.push('Pouco espaço disponível no disco')
+  const resource=m.resourceHealth
+  if (!resource) {
+    if(m.ram.source!=='free' && m.ram.total>0 && Number.isFinite(m.ram.available) && m.ram.available/m.ram.total<.12) alerts.push('Pouca RAM disponível')
+    if(m.disk.total>0 && Number.isFinite(m.disk.free) && m.disk.free/m.disk.total<.1) alerts.push('Pouco espaço disponível no disco')
+    const inactive=Object.entries(m.services||{}).filter(([name,state])=>state!=='active' && (name==='nginx' || name==='alsistemas-vps' || !['inactive/unknown','unknown'].includes(state)))
+    if(inactive.length) alerts.push('Verificar '+inactive.map(([name])=>serviceVisuals[name]?.label||name).join(', '))
+  }
   if(m.system?.rebootRequired) alerts.push('O Linux sinalizou reinício pendente')
-  const inactive=Object.entries(m.services||{}).filter(([name,state])=>state!=='active' &&
-    (name==='nginx' || name==='alsistemas-vps' || !['inactive/unknown','unknown'].includes(state)))
-  if(inactive.length) alerts.push('Verificar '+inactive.map(([name])=>serviceVisuals[name]?.label||name).join(', '))
   for(const task of m.maintenance?.busy||[]) alerts.push(task+' em andamento')
   for(const site of hostSiteSample?.sites||[]) {
     if((site.https && !site.https.certificate?.valid) || (site.https?.status>=500 || !site.https && site.http && (!site.http.status || site.http.status>=500)))
@@ -175,15 +178,25 @@ function renderHostAlerts() {
       alerts.push('Certificado perto do vencimento em '+site.name)
   }
   const banner=$('overview-alerts')
-  banner.hidden=!alerts.length
-  banner.classList.toggle('needs-attention',!!alerts.length)
-  if (!alerts.length) {
-    banner.replaceChildren(node('strong',hostSiteSample?'Sem alertas nas verificações locais':'Sem alertas do servidor'))
-    return
+  const rows=Array.isArray(resource?.alerts)?resource.alerts:[]
+  const unknown=Array.isArray(resource?.unavailable)?resource.unavailable:[]
+  const critical=rows.filter(row=>row.severity==='critical').length
+  banner.hidden=false
+  banner.classList.toggle('needs-attention',!!(rows.length||alerts.length||unknown.length))
+  const title=critical?`${critical} alerta(s) crítico(s)`:rows.length||alerts.length?'Pontos de atenção':unknown.length?'Verificação parcial':'Sem alertas na última leitura'
+  const content=[node('strong',title)]
+  const list=node('ul','','host-resource-alert-list')
+  for(const row of rows) {
+    const item=node('li','','break-text')
+    item.append(node('strong',(row.severity==='critical'?'Crítico · ':'Atenção · ')+row.message,row.severity==='critical'?'bad':''),node('span',row.suggestion,'small muted'))
+    list.append(item)
   }
-  const list=node('ul')
-  for (const message of alerts.slice(0,7)) list.append(node('li',message,'break-text'))
-  banner.replaceChildren(node('strong','Pontos de atenção'),list)
+  for (const message of alerts) list.append(node('li',message,'break-text'))
+  if(rows.length||alerts.length) content.push(list)
+  if(unknown.length) content.push(node('p','Sem confirmação: '+unknown.join(', ')+'.','small muted break-text'))
+  if(!hostSiteSample) content.push(node('p','Teste dos sites ainda não concluído.','small muted'))
+  else content.push(node('p','Sites: último teste local às '+hostTimeOnly(hostSiteSample.checkedAt)+'. Use Atualizar para repetir.','small muted'))
+  banner.replaceChildren(...content)
 }
 function hostProbeLabel(probe) {
   if (!probe?.status) return 'Sem resposta'
@@ -641,6 +654,7 @@ function showAppRoute(route, { keepPopup = null } = {}) {
     }
     closePanelPopups(keepPopup)
   }
+  if (currentAppRoute==='terminal' && route!=='terminal') terminalSetExpanded(false)
   currentAppRoute = route
   const genericPermissions = /^project\/([A-Za-z0-9][A-Za-z0-9._-]{0,79})\/permissions$/.exec(route)
   const genericInformation = /^project\/([A-Za-z0-9][A-Za-z0-9._-]{0,79})\/(insights|activity|runtime-logs|backup-center)$/.exec(route)
@@ -649,7 +663,8 @@ function showAppRoute(route, { keepPopup = null } = {}) {
   for (const section of document.querySelectorAll('.tab-page')) section.classList.toggle('hidden', section.id !== `page-${page}`)
   const navTab = matched ? 'projects' : route
   if (page === 'overview') void loadDashboardOverview()
-  if (page === 'services') void updateDiagnostics()
+  else stopOverviewRefresh()
+  if (page === 'services') {void updateDiagnostics();void loadTimers()}
   if (page === 'backups') void updateBackups()
   if (page === 'audit') void loadAuditPage()
   if (page === 'projects' || page === 'project-detail') void loadProjectCatalog()
@@ -2018,7 +2033,23 @@ function loadProjectCatalog({ force = false } = {}) {
   return projectCatalogRequest
 }
 const emptyHostMetrics=$('metrics').cloneNode(true)
+let overviewTimer=null, overviewFailures=0
+function stopOverviewRefresh() { clearTimeout(overviewTimer); overviewTimer=null }
+function scheduleOverviewRefresh() {
+  stopOverviewRefresh()
+  const enabled=$('overview-auto-refresh').checked
+  const delay=overviewFailures?Math.min(120000,30000*2**Math.min(overviewFailures,2)):30000
+  $('overview-monitor-note').textContent=enabled?(overviewFailures?'Nova tentativa em '+delay/1000+' s.':'A cada 30 s nesta tela.'):'Atualização manual.'
+  if(!enabled||!csrf||document.hidden||currentAppRoute!=='overview')return
+  overviewTimer=setTimeout(()=>{overviewTimer=null;if(csrf&&!document.hidden&&currentAppRoute==='overview'&&$('overview-auto-refresh').checked&&!$('refresh').disabled)void loadDashboardOverview({metricsOnly:true})},delay)
+}
+$('overview-auto-refresh').addEventListener('change',scheduleOverviewRefresh)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopOverviewRefresh();else if(csrf&&currentAppRoute==='overview'&&$('overview-auto-refresh').checked){if(!$('refresh').disabled)void loadDashboardOverview({metricsOnly:true});else scheduleOverviewRefresh()}})
 function resetDashboardOverview() {
+  stopOverviewRefresh();overviewFailures=0;hostRequest++
+  $('refresh').disabled=false
+  $('overview-auto-refresh').checked=true
+  $('overview-monitor-note').textContent='A cada 30 s nesta tela.'
   $('metrics').replaceChildren(...emptyHostMetrics.cloneNode(true).childNodes)
   $('overview-sample-time').textContent='Leitura sob demanda da VPS.'
   $('overview-host').textContent='VM Linux'
@@ -2035,20 +2066,24 @@ function resetDashboardOverview() {
   $('overview-reboot-status').hidden=true
   $('host-reboot-open').disabled=true
 }
-async function loadDashboardOverview() {
-  const id=++hostRequest, status=$('overview-load-status'), refresh=$('refresh')
-  const current=()=>id===hostRequest&&currentAppRoute==='overview'&&!!csrf
+async function loadDashboardOverview({metricsOnly=false}={}) {
+  stopOverviewRefresh()
+  const session=csrf, id=++hostRequest, status=$('overview-load-status'), refresh=$('refresh')
+  const current=()=>id===hostRequest&&currentAppRoute==='overview'&&!!session&&csrf===session
   refresh.disabled=true
   status.hidden=true
   $('metrics').setAttribute('aria-busy','true')
   if(!hostSample) $('overview-details-status').textContent='Consultando o Linux…'
-  $('overview-sites-meta').textContent=hostSiteSample?'Atualizando teste local…':'Testando os sites pelo Nginx local…'
+  if(!metricsOnly) $('overview-sites-meta').textContent=hostSiteSample?'Atualizando teste local…':'Testando os sites pelo Nginx local…'
   const metrics=api('/api/monitor','GET',undefined,{timeoutMs:12000}).then(data=>{
     if(!current())return
+    overviewFailures=0
     renderMetrics(data)
     receiveHostReboot(data.reboot)
   }).catch(error=>{
     if(!current())return
+    overviewFailures++
+    if(error.httpStatus===401) $('overview-auto-refresh').checked=false
     const maintenance=hostAwaiting(hostReboot?.state)
     const message=maintenance ? (hostSample?'Última leitura antes do reinício.':'Aguardando nova leitura após o reinício.')
       : hostSample?'Leitura anterior mantida. Não foi possível atualizar a VPS.':'Dados da VPS indisponíveis. Use Atualizar para tentar novamente.'
@@ -2063,7 +2098,7 @@ async function loadDashboardOverview() {
     $('host-reboot-open').disabled=true
     if(!hostReboot?.state || hostReboot.state==='idle') $('host-reboot-note').textContent='Aguarde uma leitura da VPS para verificar se o reinício está disponível.'
   }).finally(()=>{if(id===hostRequest) $('metrics').removeAttribute('aria-busy')})
-  const sites=api('/api/host/sites','GET',undefined,{timeoutMs:12000}).then(data=>{
+  const sites=metricsOnly?Promise.resolve():api('/api/host/sites','GET',undefined,{timeoutMs:12000}).then(data=>{
     if(current())renderHostSites(data)
   }).catch(error=>{
     if(!current())return
@@ -2073,7 +2108,7 @@ async function loadDashboardOverview() {
     $('overview-sites-dialog-meta').textContent=message
   })
   try {await Promise.all([metrics,sites])}
-  finally {if(id===hostRequest)refresh.disabled=false}
+  finally {if(id===hostRequest){refresh.disabled=false;if(current())scheduleOverviewRefresh()}}
 }
 async function loadAuditPage() {
   const status = $('audit-load-status')
@@ -2410,6 +2445,8 @@ $('logout').addEventListener('click', async () => {
     await api('/api/logout', 'POST')
     resetTerminalView()
     csrf = ''
+    stopOverviewRefresh()
+    resetServiceView()
     if ($('update-history-dialog').open) $('update-history-dialog').close()
     stopReleaseWatch()
     clearTimeout(aptTimer)
@@ -2518,6 +2555,44 @@ async function loadProjectBackupCenter(name) {
 }
 $('project-backup-center-back').addEventListener('click', () => navigateApp(`project/${currentBackupCenterName}`))
 $('project-backup-center-refresh').addEventListener('click', () => { if (currentBackupCenterName) void loadProjectBackupCenter(currentBackupCenterName) })
+const portalIntegrityLabels = { unchecked: 'SHA-256 ainda não conferido', verified: 'SHA-256 confere', legacy: 'Backup antigo sem hashes completos', incomplete: 'Arquivos ausentes ou inseguros', mismatch: 'Integridade divergente', invalid: 'Manifesto inválido ou inseguro', limit: 'Cópia acima do limite de verificação pelo painel' }
+$('portal-backup-open').addEventListener('click', () => navigateApp('project/iguatamaonline/aws/backups'))
+$('portal-backup-inventory-refresh').addEventListener('click', async () => {
+  const button = $('portal-backup-inventory-refresh'), status = $('portal-backup-inventory-status'), list = $('portal-backup-inventory-list')
+  button.disabled = true
+  status.textContent = 'Consultando inventário…'
+  list.replaceChildren()
+  try {
+    const data = await api('/api/backups/portal')
+    status.textContent = `${data.backups.length} de ${data.total} cópias · ${bytes(data.listedBytes)} em arquivos identificados${data.diskFree == null ? '' : ' · ' + bytes(data.diskFree) + ' livres no volume'}`
+    if (data.recoveryPending) list.append(node('p', 'Recuperação pendente. Preserve as cópias e consulte a central de diagnóstico antes de novas alterações.', 'small bad'))
+    if (data.diskFree != null && data.diskFree < 196 * 1024 * 1024) list.append(node('p', 'Pouco espaço disponível. Planeje cópia externa antes de novas operações.', 'small bad'))
+    list.append(node('p', (data.total > data.backups.length ? 'Mostrando somente as 20 cópias mais recentes. ' : '') + 'O tamanho considera somente arquivos identificados nos manifestos. Retenção manual; nenhuma cópia é excluída automaticamente.', 'small muted'))
+    for (const item of data.backups) {
+      const row = node('div', '', 'project-backup-entry')
+      row.append(node('strong', item.id, 'break-text'), node('span', item.bytes == null ? 'Tamanho indisponível' : `${bytes(item.bytes)} · ${item.files} arquivos${item.databaseBackup ? ' · SQL: ' + bytes(item.sqlBytes) : ' · somente código'}`, 'small muted'))
+      const feedback = node('span', portalIntegrityLabels[item.integrity] || 'Estado desconhecido', 'small muted')
+      row.append(feedback)
+      if (item.integrity !== 'invalid') {
+        const verify = node('button', 'Verificar integridade', 'outline button-small')
+        verify.type = 'button'
+        verify.addEventListener('click', async () => {
+          verify.disabled = true
+          feedback.textContent = 'Conferindo arquivos armazenados…'
+          try {
+            const result = await api('/api/backups/portal', 'POST', { backup: item.id })
+            feedback.textContent = (portalIntegrityLabels[result.integrity] || 'Estado desconhecido') + '. Restauração não testada.'
+            feedback.className = result.integrity === 'verified' ? 'small good' : 'small muted'
+          } catch (error) { feedback.textContent = 'Verificação indisponível: ' + error.message; feedback.className = 'small bad' }
+          finally { verify.disabled = false }
+        })
+        row.append(verify)
+      }
+      list.append(row)
+    }
+  } catch (error) { status.textContent = 'Inventário indisponível: ' + error.message }
+  finally { button.disabled = false }
+})
 let backupName = ''
 function openBackup(name) {
   backupName = name
@@ -2550,7 +2625,7 @@ async function updateBackups() {
   }
 }
 let serviceSnapshot = null, serviceLimit = 20, serviceFocus = null, serviceRequest = 0, serviceTimer = null
-const serviceLabels = {active:'Em execução',inactive:'Parado',failed:'Falhou',activating:'Iniciando',deactivating:'Parando','not-loaded':'Não carregado'}
+const serviceLabels = {active:'Em execução',inactive:'Parado',failed:'Falhou',activating:'Iniciando',deactivating:'Parando','not-loaded':'Não carregado',unknown:'Indisponível'}
 function paintServiceDialog() {
   if (!$('service-control-dialog').open || !serviceFocus) return
   const item = serviceSnapshot?.services.find(row=>row.unit===serviceFocus)
@@ -2581,11 +2656,11 @@ function paintServiceDialog() {
 function paintServices() {
   if (!serviceSnapshot) return
   const filter = $('services-filter').value, query = $('services-query').value.trim().toLowerCase()
-  const {services,mail,inventoryAvailable} = serviceSnapshot
+  const {services,mail,inventoryAvailable,filesAvailable,unitsAvailable} = serviceSnapshot
   const rows = services.filter(item=>(!query || (item.unit+' '+(item.description||'')).toLowerCase().includes(query)) &&
-    (filter==='all' || filter==='active'&&item.active==='active' || filter==='managed'&&item.actions.length || filter==='mail'&&item.mail))
+    (filter==='all' || filter==='active'&&item.active==='active' || filter==='failed'&&item.active==='failed' || filter==='managed'&&item.actions.length || filter==='mail'&&item.mail))
   const totalActive = services.filter(item=>item.active==='active').length
-  $('services-manager-status').textContent = inventoryAvailable ? totalActive + ' ativos · ' + services.length + ' conhecidos · ' + rows.length + ' neste filtro' : 'Systemd indisponível para consulta.'
+  $('services-manager-status').textContent = inventoryAvailable ? (unitsAvailable===false?'Estados indisponíveis':totalActive+' ativos · '+services.filter(item=>item.active==='failed').length+' com falhas') + ' · ' + services.length + ' conhecidos · ' + rows.length + ' neste filtro' + (filesAvailable===false||unitsAvailable===false?' · Consulta parcial':'') : 'Systemd indisponível para consulta.'
   const mailInfo = $('services-mail-info')
   $('services-mail-row').hidden = filter!=='mail'
   mailInfo.textContent = 'Portas locais de e-mail: ' + (mail?.length ? mail.join(', ') : mail ? 'nenhuma detectada' : 'consulta indisponível')
@@ -2609,19 +2684,61 @@ function paintServices() {
   paintServiceDialog()
 }
 async function updateDiagnostics() {
-  const req=++serviceRequest
+  const req=++serviceRequest, session=csrf
+  if (!session) return
   $('refresh-services').disabled=true
   if(!serviceSnapshot) $('services-manager-status').textContent='Consultando o systemd…'
   try {
     const data=await api('/api/services/inventory')
-    if(req!==serviceRequest || currentAppRoute!=='services') return
+    if(req!==serviceRequest || currentAppRoute!=='services' || csrf!==session) return
     serviceSnapshot=data
     paintServices()
   } catch(error) {
-    if(req===serviceRequest && currentAppRoute==='services') $('services-manager-status').textContent=error.message
+    if(req===serviceRequest && currentAppRoute==='services' && csrf===session) $('services-manager-status').textContent=error.message
   } finally { if(req===serviceRequest) $('refresh-services').disabled=false }
 }
-$('refresh-services').addEventListener('click',()=>void updateDiagnostics())
+let timerSnapshot=null, timerRequest=0, timerLimit=15
+const timerEnabledLabels={enabled:'Habilitado',disabled:'Desabilitado',static:'Estático',masked:'Mascarado',generated:'Gerado',unknown:'Indisponível','enabled-runtime':'Habilitado temporariamente'}
+function resetServiceView() {
+  serviceRequest++;clearTimeout(serviceTimer);serviceSnapshot=null;serviceFocus=null;serviceLimit=20
+  $('services').replaceChildren();$('services-manager-status').textContent='';$('refresh-services').disabled=false
+  timerRequest++;timerSnapshot=null;timerLimit=15;$('timers-list').replaceChildren();$('timers-status').textContent='Abra para consultar.';$('timers-refresh').disabled=false;$('timers-more').hidden=true;$('timers-panel').open=false
+}
+function paintTimers() {
+  if (!timerSnapshot) return
+  const {timers,filesAvailable,unitsAvailable,detailsAvailable,truncated,detailsLimited,checkedAt}=timerSnapshot
+  const filter=$('timers-filter').value, query=$('timers-query').value.trim().toLowerCase()
+  const rows=timers.filter(item=>(!query||[item.name,item.trigger].join(' ').toLowerCase().includes(query)) && (filter==='all'||filter===item.active||filter==='inactive'&&item.active==='not-loaded'))
+  const warnings=[]
+  if(!filesAvailable||!unitsAvailable) warnings.push('Consulta parcial')
+  if(!detailsAvailable) warnings.push('Detalhes indisponíveis ou parciais')
+  if(truncated||detailsLimited) warnings.push('Limite de inventário/detalhes atingido')
+  $('timers-status').textContent=(!filesAvailable&&!unitsAvailable?'Systemd indisponível':(unitsAvailable?timers.filter(t=>t.active==='active').length+' ativos · '+timers.filter(t=>t.active==='failed').length+' com falhas':'Estados indisponíveis')+' · '+timers.length+' conhecidos · '+rows.length+' neste filtro')+' · '+new Date(checkedAt).toLocaleTimeString('pt-BR')+(warnings.length?' · '+warnings.join(' · '):'')
+  $('timers-more').hidden=rows.length<=timerLimit
+  $('timers-list').replaceChildren(...rows.slice(0,timerLimit).map(item=>{
+    const card=node('details','','timer-row');const head=node('summary','','timer-row-heading')
+    head.append(node('strong',item.name,'break-text'),dependencyPill(item.active==='active'?'Ativo':serviceLabels[item.active]||item.active,item.active==='active'?'good':item.active==='failed'?'bad':''));card.append(head)
+    const meta=node('div','','timer-meta small');appendLine(meta,'Inicialização',timerEnabledLabels[item.enabled]||item.enabled||'Indisponível')
+    appendLine(meta,'Serviço acionado',item.trigger||'Indisponível');appendLine(meta,'Último disparo (UTC)',item.last||'Não informado')
+    appendLine(meta,'Próximo disparo (UTC)',item.next||(item.monotonic?'Relógio monotônico; sem horário civil informado':'Não informado'))
+    appendLine(meta,'Resultado do timer',item.result==='success'?'Sem erro informado':item.result||'Indisponível');card.append(meta);return card
+  }))
+  if(!rows.length&&(filesAvailable||unitsAvailable)) $('timers-list').append(node('p','Nenhum timer neste filtro.','small muted'))
+}
+async function loadTimers() {
+  if(!csrf||currentAppRoute!=='services'||!$('timers-panel').open)return
+  const req=++timerRequest,session=csrf,current=()=>req===timerRequest&&csrf===session&&currentAppRoute==='services'&&$('timers-panel').open
+  $('timers-refresh').disabled=true;$('timers-status').textContent='Consultando tarefas agendadas…'
+  try {const data=await api('/api/services/timers','GET',undefined,{timeoutMs:9000});if(current()){timerSnapshot=data;paintTimers()}}
+  catch(e){if(current()){$('timers-status').textContent='Consulta não concluída: '+e.message;$('timers-list').replaceChildren();$('timers-more').hidden=true;timerSnapshot=null}}
+  finally{if(req===timerRequest)$('timers-refresh').disabled=false}
+}
+$('timers-panel').addEventListener('toggle',()=>{if($('timers-panel').open)void loadTimers();else{timerRequest++;$('timers-refresh').disabled=false}})
+$('timers-refresh').addEventListener('click',()=>void loadTimers())
+$('timers-filter').addEventListener('change',()=>{timerLimit=15;paintTimers()})
+$('timers-query').addEventListener('input',()=>{timerLimit=15;paintTimers()})
+$('timers-more').addEventListener('click',()=>{timerLimit+=15;paintTimers()})
+$('refresh-services').addEventListener('click',()=>{void updateDiagnostics();void loadTimers()})
 for(const id of ['services-filter','services-query']) $(id).addEventListener(id==='services-query'?'input':'change',()=>{serviceLimit=20;paintServices()})
 $('services-more').addEventListener('click',()=>{serviceLimit+=25;paintServices()})
 $('nginx-test').addEventListener('click', async () => {
@@ -3107,6 +3224,8 @@ $('revoke-devices').addEventListener('submit', e => {
     e.target.reset()
     resetTerminalView()
     csrf = ''
+    hostSample=null;hostSiteSample=null;hostReboot=null
+    resetDashboardOverview()
     if ($('update-history-dialog').open) $('update-history-dialog').close()
     stopReleaseWatch()
     shown('login')
@@ -3325,7 +3444,7 @@ function updateConnectionTimestamp(state) {
 const updateHistoryLabels = {queued:'Na fila',checking:'Consultando release',downloading:'Download',validating:'Validação',backup:'Backup',installing:'Instalação',verifying:'Verificação',migrating:'Migração do banco',rolling_back:'Reversão',completed:'Concluída',failed:'Falhou',up_to_date:'Já atualizado'}
 const updateHistoryRecovery = {attempted:'Reversão iniciada; resultado não registrado',confirmed:'Reversão concluída pelo executor',unconfirmed:'Reversão não confirmada',assisted_required:'Recuperação assistida necessária'}
 const updateHistoryBackup = {creating:'Criação iniciada, não confirmada',ready:'Criação concluída na operação',removed:'Cópia parcial removida',unconfirmed:'Não confirmado'}
-const updateHistoryReasons = {integrity:'Possível divergência de integridade',compatibility:'Possível incompatibilidade do pacote',capacity:'Possível falta de espaço',download:'Consulta ou download',health:'Verificação após instalação',migration:'Migração ou verificação do banco',backup:'Preparação ou criação do backup',installation:'Instalação',validation:'Validação do pacote ou pré-requisitos',startup:'Inicialização do serviço',unknown:'Causa não classificada'}
+const updateHistoryReasons = {integrity:'Possível divergência de integridade',compatibility:'Possível incompatibilidade do pacote',capacity:'Possível falta de espaço',concurrency:'Outra atualização ou restauração em andamento',download:'Consulta ou download',health:'Verificação após instalação',migration:'Migração ou verificação do banco',backup:'Preparação ou criação do backup',installation:'Instalação',validation:'Validação do pacote ou pré-requisitos',startup:'Inicialização do serviço',unknown:'Causa não classificada'}
 let historyReport = '', historyGeneration = 0
 function historyDate(value) {
   const d = new Date(value)
@@ -3683,17 +3802,62 @@ $('upload-limits-close').addEventListener('click',()=> $('upload-limits-dialog')
 let terminalId='', terminalCursor=0, terminalGeneration=0, terminalTimer=null, terminalBusy=false
 let terminalPollGeneration=-1, terminalPollFailures=0
 let terminalLast='', terminalScreen=new ALTerminalScreen(), terminalQueue=null, terminalCtrl=false
+const terminalHistory=new ALTerminalView.History()
+const terminalPreferenceKey='als-terminal-view-v1'
+let terminalPrefs=ALTerminalView.preferences(),terminalSummaryRequest=0
+try{terminalPrefs=ALTerminalView.preferences(JSON.parse(localStorage.getItem(terminalPreferenceKey)||'null'))}catch{/* storage optional */}
+function terminalSavePrefs(){try{localStorage.setItem(terminalPreferenceKey,JSON.stringify(terminalPrefs))}catch{/* storage optional */}}
+function terminalPaintPrefs(){
+  const simple=terminalPrefs.mode==='simple'
+  $('terminal-mode-simple').setAttribute('aria-pressed',String(simple));$('terminal-mode-raw').setAttribute('aria-pressed',String(!simple))
+  $('terminal-friendly').hidden=!simple;$('terminal-output').dataset.font=String(terminalPrefs.font);$('terminal-font').value=String(terminalPrefs.font)
+}
+function terminalSetMode(mode){terminalPrefs=ALTerminalView.preferences({...terminalPrefs,mode});terminalPaintPrefs();terminalSavePrefs()}
+function terminalSetExpanded(expanded){
+  $('terminal-panel').classList.toggle('terminal-expanded',expanded)
+  $('terminal-expand').setAttribute('aria-pressed',String(expanded));$('terminal-expand').textContent=expanded?'Reduzir':'Ampliar'
+}
+function terminalHistoryPaint(){
+  const items=terminalHistory.search($('terminal-history-search').value),list=$('terminal-history-list'),previous=list.value
+  list.replaceChildren(new Option(items.length?'Selecione um comando':'Nenhum comando encontrado',''))
+  for(const value of items)list.add(new Option(value.length>100?value.slice(0,100)+'…':value,value))
+  if(items.includes(previous))list.value=previous
+  list.disabled=!items.length;$('terminal-history-use').disabled=!list.value||!terminalId||terminalBusy
+  $('terminal-history-forget').disabled=!terminalHistory.items.length
+}
+function terminalForgetHistory(){terminalHistory.clear();terminalLast='';$('terminal-history-search').value='';terminalHistoryPaint()}
+function terminalClearSummary(){
+  terminalSummaryRequest++;$('terminal-summary-data').replaceChildren();$('terminal-summary-data').hidden=true
+  $('terminal-summary-status').textContent='Consulte para ver os recursos em português.';$('terminal-summary-refresh').disabled=false
+}
+async function terminalLoadSummary(){
+  if(!csrf||$('terminal-summary-refresh').disabled)return
+  const request=++terminalSummaryRequest,auth=csrf
+  const current=()=>request===terminalSummaryRequest&&csrf===auth&&!!csrf
+  $('terminal-summary-refresh').disabled=true;$('terminal-summary-status').textContent='Consultando a VPS…'
+  $('terminal-summary-data').replaceChildren();$('terminal-summary-data').hidden=true
+  try{
+    const data=await api('/api/monitor','GET',undefined,{timeoutMs:12000})
+    if(!current())return
+    const facts=ALTerminalView.summary(data)
+    for(const [label,value] of facts)$('terminal-summary-data').append(node('dt',label),node('dd',value))
+    $('terminal-summary-data').hidden=false;$('terminal-summary-status').textContent='Leitura do painel · '+hostShortDate(data?.timestamp)
+  }catch(error){if(current())$('terminal-summary-status').textContent='Consulta indisponível: '+error.message}
+  finally{if(current())$('terminal-summary-refresh').disabled=false}
+}
+
 function terminalStatus(message){$('terminal-status').textContent=message}
 function terminalFeedback(message){$('terminal-feedback').textContent=message}
-function terminalStopInput(){terminalQueue?.close();terminalQueue=null;terminalSetCtrl(false)}
+function terminalStopInput(){terminalQueue?.close();terminalQueue=null;terminalSetCtrl(false);terminalForgetHistory()}
 function terminalControls(active){
   $('terminal-open').disabled=active||terminalBusy
   for(const id of ['terminal-close','terminal-input','terminal-send','terminal-interrupt','terminal-eof','terminal-live','terminal-ctrl','terminal-history']) $(id).disabled=!active||terminalBusy
   for(const key of document.querySelectorAll('[data-terminal-key]')) key.disabled=!active||terminalBusy
+  $('terminal-font').disabled=active||terminalBusy;terminalHistoryPaint()
 }
 function terminalSetCtrl(active){terminalCtrl=active;$('terminal-ctrl').setAttribute('aria-pressed',String(active))}
 function resetTerminalView(){
-  terminalGeneration++;clearTimeout(terminalTimer);terminalId='';terminalCursor=0;terminalBusy=false;terminalLast='';terminalScreen.reset();terminalStopInput();terminalFeedback('');$('terminal-output').replaceChildren();$('terminal-input').value='';$('terminal-live').value='';$('terminal-size').textContent='';terminalControls(false);terminalStatus('Desconectado')
+  terminalSetExpanded(false);terminalClearSummary();terminalGeneration++;clearTimeout(terminalTimer);terminalId='';terminalCursor=0;terminalBusy=false;terminalLast='';terminalScreen.reset();terminalStopInput();terminalFeedback('');$('terminal-output').replaceChildren();$('terminal-input').value='';$('terminal-live').value='';$('terminal-size').textContent='';terminalControls(false);terminalStatus('Desconectado')
 }
 function terminalAppend(raw){if(raw){terminalScreen.write(raw);terminalScreen.render($('terminal-output'))}}
 async function terminalPoll(generation){
@@ -3709,7 +3873,7 @@ async function terminalPoll(generation){
     terminalPollFailures=0
   }catch(e){
     if(generation!==terminalGeneration)return
-    if([401,403,404,410].includes(e.httpStatus)){terminalId='';terminalStopInput();terminalControls(false);terminalStatus(e.message);return}
+    if([401,403,404,410].includes(e.httpStatus)){if([401,403].includes(e.httpStatus))terminalClearSummary();terminalId='';terminalStopInput();terminalControls(false);terminalStatus(e.message);return}
     terminalPollFailures=Math.min(4,terminalPollFailures+1)
     terminalStatus('Conexão temporariamente indisponível. Tentando novamente…')
   }finally{if(terminalPollGeneration===generation)terminalPollGeneration=-1}
@@ -3757,7 +3921,7 @@ function terminalKeydown(e){
   const value=terminalScreen.key(e.key)
   if(value){e.preventDefault();void terminalSend(value)}else if(e.currentTarget.id==='terminal-output'&&e.key.length===1&&!e.metaKey&&!e.altKey&&!e.ctrlKey){e.preventDefault();terminalLiveText(e.key)}
 }
-$('terminal-form').addEventListener('submit',async e=>{e.preventDefault();const field=$('terminal-input'),value=field.value;if(await terminalSend(value+'\n')){terminalLast=value;if(field.value===value)field.value=''}})
+$('terminal-form').addEventListener('submit',async e=>{e.preventDefault();const field=$('terminal-input'),value=field.value,g=terminalGeneration,id=terminalId;if(await terminalSend(value+'\n')&&g===terminalGeneration&&id===terminalId){terminalLast=value;terminalHistory.add(value);terminalHistoryPaint();if(field.value===value)field.value=''}})
 $('terminal-input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('terminal-form').requestSubmit()}else if(e.ctrlKey&&e.key.toLowerCase()==='c'&&e.target.selectionStart===e.target.selectionEnd){e.preventDefault();void terminalSend('\x03')}})
 $('terminal-output').addEventListener('keydown',terminalKeydown)
 const live=$('terminal-live');live.addEventListener('keydown',terminalKeydown)
@@ -3776,8 +3940,18 @@ $('terminal-close').addEventListener('click',async()=>{
   const g=terminalGeneration;terminalBusy=true;terminalControls(false);terminalQueue?.cancelWaiting()
   try{await api(`/api/terminal/${terminalId}/close`,'POST',{}, {timeoutMs:5000});if(g===terminalGeneration){terminalId='';terminalStopInput();clearTimeout(terminalTimer);terminalGeneration++;terminalStatus('Encerrado')}}catch(e){if(g===terminalGeneration)terminalStatus(e.message)}finally{if(!terminalId||g===terminalGeneration){terminalBusy=false;terminalControls(!!terminalId);if(terminalId&&terminalPollGeneration!==g){clearTimeout(terminalTimer);void terminalPoll(g)}}}
 })
-$('terminal-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(terminalScreen.text());terminalStatus('Saída copiada')}catch(e){terminalStatus('Não foi possível copiar: '+e.message)}})
+$('terminal-copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(terminalScreen.text());terminalFeedback('Saída copiada')}catch(e){terminalFeedback('Não foi possível copiar: '+e.message)}})
 $('terminal-download').addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([terminalScreen.text()],{type:'text/plain;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`terminal-vps-${new Date().toISOString().slice(0,10)}.txt`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})
 $('terminal-preset').addEventListener('change',e=>{if(e.target.value){$('terminal-input').value=e.target.value;e.target.value='';if(terminalId)$('terminal-input').focus()}})
+$('terminal-mode-simple').addEventListener('click',()=>terminalSetMode('simple'))
+$('terminal-mode-raw').addEventListener('click',()=>terminalSetMode('raw'))
+$('terminal-font').addEventListener('change',e=>{if(terminalId||terminalBusy){terminalPaintPrefs();return}terminalPrefs=ALTerminalView.preferences({...terminalPrefs,font:Number(e.target.value)});terminalPaintPrefs();terminalSavePrefs()})
+$('terminal-expand').addEventListener('click',()=>terminalSetExpanded(!$('terminal-panel').classList.contains('terminal-expanded')))
+$('terminal-summary-refresh').addEventListener('click',()=>void terminalLoadSummary())
+$('terminal-history-search').addEventListener('input',terminalHistoryPaint)
+$('terminal-history-list').addEventListener('change',terminalHistoryPaint)
+$('terminal-history-use').addEventListener('click',()=>{const value=$('terminal-history-list').value;if(terminalId&&!terminalBusy&&terminalHistory.items.includes(value)){$('terminal-input').value=value;$('terminal-input').focus()}})
+$('terminal-history-forget').addEventListener('click',terminalForgetHistory)
+terminalPaintPrefs()
 terminalControls(false)
 

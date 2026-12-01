@@ -55,7 +55,7 @@ def serve(conn):
         os.chdir(home)
         os.execve('/bin/bash', ['bash', '--noprofile', '--norc', '-i'], {
             'HOME':home, 'PATH':'/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-            'TERM':'xterm-256color', 'LANG':'C.UTF-8', 'PS1':'als-terminal:\\w\\$ ',
+            'TERM':'xterm-256color', 'LANG':'C.UTF-8', 'PS1':'\\[\\e[32m\\]vps:\\W\\[\\e[0m\\]\\$ ',
             'HISTFILE':'/dev/null', 'PAGER':'less', 'SYSTEMD_PAGER':'less', 'SYSTEMD_COLORS':'1',
         })
     try:

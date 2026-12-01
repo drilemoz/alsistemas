@@ -5,6 +5,8 @@ Não interpreta ZIP nem executa instaladores. Cada worker mantém seu contrato.
 Somente os chamadores administrativos escolhem destinos e serviços fixos.
 """
 import hashlib
+import fcntl
+from contextlib import contextmanager
 import json
 import os
 import stat
@@ -116,3 +118,31 @@ def safe_release_url(url, repo, asset=None, *, tag=None, storage=True):
         return storage and asset is not None and parts.hostname in ('release-assets.githubusercontent.com', 'objects.githubusercontent.com')
     except (ValueError, TypeError, AttributeError):
         return False
+
+
+class UpdateBusy(RuntimeError):
+    pass
+
+
+@contextmanager
+def deployment_lock(directory=Path('/run/alsistemas-vps')):
+    """Serialize panel and project deployments across processes; fail closed."""
+    dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = None
+    try:
+        st = os.fstat(dfd)
+        if st.st_uid != 0 or stat.S_IMODE(st.st_mode) != 0o700:
+            raise RuntimeError('Diretório de bloqueio de atualizações inseguro.')
+        fd = os.open('deployment.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=dfd)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_nlink != 1 or stat.S_IMODE(st.st_mode) != 0o600:
+            raise RuntimeError('Arquivo de bloqueio de atualizações inseguro.')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise UpdateBusy('Outra atualização ou restauração está em andamento. Tente novamente após concluir.') from exc
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(dfd)

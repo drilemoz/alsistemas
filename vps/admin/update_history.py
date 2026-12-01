@@ -24,7 +24,7 @@ PATTERNS = {
     'backupState': r'creating|ready|removed|unconfirmed',
     'recovery': r'attempted|confirmed|unconfirmed|assisted_required',
     'errorType': r'[A-Za-z][A-Za-z0-9_]{0,59}',
-    'reasonCode': r'integrity|compatibility|capacity|download|health|migration|backup|installation|validation|startup|unknown',
+    'reasonCode': r'integrity|compatibility|concurrency|capacity|download|health|migration|backup|installation|validation|startup|unknown',
 }
 
 
@@ -47,6 +47,8 @@ def fields(obj):
 def reason_code(stage, message):
     # Classify known failures without retaining raw exceptions, SQL or stderr.
     text = str(message).lower()
+    if 'outra atualização ou restauração' in text:
+        return 'concurrency'
     if 'sha-256' in text or 'integridade' in text or 'hash' in text:
         return 'integrity'
     if 'espaço insuficiente' in text or 'no space left' in text:

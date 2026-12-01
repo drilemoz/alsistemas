@@ -21,7 +21,8 @@ from pathlib import Path
 # Testes importam este arquivo diretamente por spec; em produção os módulos são root-owned no libexec.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from project_maintenance import (PROJECT_NAME, BACKUP_ROOT as PROJECT_BACKUPS, ProjectError,
-    inspect_project, permissions_change, restore_code, backup_code, backup_list, private_backup_root, recovery_guard)
+    inspect_project, permissions_change, restore_code, backup_code, backup_list, private_backup_root, recovery_guard, portal_backup_inventory)
+from update_intake import deployment_lock
 from other_project_permissions import ProfileError, handle_permissions, configure_profile
 from project_explorer import browse_project, update_mode
 from domain_redirects import RedirectError, execute_redirect
@@ -698,6 +699,14 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
         return validate_nginx(task, runner)
     if action == 'backup_project':
         return backup_project(task, root)
+    if action == 'portal_backup_inventory':
+        if set(task) not in ({'action'}, {'action', 'backup'}) or ('backup' in task and not isinstance(task['backup'], str)):
+            raise TaskError('Parâmetros de inventário inválidos.')
+        try:
+            with deployment_lock():
+                return portal_backup_inventory(backup_id=task.get('backup'))
+        except RuntimeError as exc:
+            raise TaskError(str(exc)) from exc
     if action == 'list_backups':
         return list_backups(task)
     if action == 'verify_backup':
@@ -732,17 +741,29 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
         if set(task) != {'action', 'name'} or task['name'] != PROJECT_NAME:
             raise TaskError('Projeto não autorizado para backup de código.')
         ensure_project_worker_idle()
-        return backup_code()
+        try:
+            with deployment_lock():
+                return backup_code()
+        except RuntimeError as exc:
+            raise TaskError(str(exc)) from exc
     if action == 'project_permissions':
         if set(task) != {'action', 'name', 'mode'}:
             raise TaskError('Parâmetros de correção inválidos.')
         ensure_project_worker_idle()
-        return permissions_change(task)
+        try:
+            with deployment_lock():
+                return permissions_change(task)
+        except RuntimeError as exc:
+            raise TaskError(str(exc)) from exc
     if action == 'restore_project_code':
         if set(task) != {'action', 'name', 'backup'} or task['name'] != PROJECT_NAME:
             raise TaskError('Parâmetros de restauração inválidos.')
         ensure_project_worker_idle()
-        return restore_code(task['backup'])
+        try:
+            with deployment_lock():
+                return restore_code(task['backup'])
+        except RuntimeError as exc:
+            raise TaskError(str(exc)) from exc
     if action == 'start_project_update':
         keys = {'action', 'name', 'mode', 'repo'} if task.get('mode') == 'github' else {'action', 'name', 'mode', 'upload', 'sha256'}
         if task.get('mode') == 'github' and 'expectedVersion' in task:

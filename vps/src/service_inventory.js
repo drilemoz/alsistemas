@@ -16,10 +16,10 @@ export function serviceInventory(exec = execFileSync) {
   const run = (command,args) => exec(command,args,{encoding:'utf8',timeout:2200,maxBuffer:1024*1024,env:{PATH:'/usr/bin:/bin',LC_ALL:'C'}})
   const flags = ['--no-pager','--plain','--no-legend','--type=service']
   const rows = new Map()
-  let inventoryAvailable = false
+  let filesAvailable = false, unitsAvailable = false
   try {
     const files = run('/bin/systemctl',['list-unit-files',...flags])
-    inventoryAvailable = true
+    filesAvailable = true
     for (const line of files.split('\n')) {
       const [file,enabled] = line.trim().split(/\s+/)
       if (!allowedUnit.test(file)) continue
@@ -29,7 +29,7 @@ export function serviceInventory(exec = execFileSync) {
   } catch { /* host sem systemd */ }
   try {
     const units = run('/bin/systemctl',['list-units','--all',...flags])
-    inventoryAvailable = true
+    unitsAvailable = true
     for (const line of units.split('\n')) {
       const [file,load,active,substate,...description] = line.trim().split(/\s+/)
       if (!allowedUnit.test(file) || !active || load === 'not-found') continue
@@ -37,7 +37,7 @@ export function serviceInventory(exec = execFileSync) {
       rows.set(unit,{unit,active,substate,description:description.join(' ').slice(0,210),enabled:old?.enabled || 'unknown'})
     }
   } catch { /* arquivos instalados ainda podem estar disponíveis */ }
-  const services = [...rows.values()].map(item=>({...item,actions:Object.hasOwn(ACTIONS,item.unit)?ACTIONS[item.unit]:[],mail:MAIL.has(item.unit)}))
+  const services = [...rows.values()].map(item=>({...item,active:!unitsAvailable && item.active==='not-loaded'?'unknown':item.active,actions:Object.hasOwn(ACTIONS,item.unit)?ACTIONS[item.unit]:[],mail:MAIL.has(item.unit)}))
     .sort((a,b)=>Number(b.active==='active')-Number(a.active==='active')||a.unit.localeCompare(b.unit))
   let mail = null
   try {
@@ -50,5 +50,5 @@ export function serviceInventory(exec = execFileSync) {
     mail = [...ports].sort((a,b)=>a-b)
   } catch { /* teste não disponível */ }
   if (services.length > 4000) throw domainError('Inventário acima do limite de exibição.',503)
-  return {services,mail,inventoryAvailable,checkedAt:new Date().toISOString()}
+  return {services,mail,inventoryAvailable:filesAvailable||unitsAvailable,filesAvailable,unitsAvailable,checkedAt:new Date().toISOString()}
 }

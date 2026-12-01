@@ -68,7 +68,7 @@ class WorkerStatusTests(unittest.TestCase):
                 if path in (archive, request):
                     return SimpleNamespace(st_mode=st.st_mode,st_uid=0)
                 return st
-            with patch.object(Path,'stat',fake_stat), patch.object(worker.os,'geteuid',return_value=0), patch.object(worker,'REQUEST',request), patch.object(worker,'BACKUP_ROOT',base), patch.object(worker,'private_backup_root'), patch.object(worker,'verify_project'), patch.object(worker,'guard_mutation_ownership'), patch.object(worker,'installed_schema',return_value=38), patch.object(worker,'validate_archive',return_value=dict(version='1.0.161',schema=39,manifestVerified=True)), patch.object(worker,'deploy_archive',side_effect=fail_deploy), patch.object(worker,'status') as status:
+            with patch.object(worker,'deployment_lock',return_value=__import__('contextlib').nullcontext()), patch.object(Path,'stat',fake_stat), patch.object(worker.os,'geteuid',return_value=0), patch.object(worker,'REQUEST',request), patch.object(worker,'BACKUP_ROOT',base), patch.object(worker,'private_backup_root'), patch.object(worker,'verify_project'), patch.object(worker,'guard_mutation_ownership'), patch.object(worker,'installed_schema',return_value=38), patch.object(worker,'validate_archive',return_value=dict(version='1.0.161',schema=39,manifestVerified=True)), patch.object(worker,'deploy_archive',side_effect=fail_deploy), patch.object(worker,'status') as status:
                 with self.assertRaisesRegex(p.ProjectError,'Falha de teste'):
                     worker.main()
             args, kw = status.call_args

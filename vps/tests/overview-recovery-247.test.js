@@ -25,7 +25,7 @@ test('interfaces lidas descartam loopback e a unidade permite AF_NETLINK',()=>{
 test('sem proc ou statfs, o disco e a swap são desconhecidos e a RAM continua',()=>{
   const missing=()=>{ throw new Error('indisponível') }
   const m=monitor({read:missing,statfs:missing})
-  assert.deepEqual(m.disk,{total:null,free:null,used:null})
+  assert.deepEqual(m.disk,{total:null,free:null,used:null,inodes:{total:null,free:null}})
   assert.deepEqual(m.swap,{total:null,free:null})
   assert.ok(m.ram.total>0)
   assert.equal(m.ram.source,'free')

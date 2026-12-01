@@ -1,3 +1,42 @@
+## 2.0.76 — Serviços e tarefas agendadas
+
+- Inventário sob demanda dos timers systemd instalados e carregados, com filtros, busca, último e próximo disparo (UTC), serviço acionado e resultado do timer quando disponível.
+- Consulta assíncrona em lote com cache de cinco segundos, limite de 400 timers e detalhes de até 60 unidades carregadas; estados indisponíveis e resultados parciais explicitamente identificados.
+- Filtro de serviços com falhas e distinção entre inventário instalado e estados indisponíveis. Ações existentes preservadas; nenhuma nova operação privilegiada, alteração de agendamento ou leitura de crontabs.
+- Consulte [serviços e timers 2.0.76](vps/docs/SERVICOS-2.0.76.md).
+
+## 2.0.75 — Monitoramento de recursos e alertas
+
+- Alertas estruturados por criticidade de CPU, RAM disponível, swap, disco raiz, inodes, carga média e quatro serviços monitorados; dados indisponíveis são identificados separadamente.
+- Atualização automática dos indicadores a cada 30 segundos após a consulta anterior, somente com a Visão geral visível e sessão ativa; opção de desativar e espera progressiva em falhas.
+- Consultas automáticas não repetem testes dos sites; mantém coleta sob demanda, cache compartilhado e limite de 240 consultas por IP a cada 15 minutos.
+- Consulte [monitoramento 2.0.75](vps/docs/MONITORAMENTO-2.0.75.md).
+
+## 2.0.74 — Inventário avançado de backups
+
+- Central de backups com acesso direto ao inventário privado do IguatamaOnline.
+- Até 20 cópias recentes, contagem total, bytes dos arquivos identificados, tamanho do SQL e espaço livre no volume.
+- Verificação SHA-256 explícita de código e dump SQL, limitada a 512 MiB por operação; distingue cópias antigas, incompletas, divergentes e manifestos inválidos.
+- Alerta para recuperação pendente e espaço livre abaixo de 196 MiB. Nenhuma exclusão automática ou restauração SQL nova.
+- API autenticada GET/POST /api/backups/portal, com limite de consultas e bloqueio compartilhado com atualizações.
+- Consulte [inventário de backups 2.0.74](vps/docs/BACKUPS-2.0.74.md).
+
+## 2.0.73 — Consolidação de atualização e recuperação
+
+- Bloqueio global não bloqueante entre os dois workers e backup/restauração/permissões de código via painel. Solicitações concorrentes são recusadas, não reexecutadas automaticamente.
+- Estimativa de espaço antes de extrair e antes do backup do núcleo.
+- SHA-256 por arquivo nos novos backups privados de código do IguatamaOnline; verificação antes e após a restauração, mantendo suporte ao formato antigo.
+- Preservação da cópia temporária e marcador de recuperação quando a restauração manual não consegue reverter.
+- Classificação de concorrência no histórico; falha ao publicar progresso não impede tentativa de rollback.
+- Consulte [consolidação 2.0.73](vps/docs/CONSOLIDACAO-2.0.73.md).
+
+## 2.0.72 — Terminal mais legível e revisão direcionada
+
+- Prompt Bash curto e colorido, modo simplificado com resumo em português por consulta explícita da API de monitoramento e modo tradicional sem o resumo. Saída ANSI, comandos e exportação permanecem independentes do resumo.
+- Fonte configurável antes da conexão, modo ampliado e histórico pesquisável de até 30 comandos confirmados pelo campo Bash, somente na memória da página e descartado ao encerrar a sessão.
+- Proteção contra atualização tardia do histórico após troca de sessão; feedback de cópia separado do estado de conexão. Sem alterações nas permissões, limites de sessão ou rotas da API.
+- Consulte [terminal e validação 2.0.72](vps/docs/TERMINAL-2.0.72.md).
+
 ## 2.0.71 — Interface mais simples no celular
 
 - Visão geral com seis atalhos alinhados, ícones e acesso direto ao terminal e às atualizações; avisos de reinício preservados.

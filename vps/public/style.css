@@ -1115,3 +1115,39 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
   .terminal-panel .terminal-keys{grid-template-columns:repeat(5,minmax(0,1fr))}
   .terminal-panel .terminal-keys button{min-width:0}
 }
+
+/* 2.0.72 — terminal: presentation separate from the PTY stream */
+.terminal-panel [hidden]{display:none!important}
+.terminal-view-toolbar{display:flex;align-items:center;gap:8px;margin:10px 0;flex-wrap:wrap}
+.terminal-view-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;flex:1 1 200px;min-width:0}
+.terminal-view-toolbar button{min-height:44px;min-width:0;font-size:.8rem;padding:6px 9px}
+.terminal-view-switch button[aria-pressed=true]{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+.terminal-friendly{border:1px solid var(--border);border-radius:10px;padding:12px;margin:12px 0;background:var(--bg)}
+.terminal-friendly-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.terminal-friendly-heading h3{font-size:1rem;margin:0 0 4px}.terminal-friendly-heading p{margin:0}
+.terminal-friendly-heading button{min-height:44px;font-size:.8rem;padding:6px 10px;flex-shrink:0}
+.terminal-summary-data{margin:8px 0 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 12px;font-size:.82rem}
+.terminal-summary-data dt,.terminal-summary-data dd{padding:7px 0;border-top:1px solid var(--border);overflow-wrap:anywhere;margin:0}
+.terminal-summary-data dt{color:var(--muted)}.terminal-summary-data dd{text-align:right;font-weight:600}
+.terminal-output[data-font="11"]{font-size:11px}.terminal-output[data-font="12"]{font-size:12px}.terminal-output[data-font="13"]{font-size:13px}.terminal-output[data-font="14"]{font-size:14px}.terminal-output[data-font="16"]{font-size:16px}
+.terminal-panel.terminal-expanded{position:fixed;inset:0;z-index:60;overflow:auto;overscroll-behavior:contain;margin:0;border-radius:0;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:var(--surface)}
+.terminal-panel.terminal-expanded .terminal-output{height:clamp(240px,55dvh,640px)}
+.terminal-panel #terminal-live{font-size:1rem}
+
+/* Monitoramento visível, sem coleta adicional de sites. */
+.host-monitor-controls{display:flex;align-items:center;justify-content:space-between;gap:.45rem;flex-wrap:wrap;margin-top:.6rem}
+.host-monitor-controls label{display:flex;align-items:center;gap:.35rem;min-height:32px;margin:0}
+.host-monitor-controls input{width:auto;margin:0;accent-color:var(--accent)}
+.host-resource-alert-list li{margin:.35rem 0}
+.host-resource-alert-list li span{display:block;line-height:1.4}
+.host-alerts p{margin:.15rem 0}
+/* Inventário de timers: detalhes sob demanda, sem alargar a tela móvel. */
+.timer-manager{margin-top:.7rem}
+#timers-refresh{margin-top:.6rem;min-height:44px}
+.timer-row{border-top:1px solid var(--border);padding:.35rem 0}
+.timer-row-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.45rem;min-height:44px;cursor:pointer;font-size:.83rem}
+.timer-row-heading strong{min-width:0;overflow-wrap:anywhere}
+.timer-meta{padding:.35rem .2rem .5rem}
+.timer-meta .line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:.5rem;align-items:start}
+.timer-meta .line>div{overflow-wrap:anywhere;min-width:0}
+#timers-more{margin-top:.5rem}

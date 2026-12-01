@@ -11,7 +11,8 @@ import tempfile
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from update_intake import safe_release_url
+from update_intake import safe_release_url, deployment_lock, UpdateBusy
+from contextlib import ExitStack
 from update_history import record_safely
 from project_maintenance import (
     PROJECT_NAME, BACKUP_ROOT, MAX_ARCHIVE, ProjectError, backup_list,
@@ -125,7 +126,9 @@ def main():
         else:
             failed_stage = stage
         status(op_id, stage, message, **context, **schema, **extra)
+    lock_stack = ExitStack()
     try:
+        lock_stack.enter_context(deployment_lock())
         progress('validating', 'Validando solicitação', mode=requested_mode, archive=requested_archive, sha256Prefix=requested_sha)
         private_backup_root(BACKUP_ROOT)
         if requested_mode == 'file':
@@ -157,11 +160,19 @@ def main():
         installed = deploy_archive(archive, update_status=lambda stage, message: progress(stage, message, version=preview['version'], mode=requested_mode, archive=archive.name if archive else requested_archive, repo=details.get('repo')), update_context=update_context)
         status(op_id, 'complete', 'Atualização concluída; código e revisão do banco verificados', percent=100, result=installed, **context, **schema, version=preview['version'], mode=requested_mode, archive=archive.name if archive else requested_archive, **details)
     except Exception as exc:
-        status(op_id, 'failed', 'Falha na atualização: ' + (str(exc)[:400] if isinstance(exc, ProjectError) else type(exc).__name__), mode=requested_mode, repo=details.get('repo') or req.get('repo'), archive=archive.name if archive else requested_archive, sha256Prefix=requested_sha, version=preview['version'] if preview else None, errorType=type(exc).__name__, failedStage=failed_stage, rollbackAttempted=rollback_attempted, **context, **schema)
+        status(op_id, 'failed', 'Falha na atualização: ' + (str(exc)[:400] if isinstance(exc, (ProjectError, UpdateBusy)) else type(exc).__name__), mode=requested_mode, repo=details.get('repo') or req.get('repo'), archive=archive.name if archive else requested_archive, sha256Prefix=requested_sha, version=preview['version'] if preview else None, errorType=type(exc).__name__, failedStage=failed_stage, rollbackAttempted=rollback_attempted, **context, **schema)
         raise
     finally:
-        if archive is not None and archive.name.startswith('project-upload-'):
-            archive.unlink(missing_ok=True)
+        try:
+            if archive is not None and archive.name.startswith('project-upload-'):
+                archive.unlink(missing_ok=True)
+            elif requested_mode == 'file' and isinstance(requested_archive, str) and requested_archive == 'project-upload-' + op_id + '.zip':
+                # Pedido consumido, inclusive quando o bloqueio global recusa a execução.
+                if (BACKUP_ROOT.is_dir() and not BACKUP_ROOT.is_symlink() and BACKUP_ROOT.resolve() == BACKUP_ROOT
+                        and BACKUP_ROOT.stat().st_uid == 0 and not BACKUP_ROOT.stat().st_mode & 0o077):
+                    (BACKUP_ROOT / requested_archive).unlink(missing_ok=True)
+        finally:
+            lock_stack.close()
 
 
 if __name__ == '__main__':

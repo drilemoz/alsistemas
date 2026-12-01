@@ -16,6 +16,7 @@ import { projectOverview, projectActivities, probeProjectWebsite } from './proje
 import { hostOverview, hostRebootStatus, rebootPending, hostSites } from './host_dashboard.js'
 import { createEc2Reader, createEbsSnapshots } from './aws_ec2.js'
 import { serviceInventory, validServiceAction } from './service_inventory.js'
+import { timerInventory } from './timer_inventory.js'
 import { projectLogs } from './project_logs.js'
 import { dependencyInfo, packageProgress, packageHistory, validPackageId } from './dependencies.js'
 import crypto from 'node:crypto'
@@ -26,7 +27,7 @@ import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePo
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 
-const VERSION = '2.0.71'
+const VERSION = '2.0.76'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -178,7 +179,7 @@ function runTask(task) {
     const proc = spawn('/usr/bin/sudo', ['-n', '/usr/local/libexec/alsistemas-helper'], { stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true })
     const killSubprocessGroup = () => { try { process.kill(-proc.pid, 'SIGKILL') } catch { try { proc.kill('SIGKILL') } catch { /* sem permissão para sinalizar */ } } }
     let output = ''; let error = ''; let overflow = false
-    const outputLimit = ['project_file_explorer','project_diagnostics'].includes(task.action) ? 262144 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
+    const outputLimit = ['project_file_explorer','project_diagnostics'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
     let outputBytes = 0, errorBytes = 0
     const deadline = task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
@@ -219,10 +220,11 @@ const snapshotMessages={
 export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosticOptions,
   hostingCatalog = () => projects(undefined,{withDomains:false}), retryDelay,
   hostStatus = hostRebootStatus, hostMonitor = hostOverview, siteHealth = hostSites, releaseLookup = checkRelease, projectReleaseLookup = lookupProjectRelease,
-  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {} } = {}) {
+  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory } = {}) {
   const releaseCache = createReleaseCache({load:releaseLookup})
   const readHost = createReadCache(() => hostMonitor({transfers:0}), 3000)
   const readSites = createReadCache(siteHealth, 10000)
+  const readTimers = createReadCache(timersReader, 5000)
   let rebootRequesting = false, activeTransfers = 0, activeTasks = 0
   const executeTask = taskRunner
   taskRunner = async task => {
@@ -622,6 +624,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         }
       }
       if (path === '/api/monitor' && req.method === 'GET') {
+        if (!limit(ip,'host-monitor',240)) return fail(res,429,'Muitas consultas de monitoramento. Aguarde e tente novamente.')
         const sample = await readHost()
         if (sample.reboot) sample.reboot = hostStatus()
         if (sample.maintenance) {
@@ -639,6 +642,11 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if (!limit(ip,'services-inventory',120)) return fail(res,429,'Muitas consultas')
         return json(res,200,serviceInventory())
       }
+      if (path === '/api/services/timers') {
+        if (req.method !== 'GET') return fail(res,405,'Método não permitido')
+        if (!limit(ip,'services-timers',60)) return fail(res,429,'Muitas consultas de tarefas agendadas')
+        return json(res,200,await readTimers())
+      }
       if (path === '/api/services/action' && req.method === 'POST') {
         if (!limit(ip,'services-control',24)) return fail(res,429,'Muitas operações')
         const input=await body(req)
@@ -649,6 +657,22 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           audit('service_action',{ip,name:input.unit,action:input.operation,success:true})
           return json(res,202,result)
         } catch (error) { return fail(res,error.status || 422,error.message) }
+      }
+      if (path === '/api/backups/portal') {
+        if (!['GET', 'POST'].includes(req.method)) return fail(res, 405, 'Método não permitido')
+        if (!limit(ip, 'portal-backups', 12)) return fail(res, 429, 'Muitas consultas de backup')
+        const task = { action: 'portal_backup_inventory' }
+        if (req.method === 'POST') {
+          const input = await body(req)
+          if (Object.keys(input).join(',') !== 'backup' || typeof input.backup !== 'string' || !/^code-\d{8}T\d{6}Z-[0-9a-f]{8}$/.test(input.backup))
+            return fail(res, 400, 'Identificador de backup inválido')
+          task.backup = input.backup
+        }
+        try {
+          const result = await taskRunner(task)
+          if (task.backup) audit('portal_backup_verified', { ip, integrity: result.integrity })
+          return json(res, 200, result)
+        } catch (error) { return fail(res, error.status || 422, error.message) }
       }
       if (path === '/api/backups' && req.method === 'GET') {
         try { return json(res, 200, await taskRunner({ action: 'list_backups' })) }

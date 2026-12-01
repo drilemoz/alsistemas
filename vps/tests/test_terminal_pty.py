@@ -45,13 +45,18 @@ class TerminalPtyTests(unittest.TestCase):
                     if not chunk:break
                     data+=chunk
                 self.assertIn(expected,data)
-                data=data[data.index(expected)+len(expected):]
+                end=data.index(expected)+len(expected)
+                consumed,data=data[:end],data[end:]
+                return consumed
             def prompt():
-                read_until(b'als-terminal:')
+                read_until(b'vps:')
                 read_until(b'$ ')
 
             try:
                 prompt()
+                client.sendall(b'cd /tmp\n');read_until(b'vps:');short=read_until(b'$ ')
+                self.assertIn(b'tmp',short);self.assertNotIn(b'/tmp',short)
+                client.sendall(b'pwd\n');read_until(b'/tmp\r\n\x1b[?2004h');prompt()
                 client.sendall(b'printf "%s\\n" "$((17+25))"\n')
                 read_until(b'42\r\n\x1b[?2004h');prompt()
                 client.sendall(b'\xff'+struct.pack('!HH',42,18));prompt()
