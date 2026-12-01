@@ -37,6 +37,23 @@ class UpdaterTests(unittest.TestCase):
                 network.assert_called_once()
                 installer.assert_not_called()
 
+    def test_unstable_or_duplicate_release_rejected_before_download(self):
+        asset = 'AL-Sistemas-v2.0.80-VPS.zip'
+        for release in ({'tag_name':'v2.0.80','prerelease':True},
+                        {'tag_name':'v2.0.80','draft':True},
+                        {'tag_name':'v2.0.80','assets':[{'name':asset},{'name':asset},{'name':'update-manifest.json'}]}):
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'updates-config.json').write_text(json.dumps({'repo':'owner/repo'}))
+                with patch.multiple(u, DATA=root, BACKUP=root), patch.object(u, 'read_current', return_value='2.0.79'), \
+                     patch.object(u.os, 'geteuid', return_value=0), patch.object(u, 'status'), \
+                     patch.object(u, 'fetch', return_value=json.dumps(release).encode()) as network, \
+                     patch.object(u, 'run_installer') as installer:
+                    with self.assertRaisesRegex(RuntimeError, 'estável|obrigatório único'):
+                        u.apply({'mode':'github','version':'2.0.80','repo':'owner/repo'})
+                    network.assert_called_once()
+                    installer.assert_not_called()
+
     def test_zip_refuses_traversal_and_symlink(self):
         for filename, mode in [('../outside', 0o100644), ('folder/symlink', 0o120777)]:
             mem = io.BytesIO()

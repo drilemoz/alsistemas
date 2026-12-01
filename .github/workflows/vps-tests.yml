@@ -3,6 +3,11 @@ on:
   push:
     paths:
       - 'vps/**'
+      - 'VERSION'
+      - 'app_identity.json'
+      - 'github-manager.json'
+      - 'alsistemas/package*.json'
+      - 'backend/package*.json'
       - 'instalar.sh'
       - 'atualizar-vps.sh'
       - 'inicio-termux.sh'
@@ -15,6 +20,11 @@ on:
   pull_request:
     paths:
       - 'vps/**'
+      - 'VERSION'
+      - 'app_identity.json'
+      - 'github-manager.json'
+      - 'alsistemas/package*.json'
+      - 'backend/package*.json'
       - 'instalar.sh'
       - 'atualizar-vps.sh'
       - 'inicio-termux.sh'
@@ -46,6 +56,6 @@ jobs:
       - name: Python helper unit tests
         run: python3 -m unittest discover -s vps/tests -p 'test_*.py' -v
       - name: Bash syntax
-        run: bash -n instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh
+        run: for script in instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh; do bash -n "$script" || exit 1; done
       - name: Tutorial integrity
         run: cmp tutorial-instalacao.html vps/public/tutorial-instalacao.html

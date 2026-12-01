@@ -27,9 +27,9 @@ test('consulta GitHub apenas informa disponibilidade, não exige chave Ed25519',
   const url = 'https://api.github.com/repos/my-user/repo_name/releases/latest'
   const fake = async (actual) => {
     assert.equal(actual, url)
-    return { ok: true, headers: { get() { return null } }, json: async () => ({ tag_name: 'v2.0.5', assets: [
+    return Response.json({ tag_name: 'v2.0.5', assets: [
       { name: 'AL-Sistemas-v2.0.5-VPS.zip' }, { name: 'update-manifest.json' }
-    ] }) }
+    ] })
   }
   const data = await checkRelease('2.0.4', fake)
   assert.equal(data.available, true)
@@ -84,9 +84,9 @@ test('não usa fallback para ZIP da branch sem manifesto SHA-256', async () => {
 })
 
 test('Release sem manifesto não libera o botão de atualização', async () => {
-  const fake = async () => ({ ok: true, headers: { get: () => null }, json: async () => ({
+  const fake = async () => Response.json({
     tag_name: 'v2.0.14', assets: [{ name: 'AL-Sistemas-v2.0.14-VPS.zip' }]
-  }) })
+  })
   const data = await checkRelease('2.0.12', fake)
   assert.equal(data.available, true)
   assert.equal(data.assetsReady, false)

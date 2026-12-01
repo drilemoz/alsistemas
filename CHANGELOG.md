@@ -1,3 +1,17 @@
+## 2.0.80 — Consolidação e validação de Releases
+
+- Consulta de metadados GitHub limitada pelos bytes recebidos, compartilhada entre núcleo e portal; leitura parcial de README e changelog extensos mantém as notas atuais.
+- Núcleo recusa Releases preliminares, assets obrigatórios duplicados e versões com componentes acima de nove dígitos; executor privilegiado confirma os mesmos critérios antes do download.
+- Workflows verificam cada script Bash separadamente, preparam PHP CLI/GPG na publicação e recalculam os hashes internos e validam estrutura, CRC e tamanho do ZIP antes de criar a Release.
+- Consulte [Auditoria de consolidação 2.0.80](vps/docs/CONSOLIDACAO-2.0.80.md). Sem dependências de execução ou privilégios novos.
+
+## 2.0.79 — Domínios, Nginx e certificados HTTPS
+
+- Inventário local independente da Spaceship, incluindo virtual hosts sem diretiva root, pesquisa e identificação de HTTP/HTTPS e configuração habilitada.
+- Diagnóstico sob demanda do certificado entregue em TLS por loopback, com SNI, datas de validade, emissor, correspondência de nome e confiança TLS. Aviso abaixo de 30 dias.
+- Reutiliza a validação Nginx existente, sem alterar arquivos, emitir certificados ou recarregar serviços. Sem dependências ou privilégios novos.
+- Consulte [Nginx e HTTPS 2.0.79](vps/docs/HTTPS-2.0.79.md).
+
 ## 2.0.78 — Inventário MariaDB e diagnóstico de desempenho
 
 - Inventário sob demanda em Serviços → MariaDB, com até 100 bancos de aplicação e 200 maiores tabelas, motores, linhas estimadas, dados e índices.

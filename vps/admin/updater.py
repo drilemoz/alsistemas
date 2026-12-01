@@ -30,7 +30,7 @@ UNIT = Path('/etc/systemd/system/alsistemas-vps.service')
 SUDOERS = Path('/etc/sudoers.d/alsistemas-vps')
 BACKUP = Path('/var/backups/alsistemas')
 REPO_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}/[A-Za-z0-9_.-]{1,100}$')
-VERSION_RE = re.compile(r'^\d+\.\d+\.\d+$')
+VERSION_RE = re.compile(r'^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$')
 MAX_ZIP = 32 * 1024 * 1024
 MAX_UNPACK = 120 * 1024 * 1024
 REQUEST = Path('/etc/alsistemas-vps/update-request.json')
@@ -311,15 +311,25 @@ def apply(request=None):
                     raise RuntimeError('O repositório mudou depois da confirmação. Verifique novamente no painel.')
                 progress('checking', 'Consultando Release do repositório configurado', repo=repo, installedBefore=current)
                 release = json.loads(fetch(f'https://api.github.com/repos/{repo}/releases/latest', repo, 1024 * 1024))
+                if not isinstance(release, dict) or release.get('draft') or release.get('prerelease'):
+                    raise RuntimeError('Release não é uma versão estável.')
                 version = str(release.get('tag_name', '')).removeprefix('v')
                 if (request or {}).get('version', version) != version:
                     raise RuntimeError('A Release mudou depois da confirmação. Verifique novamente no painel.')
                 if version_tuple(version) <= version_tuple(current):
                     progress('up_to_date', 'Nenhuma versão superior à instalada', installed=current, repo=repo)
                     return
-                assets = {a.get('name'): a.get('browser_download_url') for a in release.get('assets', []) if isinstance(a, dict)}
+                entries = release.get('assets', [])
+                if not isinstance(entries, list):
+                    raise RuntimeError('Assets da Release inválidos.')
                 archive_name = f'AL-Sistemas-v{version}-VPS.zip'
                 names = [archive_name, 'update-manifest.json']
+                assets = {}
+                for name in names:
+                    matches = [a for a in entries if isinstance(a, dict) and a.get('name') == name]
+                    if len(matches) != 1:
+                        raise RuntimeError('Release sem asset obrigatório único.')
+                    assets[name] = matches[0].get('browser_download_url')
                 if not all(n in assets and safe_release_url(assets[n], repo, n, tag=str(release.get('tag_name')), storage=False) for n in names):
                     raise RuntimeError('Release sem assets obrigatórios ou com URL inválida')
                 progress('downloading', 'Baixando manifesto SHA-256 e ZIP da Release', target=version, repo=repo, archive=archive_name, installedBefore=current)

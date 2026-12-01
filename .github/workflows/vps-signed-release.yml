@@ -21,6 +21,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Preparar dependências de teste
+        run: |
+          if ! command -v php || ! command -v gpg; then
+            sudo apt-get update
+            sudo apt-get install -y php-cli gnupg
+          fi
       - name: Validar versão e testes
         run: |
           set -euo pipefail
@@ -28,14 +34,14 @@ jobs:
           import json,re
           from pathlib import Path
           v=Path('VERSION').read_text().strip()
-          assert re.fullmatch(r'\d+\.\d+\.\d+',v), 'VERSION inválida'
+          assert re.fullmatch(r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}',v), 'VERSION inválida'
           assert json.loads(Path('vps/package.json').read_text())['version']==v
           assert json.loads(Path('github-manager.json').read_text())['version']==v
           print('Versão:',v)
           PYCODE
           (cd vps && npm run check && npm test)
           python3 -m unittest discover -s vps/tests -p 'test_*.py' -q
-          bash -n instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh
+          for script in instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh; do bash -n "$script" || exit 1; done
       - name: Verificar se a Release já existe
         id: version
         env:
@@ -54,20 +60,30 @@ jobs:
         if: steps.version.outputs.exists == 'false'
         run: |
           python3 - <<'PYCODE'
-          import hashlib,json,os,subprocess,zipfile
+          import hashlib,json,os,subprocess,zipfile,sys
+          sys.path.insert(0, "vps/admin")
+          from updater import archive_validate, MAX_ZIP
           from pathlib import Path
           version=Path('VERSION').read_text().strip()
           name=f'AL-Sistemas-v{version}-VPS.zip'
           out=Path(os.environ['RUNNER_TEMP'])
           files=[os.fsdecode(x) for x in subprocess.check_output(['git','ls-files','-z']).split(b'\0') if x]
+          sums=[]
           with zipfile.ZipFile(out/name,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
-              for f in sorted(files):
-                  if Path(f).is_symlink(): raise SystemExit('Link não permitido: '+f)
+              for f in sorted(set(files)-{'SHA256SUMS.txt'}):
+                  if Path(f).is_symlink() or not Path(f).is_file(): raise SystemExit('Arquivo não regular: '+f)
+                  if '\n' in f or '\r' in f or '\\' in f: raise SystemExit('Nome inválido: '+f)
+                  sums.append(f'{hashlib.sha256(Path(f).read_bytes()).hexdigest()}  {f}\n')
                   z.write(f,f)
+              z.writestr('SHA256SUMS.txt',''.join(sums))
+          with zipfile.ZipFile(out/name) as z:
+              archive_validate(z)
+              if z.testzip() is not None: raise SystemExit('CRC inválido no ZIP')
+          if not 512 <= (out/name).stat().st_size <= MAX_ZIP: raise SystemExit('ZIP fora do limite do atualizador')
           digest=hashlib.sha256((out/name).read_bytes()).hexdigest()
           manifest={'schema':1,'version':version,'asset':name,'sha256':digest}
           (out/'update-manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
-          print(f'Pacote: {name}, {len(files)} arquivos, SHA-256 {digest}')
+          print(f'Pacote: {name}, {len(sums)+1} arquivos, SHA-256 {digest}')
           PYCODE
       - name: Publicar Release sem assinatura
         if: steps.version.outputs.exists == 'false'

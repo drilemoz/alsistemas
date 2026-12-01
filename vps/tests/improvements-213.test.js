@@ -28,13 +28,13 @@ test('releases exibem notas, CHANGELOG só da versão e README da tag', async ()
   const urls = []
   const fetcher = async url => {
     urls.push(url)
-    if (url.endsWith('/releases/latest')) return { ok: true, headers: { get: () => null }, json: async () => ({
+    if (url.endsWith('/releases/latest')) return Response.json({
       tag_name: 'v2.0.13', body: 'Melhorias no painel', assets: [
         { name: 'AL-Sistemas-v2.0.13-VPS.zip' }, { name: 'update-manifest.json' }
       ]
-    }) }
-    if (url.endsWith('/README.md')) return { ok: true, headers: { get: () => null }, text: async () => '# README versão 2.0.13\nMudanças no painel' }
-    if (url.endsWith('/CHANGELOG.md')) return { ok: true, headers: { get: () => null }, text: async () => '## 2.0.13 — Atual\n- correção auditoria\n\n## 2.0.12 — Antiga\n- antiga mudança' }
+    })
+    if (url.endsWith('/README.md')) return new Response('# README versão 2.0.13\nMudanças no painel')
+    if (url.endsWith('/CHANGELOG.md')) return new Response('## 2.0.13 — Atual\n- correção auditoria\n\n## 2.0.12 — Antiga\n- antiga mudança')
     throw new Error(`URL inesperada: ${url}`)
   }
   const r = await checkRelease('2.0.12', fetcher)
@@ -51,11 +51,11 @@ test('releases exibem notas, CHANGELOG só da versão e README da tag', async ()
 
 test('README ausente ou excessivo não bloqueia a verificação de atualização', async () => {
   const fetcher = async url => {
-    if (url.endsWith('/releases/latest')) return { ok: true, headers: { get: () => null }, json: async () => ({
+    if (url.endsWith('/releases/latest')) return Response.json({
       tag_name: 'v2.0.13', body: '<script>não executar</script>', assets: [
         { name: 'AL-Sistemas-v2.0.13-VPS.zip' }, { name: 'update-manifest.json' }
       ]
-    }) }
+    })
     if (url.endsWith('/README.md')) return { ok: true, headers: { get: () => '9999999' } }
     if (url.endsWith('/CHANGELOG.md')) return { ok: false, status: 404 }
     throw new Error('Inesperado')

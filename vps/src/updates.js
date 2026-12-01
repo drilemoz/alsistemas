@@ -7,7 +7,7 @@ export function configureRepo(repo) {
   writeJson('updates-config.json', { repo })
 }
 export function compareVersion(a, b) {
-  if (!/^\d+\.\d+\.\d+$/.test(a) || !/^\d+\.\d+\.\d+$/.test(b)) return null
+  if (typeof a !== 'string' || typeof b !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(a) || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(b)) return null
   const x = a.split('.').map(Number), y = b.split('.').map(Number)
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return Math.sign(x[i] - y[i])
   return 0
@@ -25,34 +25,35 @@ export function updateInfo(version) {
   }
   return { installed: version, repo, status }
 }
-// Documentação pública é um complemento informativo, nunca parte da validação de instalação.
-// Limite de bytes e timeout evitam que README arbitrário esgote a RAM da VPS.
+// Fetch real fornece ReadableStream. Limita bytes efetivamente recebidos, mesmo sem Content-Length.
+export async function readReleaseBytes(response, limit, { prefix = false } = {}) {
+  if (!prefix && Number(response.headers?.get('content-length') || 0) > limit)
+    throw new Error('Resposta grande demais')
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('Resposta sem corpo legível')
+  const chunks = []; let total = 0
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      const remaining = limit - total
+      if (value.byteLength > remaining && !prefix) throw new Error('Resposta grande demais')
+      const part = value.subarray(0, remaining)
+      chunks.push(Buffer.from(part)); total += part.byteLength
+      if (prefix && total >= limit) break
+    }
+    return Buffer.concat(chunks, total)
+  } finally { await reader.cancel().catch(() => {}) }
+}
+// Documentação pública é informativa. Leia o início, mesmo se o histórico completo for grande.
 async function releaseDocument(repo, tag, file, fetcher) {
   if (!['README.md', 'CHANGELOG.md'].includes(file)) return null
   const url = `https://raw.githubusercontent.com/${repo}/${tag}/${file}`
   try {
     const response = await fetcher(url, { signal: AbortSignal.timeout(6000), redirect: 'error' })
-    if (!response.ok || Number(response.headers?.get('content-length') || 0) > 32768) return null
-    let text = ''
-    if (response.body?.getReader) {
-      const reader = response.body.getReader()
-      const chunks = []
-      let total = 0
-      try {
-        for (;;) {
-          const { value, done } = await reader.read()
-          if (done) break
-          total += value.byteLength
-          if (total > 32768) return null
-          chunks.push(value)
-        }
-      } finally { await reader.cancel().catch(() => {}) }
-      text = new TextDecoder().decode(Buffer.concat(chunks.map(c => Buffer.from(c))))
-    } else if (typeof response.text === 'function') {
-      text = await response.text()
-      if (Buffer.byteLength(text, 'utf8') > 32768) return null
-    }
-    return text.trim().slice(0, 4500) || null
+    if (!response.ok) return null
+    const bytes = await readReleaseBytes(response, 32768, { prefix: true })
+    return bytes.toString('utf8').trim().slice(0, 4500) || null
   } catch { return null }
 }
 
@@ -88,15 +89,17 @@ export async function checkRelease(version, fetcher = fetch, repo = updateInfo(v
     throw Object.assign(new Error('Limite de consultas públicas do GitHub atingido. Tente novamente após a renovação da cota.'), { status: 502 })
   }
   if (!response.ok) throw Object.assign(new Error(`GitHub: HTTP ${response.status}. Falha na consulta de Releases.`), { status: 502 })
-  const size = response.headers?.get('content-length')
-  if (size && Number(size) > 1048576) throw Object.assign(new Error('Resposta grande demais'), { status: 502 })
-  const release = await response.json()
+  let release
+  try { release = JSON.parse((await readReleaseBytes(response, 1048576)).toString('utf8')) }
+  catch { throw Object.assign(new Error('Metadados da Release inválidos ou acima do limite.'), { status: 502 }) }
+  if (!release || typeof release !== 'object' || Array.isArray(release) || release.draft || release.prerelease)
+    throw Object.assign(new Error('Release não é uma versão estável.'), { status: 502 })
   const target = String(release.tag_name || '').replace(/^v/, '')
   const order = compareVersion(target, version)
   if (order === null) throw Object.assign(new Error('Tag da Release não é uma versão estável x.y.z'), { status: 502 })
-  const assets = Array.isArray(release.assets) ? release.assets.map(a => a.name) : []
+  const assets = Array.isArray(release.assets) ? release.assets.filter(a => a && typeof a.name === 'string').map(a => a.name) : []
   const expected = [`AL-Sistemas-v${target}-VPS.zip`, 'update-manifest.json']
-  const assetsReady = expected.every(name => assets.includes(name))
+  const assetsReady = expected.every(name => assets.filter(asset => asset === name).length === 1)
   const releaseNotes = typeof release.body === 'string' ? release.body.slice(0, 4000).trim() : ''
   const [readme, changelogText] = await Promise.all([
     releaseDocument(repo, `v${target}`, 'README.md', fetcher),

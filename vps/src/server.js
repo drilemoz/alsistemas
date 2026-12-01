@@ -25,9 +25,10 @@ import { spaceshipStatus, saveSpaceship, removeSpaceship, listSpaceshipDns } fro
 import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePointer, domainHost, redirectSource, redirectDiagnostics } from './domains.js'
 
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
+import { createTlsInventory } from './tls_inventory.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 
-const VERSION = '2.0.78'
+const VERSION = '2.0.80'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -220,10 +221,11 @@ const snapshotMessages={
 export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosticOptions,
   hostingCatalog = () => projects(undefined,{withDomains:false}), retryDelay,
   hostStatus = hostRebootStatus, hostMonitor = hostOverview, siteHealth = hostSites, releaseLookup = checkRelease, projectReleaseLookup = lookupProjectRelease,
-  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory } = {}) {
+  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory, tlsInventory = createTlsInventory() } = {}) {
   const releaseCache = createReleaseCache({load:releaseLookup})
   const readHost = createReadCache(() => hostMonitor({transfers:0}), 3000)
   const readSites = createReadCache(siteHealth, 10000)
+  const readTlsInventory = createReadCache(tlsInventory.list, 10000)
   const readTimers = createReadCache(timersReader, 5000)
   let rebootRequesting = false, activeTransfers = 0, activeTasks = 0
   const executeTask = taskRunner
@@ -450,6 +452,17 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           audit('dns_write_failed', { ip, provider: 'spaceship', success: false })
           return fail(res, error.status || 400, error.message)
         }
+      }
+      if (path === '/api/web/inventory' || path === '/api/web/certificate') {
+        if (req.method !== 'GET') return fail(res,405,'Método não permitido.')
+        const query=new URL(req.url,origin).searchParams
+        if (!limit(ip,'web-diagnostics',40)) return fail(res,429,'Muitas consultas de hospedagem.')
+        if (path === '/api/web/inventory') {
+          if ([...query].length) return fail(res,400,'Consulta inválida.')
+          return json(res,200,await readTlsInventory())
+        }
+        if ([...query].length !== 1 || !query.has('host')) return fail(res,400,'Informe somente o domínio.')
+        return json(res,200,await tlsInventory.check(query.get('host')))
       }
       if (path === '/api/domains' && req.method === 'GET') {
         if (!limit(ip, 'domains_list', 25)) return fail(res, 429, 'Muitas consultas de domínios.')

@@ -16,7 +16,7 @@ function readSafe(pathname, max = 512 * 1024) {
   return fs.readFileSync(pathname, 'utf8')
 }
 // Só considera diretivas literais do próprio bloco server. Não segue includes.
-function serverDirectives(text) {
+function serverDirectives(text, onLimit = () => {}) {
   const tokens = text.match(/#[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\$\{[^}]*\}|[{};]|[^\s{};#"']+/g) || []
   const blocks = []
   let depth = 0, serverDepth = -1, directives, words = []
@@ -24,7 +24,7 @@ function serverDirectives(text) {
     if (token.startsWith('#')) continue
     if (token === '{') {
       if (serverDepth === -1 && words.length === 1 && words[0] === 'server') {
-        if (blocks.length >= 80) break
+        if (blocks.length >= 80) { onLimit(); break }
         serverDepth = depth + 1
         directives = new Map()
       }
@@ -50,10 +50,11 @@ function serverDirectives(text) {
 const unquote = value => value.replace(/^(["'])(.*)\1$/, '$2')
 const siteFile = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/
 
-export function indexSiteDomains({ available = '/etc/nginx/sites-available', enabled = '/etc/nginx/sites-enabled' } = {}) {
+function readSiteConfigs({ available = '/etc/nginx/sites-available', enabled = '/etc/nginx/sites-enabled' } = {}) {
   const configs = new Map()
+  let partial = false
   function entries(folder) {
-    try { return fs.readdirSync(folder, { withFileTypes: true }).slice(0, 200) } catch { return [] }
+    try { const items = fs.readdirSync(folder, { withFileTypes: true }); if (items.length > 200) partial = true; return items.slice(0, 200) } catch { partial = true; return [] }
   }
   for (const entry of entries(available)) {
     if (!entry.isFile() || !siteFile.test(entry.name)) continue
@@ -67,15 +68,53 @@ export function indexSiteDomains({ available = '/etc/nginx/sites-available', ena
       if (entry.isSymbolicLink()) {
         const destination = path.resolve(enabled, fs.readlinkSync(filename))
         if (configs.has(destination)) configs.get(destination).enabled = true
+        else partial = true
       } else if (entry.isFile()) configs.set(filename, { name: entry.name, enabled: true })
-    } catch { /* configuração indisponível */ }
+    } catch { partial = true }
   }
-  const byRoot = new Map()
+  const result = {partial, blocks: null}
+  result.blocks = (function* () {
   for (const [filename, config] of configs) {
     let raw
-    try { raw = readSafe(filename, 128 * 1024) } catch { continue }
-    if (!raw) continue
-    for (const block of serverDirectives(raw)) {
+    try { raw = readSafe(filename, 128 * 1024) } catch { result.partial = true; continue }
+    if (!raw) { result.partial = true; continue }
+    for (const block of serverDirectives(raw, () => { result.partial = true })) yield {block, config}
+  }
+  })()
+  return result
+}
+function blockProtocols(block) {
+  const listens = block.get('listen') || []
+  let http = !listens.length, https = false
+  for (const [address, ...options] of listens) {
+    const match = /(?:^|:)(80|443)$/.exec(unquote(address))
+    if (match?.[1] === '80' && !options.includes('ssl')) http = true
+    if (match?.[1] === '443' && (options.includes('ssl') || block.has('ssl_certificate'))) https = true
+  }
+  return {http,https}
+}
+export function nginxHostInventory(options) {
+  const scan = readSiteConfigs(options)
+  const hosts = new Map()
+  for (const {block,config} of scan.blocks) {
+    const {http,https} = blockProtocols(block)
+    for (const name of (block.get('server_name') || []).flat().map(unquote).filter(isSafeHost)) {
+      const host = name.toLowerCase()
+      const item = hosts.get(host) || {host, enabled:false, http:false, https:false, configs:[]}
+      if (config.enabled && !item.enabled) { item.http = false; item.https = false; item.configs = []; item.enabled = true }
+      if (item.enabled === config.enabled) {
+        item.http ||= http; item.https ||= https
+        if (!item.configs.includes(config.name) && item.configs.length < 8) item.configs.push(config.name)
+      }
+      hosts.set(host,item)
+    }
+  }
+  const items = [...hosts.values()].sort((a,b)=>Number(b.enabled)-Number(a.enabled)||a.host.localeCompare(b.host))
+  return {items:items.slice(0,200), total:items.length, partial:scan.partial||items.length>200}
+}
+export function indexSiteDomains(options) {
+  const byRoot = new Map()
+  for (const {block,config} of readSiteConfigs(options).blocks) {
       const value = block.get('root')?.[0]?.[0]
       if (!value) continue
       const root = unquote(value)
@@ -83,17 +122,10 @@ export function indexSiteDomains({ available = '/etc/nginx/sites-available', ena
       const resolved = path.resolve(root)
       const names = (block.get('server_name') || []).flat().map(unquote).filter(isSafeHost)
       if (!names.length) continue
-      const listens = block.get('listen') || []
-      let http = !listens.length, https = false
-      for (const [address, ...options] of listens) {
-        const match = /(?:^|:)(80|443)$/.exec(unquote(address))
-        if (match?.[1] === '80' && !options.includes('ssl')) http = true
-        if (match?.[1] === '443' && (options.includes('ssl') || block.has('ssl_certificate'))) https = true
-      }
+      const {http,https} = blockProtocols(block)
       const sites = byRoot.get(resolved) || []
       for (const name of names) sites.push({ name, http, https, enabled: config.enabled, config: config.name })
       byRoot.set(resolved, sites)
-    }
   }
   return projectPath => {
     const canonical = path.resolve(projectPath)

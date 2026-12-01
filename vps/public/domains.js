@@ -503,3 +503,59 @@ async function dnTestNs() {
   finally { if (request === dnNsRequest) button.disabled = false }
 }
 $('dn-ns-dialog').addEventListener('close',() => { dnNsRequest++; $('dn-ns-test').disabled = false })
+
+// Inventário local independente da conta do registrador.
+let webInventoryItems = [], webInventoryResults = new Map(), webInventoryBusy = new Set(), webInventoryGeneration = 0
+const webStateLabels = {valid:'Válido',expiring:'Vence em menos de 30 dias',expired:'Expirado',not_yet_valid:'Ainda não válido',name_mismatch:'Nome não corresponde',untrusted:'Cadeia não confiável',unknown:'Validade desconhecida',unavailable:'Indisponível'}
+function renderWebInventory() {
+  const query=$('web-inventory-query').value.trim().toLowerCase(), list=$('web-inventory-list')
+  const items=webInventoryItems.filter(item=>item.host.includes(query))
+  list.replaceChildren(...items.map(item=>{
+    const card=node('div','','hosting-stage'), heading=node('div','','hosting-stage-caption')
+    heading.append(node('strong',item.host,'break-text'),node('small',item.enabled?'Habilitado':'Desabilitado','pill '+(item.enabled?'good':'muted')))
+    card.append(heading,node('p',[item.http?'HTTP':null,item.https?'HTTPS':null].filter(Boolean).join(' · ')||'Portas não identificadas','small muted'),node('p','Nginx: '+item.configs.join(', '),'small muted break-text'))
+    if(item.enabled && item.https) {
+      const result=webInventoryResults.get(item.host), busy=webInventoryBusy.has(item.host)
+      if(result?.certificate) {
+        const c=result.certificate
+        card.append(node('strong',webStateLabels[c.state]||'Não confirmado',c.state==='valid'?'good':c.state==='expiring'?'muted':'bad'))
+        if(c.expiresAt) card.append(node('p','Vencimento: '+new Date(c.expiresAt).toLocaleString('pt-BR')+' · '+c.daysRemaining+' dias completos restantes','small break-text'))
+        if(c.issuer) card.append(node('p','Emissor: '+c.issuer,'small muted break-text'))
+        if(typeof c.hostnameValid==='boolean') card.append(node('p','Nome: '+(c.hostnameValid?'corresponde':'não corresponde')+' · Confiança TLS: '+(c.authorized?'confirmada':'não confirmada'),'small muted'))
+        if(c.message) card.append(node('p',c.message,'small muted'))
+        card.append(node('p','Consultado: '+new Date(result.checkedAt).toLocaleString('pt-BR'),'small muted'))
+      } else if(result?.error) card.append(node('p',result.error,'small bad'))
+      const button=dnButton(busy?'Consultando…':'Verificar certificado',()=>void webCheckCertificate(item.host))
+      button.disabled=busy||webInventoryBusy.size>=2;card.append(button)
+    }
+    return card
+  }))
+  if(!items.length) list.append(node('p','Nenhum domínio encontrado.','small muted'))
+}
+async function webCheckCertificate(host) {
+  if(webInventoryBusy.has(host)||webInventoryBusy.size>=2)return
+  const generation=webInventoryGeneration
+  webInventoryBusy.add(host);renderWebInventory()
+  try {const result=await api('/api/web/certificate?host='+encodeURIComponent(host),'GET',undefined,{timeoutMs:7000});if(generation===webInventoryGeneration)webInventoryResults.set(host,result)}
+  catch(error){if(generation===webInventoryGeneration)webInventoryResults.set(host,{error:error.message})}
+  finally {if(generation===webInventoryGeneration){webInventoryBusy.delete(host);renderWebInventory()}}
+}
+async function loadWebInventory() {
+  const generation=++webInventoryGeneration, refresh=$('web-inventory-refresh'), status=$('web-inventory-status')
+  refresh.disabled=true; status.textContent='Lendo configurações locais…';webInventoryItems=[];webInventoryResults.clear();webInventoryBusy.clear();$('web-inventory-list').replaceChildren()
+  try {
+    const result=await api('/api/web/inventory','GET',undefined,{timeoutMs:10000})
+    if(generation!==webInventoryGeneration)return
+    webInventoryItems=result.items||[];status.textContent=webInventoryItems.length+' domínios identificados'+(result.partial?' · inventário parcial':'')+'.';renderWebInventory()
+  } catch(error){if(generation===webInventoryGeneration)status.textContent=error.message}
+  finally{if(generation===webInventoryGeneration)refresh.disabled=false}
+}
+$('web-inventory-open').addEventListener('click',()=>{ $('web-inventory-dialog').showModal();$('web-inventory-query').value='';$('web-nginx-result').textContent='';void loadWebInventory() })
+$('web-inventory-refresh').addEventListener('click',()=>void loadWebInventory())
+$('web-inventory-query').addEventListener('input',renderWebInventory)
+$('web-inventory-dialog').addEventListener('close',()=>{webInventoryGeneration++;webInventoryItems=[];webInventoryResults.clear();webInventoryBusy.clear();$('web-inventory-list').replaceChildren()})
+$('web-nginx-check').addEventListener('click',async()=>{
+  const button=$('web-nginx-check'), status=$('web-nginx-result');button.disabled=true;status.textContent='Validando…';status.className='small muted'
+  try{const result=await api('/api/tasks','POST',{action:'validate_nginx'},{timeoutMs:30000});status.textContent=result.diagnostic;status.className=result.valid?'small good':'small bad'}
+  catch(error){status.textContent=error.message;status.className='small bad'}finally{button.disabled=false}
+})
