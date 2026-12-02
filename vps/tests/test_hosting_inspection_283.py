@@ -35,6 +35,22 @@ class HostingInspection(unittest.TestCase):
         self.assertEqual(old,(self.project/'public/index.html').read_bytes())
         self.assertFalse((self.project/'.als-release.json').exists())
         self.assertFalse(list(self.project.glob('.als-stage-*')))
+    def test_dockerignore_does_not_block_portal_preparation(self):
+        package=json.dumps({'dependencies':{'next':'16.4.6'},'engines':{'node':'22.x'},'scripts':{'build':'next build','start':'next start'}})
+        task=self.task([('Portal/package.json',package),('Portal/.dockerignore','.env\nnode_modules'),('Portal/.env.example','EXAMPLE='),('Portal/app/[slug]/page.tsx','source')])
+        profile=self.inspect(task)
+        self.assertEqual(profile['preflight']['blockedFiles'],0)
+        self.assertIn('.dockerignore',profile['preflight']['ignoredNames'])
+        with zipfile.ZipFile(self.upload) as z, tempfile.TemporaryDirectory(dir=self.root) as work:
+            plan=host.node_candidate(z,self.project,Path(work),self.uid,task['sha256'])
+            self.assertFalse((self.project/host.NODE_CANDIDATE/'source/.dockerignore').exists())
+            self.assertTrue((self.project/host.NODE_CANDIDATE/'source/app/[slug]/page.tsx').exists())
+        self.assertEqual(plan['state'],'blocked')
+        self.assertEqual(len(plan['blockers']),1)
+        self.assertIn('package-lock.json',plan['blockers'][0])
+        self.assertEqual(host.source_entry_policy(('.env',)),'blocked')
+        self.assertEqual(host.source_entry_policy(('.npmrc',)),'blocked')
+
     def test_static_and_php_compatibility(self):
         result=self.inspect(self.task([('public/index.html','ok'),('public/style.css','body {}')]))
         self.assertTrue(result['publishable']); self.assertEqual(result['files'],2)

@@ -75,7 +75,7 @@ def archive_entries(archive, site_type):
 
 def source_entry_policy(parts):
     lower = [x.casefold() for x in parts]
-    if any(x in ('.github','.git','.next','node_modules','.vercel','.cache','coverage') for x in lower) or lower[-1] in ('.gitignore','.ds_store','.gitattributes') or re.fullmatch(r'\.env(?:\.[a-z0-9_-]+)?\.(?:example|sample|template)',lower[-1]):
+    if any(x in ('.github','.git','.next','node_modules','.vercel','.cache','coverage') for x in lower) or lower[-1] in ('.gitignore','.ds_store','.gitattributes','.dockerignore') or re.fullmatch(r'\.env(?:\.[a-z0-9_-]+)?\.(?:example|sample|template)',lower[-1]):
         return 'ignored'
     if lower[-1] in ('.editorconfig','.eslintrc','.eslintrc.json','.eslintrc.js','.eslintrc.cjs','.eslintignore','.prettierrc','.prettierrc.json','.prettierrc.js','.prettierrc.cjs','.prettierignore') and len(parts)==1:
         return 'allowed'

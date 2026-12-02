@@ -308,16 +308,15 @@
       <button type="button" class="outline" id="hosting-inspect-zip" hidden>Analisar ZIP</button>
       <button type="button" class="outline" id="hosting-node-prepare" hidden>Preparar código Node.js</button>
       <p class="small muted" id="hosting-file-note">Até 32 MiB.</p>
-      <div id="hosting-checklist" aria-live="polite" hidden></div>
+      <div id="hosting-auto-status" class="hosting-feedback" role="status" hidden></div>
+      <button type="button" id="hosting-auto-start" hidden>Publicar Portal</button>
+      <details id="hosting-checklist-details" hidden><summary id="hosting-checklist-summary">Diagnóstico</summary><div id="hosting-checklist" aria-live="polite" hidden></div></details>
     </div>
   </section>
   <section class="hosting-files hosting-tool-menu" aria-label="Implantação Node.js">
-    <h3>Implantação Node.js</h3>
-    <div id="hosting-auto-status" class="hosting-feedback" role="status" hidden></div>
-    <button type="button" id="hosting-auto-start" hidden>Corrigir pendências e publicar</button>
-    <p class="small muted">Veja o diagnóstico e as etapas de publicação.</p>
-    <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="guide" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Assistente de implantação</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
-    <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="menu" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Ferramentas e configurações</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+    <h3>Ferramentas avançadas</h3>
+    <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="guide" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Diagnóstico técnico</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+    <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="menu" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Configurações e logs</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
   </section>
   <button type="button" class="outline hosting-domain-link" id="hosting-domain-open" aria-controls="hosting-domain-details" hidden><span>DNS e HTTPS</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
 </section>

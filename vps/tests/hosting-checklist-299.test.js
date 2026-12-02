@@ -22,7 +22,7 @@ test('preparação exige identidade do ZIP e DNS/HTTPS mostram estado real',()=>
  const d={...data,candidate:{state:'blocked'}}; assert.equal(get(checks(zip,d),'Código em área privada').state,'pending'); const rows=checks(zip,{...d,selectedPrepared:true},{plan:{domain:'example.org'},dns:{state:'confirmed'},tls:{state:'failed'}}); assert.equal(get(rows,'Código em área privada').state,'ok'); assert.equal(get(rows,'DNS').state,'ok'); assert.equal(get(rows,'HTTPS').state,'blocked')
 })
 test('HTML não exige Node e análise automática não executa publicação',()=>{
- assert.equal(checks({technology:'static',publishable:true}).length,1); assert.match(ui,/if\(hpFile\) void hpInspectZip\(\)/); assert.match(ui,/submit.hidden = .*hpInspection\?\.publishable !== true/); assert.match(html,/data-hosting-tool="correction"/); const fix=ui.slice(ui.indexOf('function hpShowCorrection'),ui.indexOf('let hpGuideActive')); assert.doesNotMatch(fix,/\.click\(|\bapi\(/)
+ assert.equal(checks({technology:'static',publishable:true}).length,1); assert.match(ui,/if\(hpFile\) void hpInspectZip\(\)/); assert.match(ui,/submit.hidden = .*hpInspection\?\.publishable !== true/); assert.match(html,/data-hosting-tool="correction"/); const fix=ui.slice(ui.indexOf('function hpShowCorrection'),ui.indexOf('let hpGuideActive')); assert.match(fix,/target\.click\(\)/); assert.doesNotMatch(fix,/\bapi\(/)
 })
 test('lockfile inválido nunca aparece verde e arquivos privados são detectados antes da preparação',()=>{
  const z={...zip,lockfiles:['package-lock.json'],preflight:{lockState:'invalid',manifestCompatible:false,blockedFiles:1,ignoredFiles:3}}
@@ -35,4 +35,11 @@ test('instalação guiada permite lock ausente somente com manifesto e arquivos 
  assert.equal(ctx.hpDirectEligible({...z,scripts:{build:true,start:false}}),false)
  assert.equal(ctx.hpDirectCommand('al-portal','alsistemas.iguatama.online'),'sudo python3 /usr/local/libexec/node_deploy_cli.py --project al-portal --domain alsistemas.iguatama.online --external')
  assert.equal(ctx.hpDirectCommand('a;id','example.org'),null);assert.equal(ctx.hpDirectCommand('portal','a.org;id'),null)
+})
+test('publicação automática aparece antes do diagnóstico opcional, com correção executável',()=>{
+ const primary=html.indexOf('id="hosting-auto-start"'), diagnostic=html.indexOf('id="hosting-checklist-details"')
+ assert.ok(primary>html.indexOf('id="hosting-file"')&&primary<diagnostic)
+ assert.match(ui,/if\(hpAutoEligible\(\)\) \{ \$\('hosting-node-prepare'\)\.hidden=true/)
+ assert.match(ui,/hpAutoConfirm\(\); return/)
+ assert.match(ui,/target\.click\(\)/)
 })

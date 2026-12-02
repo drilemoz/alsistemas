@@ -30,7 +30,9 @@ test('dados da VPS usam diálogo próprio e publicação usa etapas dentro do me
   for (const id of ['hosting-domain-open','hosting-domain-details','hosting-detail-back','hosting-zip-help','hosting-upload-progress','hosting-open-site']) {
     assert.ok(dialog.includes(`id="${id}"`), id)
   }
-  assert.doesNotMatch(dialog, /<details|<dialog[\s\S]*<dialog/)
+  assert.doesNotMatch(dialog, /<dialog[\s\S]*<dialog/)
+  assert.equal([...dialog.matchAll(/<details[^>]*>/g)].length, 1)
+  assert.match(dialog, /<details id="hosting-checklist-details" hidden>/)
   assert.match(hosting, /hpBackToPublish/)
   assert.match(hosting, /!hpInPublication\(\)/)
   assert.match(hosting, /hpPublishScroll/)

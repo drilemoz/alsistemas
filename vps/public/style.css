@@ -1212,3 +1212,8 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 #hosting-auto-status progress{width:100%;height:.55rem}
 .hosting-fix-button{min-width:0;flex:0 0 auto;font-size:.75rem;padding:.35rem .5rem;white-space:nowrap}
 #hosting-correction-content pre{overflow-wrap:anywhere;white-space:pre-wrap;user-select:all}
+
+/* 2.1.2: keep the primary deployment action ahead of optional diagnostics. */
+#hosting-auto-start:not([hidden]){width:100%;margin-top:.5rem}
+#hosting-checklist-details:not([hidden]){margin-top:.65rem;min-width:0}
+#hosting-checklist-summary{cursor:pointer;padding:.6rem .1rem;font-weight:600;overflow-wrap:anywhere}

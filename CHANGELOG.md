@@ -1,3 +1,10 @@
+## 2.1.2 — Publicação direta do Portal
+
+- `.dockerignore` descartado na análise e preparação Node.js; segredos e caminhos inseguros continuam bloqueados.
+- A ação Publicar Portal fica imediatamente junto ao ZIP; diagnóstico detalhado recolhido.
+- Correções automáticas encaminham diretamente à confirmação; correções manuais acionam a ferramenta selecionada.
+- Execução persistente e controles administrativos da 2.1.1 preservados.
+
 ## 2.1.1 — Implantação automática do AL Sistemas Portal pelo painel
 
 - Botão **Corrigir pendências e publicar** no fluxo de hospedagem do domínio `alsistemas.iguatama.online`. Confirmação no pop-up existente, preparação privada e execução assíncrona por unidade systemd dedicada, via helper root-owned e ação de formato fixo. Não amplia o sudoers.

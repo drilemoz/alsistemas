@@ -215,6 +215,8 @@ function hpControls() {
   $('hosting-inspect-zip').hidden = hpView !== 'publish' || !hpFile
   $('hosting-inspect-zip').disabled = hpUploading || hpNodeBusy
   $('hosting-node-prepare').hidden = hpView !== 'publish' || !hpFile || !['nextjs','vite','nodejs'].includes(hpInspection?.technology) || hpInspection?.publishable !== false
+  // The automatic Portal flow does not need a separate preparation action.
+  if(hpAutoEligible()) { $('hosting-node-prepare').hidden=true; $('hosting-inspect-zip').hidden=true }
   $('hosting-node-prepare').disabled = hpAutoRunning() || hpUploading || hpNodeBusy || hpInspection?.preflight?.blockedFiles>0
   $('hosting-node-candidate').disabled = hpUploading || hpNodeBusy
   $('hosting-node-runtime-check').disabled = hpUploading || hpNodeBusy
@@ -571,12 +573,12 @@ function hpZipChecks(result,data={},status={}) {
       add('Script '+key,exists===true?'ok':exists===false?'blocked':'unknown',exists===true?'Declarado no manifesto.':exists===false?'Não declarado ou vazio.':'Não informado pela API.','hosting-open-upload','Revise scripts.'+key+' no package.json da origem; use o comando apropriado ao framework, depois reenvie o ZIP.')
     }
     const runtime=data.runtime?.runtimes?.find(r=>String(r.major)===major)
-    add('Runtime independente',runtime?.ready===true?'ok':runtime?.ready===false?'blocked':'unknown',runtime?.ready?'Node '+major+' localizado (inclui npm).':runtime?.ready===false?'Node '+major+' independente não instalado.':'Ainda não confirmado.','hosting-node-runtime-check','O runtime independente não substitui o Node do painel. Para Next.js compatível, o instalador administrativo tenta provisioná-lo a partir da chave NodeSource existente; se falhar, use a importação assinada descrita em HOSPEDAGEM-2.0.87.md.')
+    add('Runtime independente',runtime?.ready===true?'ok':runtime?.ready===false?'blocked':'unknown',runtime?.ready?'Node '+major+' localizado (inclui npm).':runtime?.ready===false?'Node '+major+' independente não instalado.':'Ainda não confirmado.','hosting-node-runtime-check','Use Publicar Portal: o instalador administrativo provisiona o Node solicitado sem substituir o Node do painel. Se a chave confiável NodeSource faltar, a etapa mostrará o motivo.')
     const ram=data.environment?.memory?.availableMiB,disk=data.environment?.storage?.freeMiB
     add('RAM disponível',!Number.isFinite(ram)?'unknown':ram>=1024?'ok':'blocked',Number.isFinite(ram)?ram+' MiB livres (referência: 1024 MiB).':'Não consultada.','hosting-node-check','Libere memória de tarefas não essenciais antes de compilar. Não interrompa o Nginx, MariaDB ou o portal de notícias. O executor revalida os recursos.')
     add('Espaço livre',!Number.isFinite(disk)?'unknown':disk>=3072?'ok':'blocked',Number.isFinite(disk)?disk+' MiB livres (referência: 3072 MiB).':'Não consultado.','hosting-node-check','Confira o armazenamento e remova apenas arquivos ou backups que já não sejam necessários.')
     const c=data.candidate,prepared=data.selectedPrepared===true&&['prepared','blocked'].includes(c?.state)
-    add('Código em área privada',prepared?'ok':'pending',prepared?'ZIP guardado fora de public/.':'Prepare este ZIP antes de instalar.','hosting-node-prepare','Use Preparar código Node.js. Isso guarda o candidato sem executar código, inclusive quando falta o lockfile.')
+    add('Código em área privada',prepared?'ok':'pending',prepared?'ZIP guardado fora de public/.':'Prepare este ZIP antes de instalar.','hosting-node-prepare','Publicar Portal prepara o ZIP automaticamente, antes de instalar dependências. A preparação avulsa apenas guarda o código.')
   }
   if(status?.plan?.domain) {
     add('DNS',status.dns?.state==='confirmed'?'ok':status.dns?.state?'blocked':'unknown',status.dns?.state==='confirmed'?'Confirmado.':'Confira o registro A do domínio.','hosting-domain-open')
@@ -614,11 +616,13 @@ function hpPaintChecklist() {
   const target=$('hosting-checklist')
   target.hidden=!hpInspection||!hpFile
   target.replaceChildren()
+  $('hosting-checklist-details').hidden=target.hidden
   if(target.hidden) return
   const rows=hpZipChecks(hpInspection,hpChecklistData||{},hpStatus||{})
   const count=rows.filter(r=>r.state==='ok').length
   const issues=rows.filter(r=>r.state==='blocked'||r.state==='pending').length
-  target.append(node('strong','Verificações do ZIP'),node('small',`${count}/${rows.length} confirmadas · ${issues} pendência(s). A análise não garante a instalação.`,'muted break-text'),hpCheckList(rows))
+  $('hosting-checklist-summary').textContent=`Diagnóstico · ${count}/${rows.length} OK · ${issues} pendência(s)`
+  target.append(hpCheckList(rows))
   if(hpChecklistData?.environment?.checkedAt) target.append(node('small','Consulta do ambiente: '+new Date(hpChecklistData.environment.checkedAt).toLocaleString('pt-BR'),'muted break-text'))
 }
 function hpShowCorrection(row,fromGuide) {
@@ -639,10 +643,10 @@ function hpShowCorrection(row,fromGuide) {
     'hosting-upload-submit':'Publique somente quando a análise confirmar que o ZIP é HTML/PHP compatível.'}
   const content=$('hosting-correction-content'); content.replaceChildren(node('strong','O que foi identificado'),node('p',row.detail,'break-text'),node('strong','Como proceder'),node('p',row.help||instructions[row.target]||'Abra a ferramenta indicada, consulte o estado atual e siga as ações disponíveis. Depois, volte e atualize o diagnóstico.','break-text'))
   if(hpAutoEligible() && ['hosting-node-prepare','hosting-node-runtime-check','hosting-node-deps-check','hosting-node-candidate','hosting-node-build-check','hosting-node-process-check','hosting-node-proxy-check','hosting-domain-open'].includes(row.target)) {
-    const auto=node('button','Corrigir pendências e publicar','outline'); auto.type='button'; auto.addEventListener('click',hpAutoConfirm); content.append(auto)
+    hpAutoConfirm(); return
   }
   const action=$('hosting-correction-action'),target=$(row.target)
-  action.hidden=!target||target.hidden; action.textContent=target?.textContent.trim()||'Abrir ferramenta'
+  action.hidden=!target||target.hidden||target.disabled; action.textContent=target?.textContent.trim()||'Abrir ferramenta'
 }
 $('hosting-correction-back').addEventListener('click',()=>{if(hpCorrectionFromGuide) hpOpenTool('guide'); else hpToolDialog.close()})
 $('hosting-correction-action').addEventListener('click',()=>{
@@ -652,6 +656,8 @@ $('hosting-correction-action').addEventListener('click',()=>{
   if(section) hpOpenTool(section.dataset.hostingTool)
   else {hpToolDialog.close(); if(hpCorrectionTarget==='hosting-domain-open') {hpOpenDetail('dns');return}}
   target.scrollIntoView({block:'center'});target.focus({preventScroll:true})
+  // A deliberate correction click executes the selected fixed UI action.
+  target.click()
 })
 let hpAutoState=null, hpAutoTimer=null, hpAutoSubmitting=false, hpAutoCandidate=null, hpAutoCorrection=false, hpAutoAwaitConfirm=false
 let hpGuideActive=false, hpGuideNext=null, hpGuidePreparedFile=null, hpGuidePreparedHash=null
@@ -816,7 +822,7 @@ async function hpInspectZip() {
     hpInspection = result
     const label = ({nextjs:'Next.js',vite:'Vite',nodejs:'Node.js',static:'HTML estático',php:'PHP',unknown:'Formato incompatível'})[result.technology] || 'ZIP'
     const isNode=['nextjs','vite','nodejs'].includes(result.technology)&&!result.publishable
-    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : isNode ? 'Código reconhecido' : 'ZIP incompatível'),result.publishable||isNode?'success':'failed',result.publishable?'Pronto para publicação HTML/PHP.':isNode?'Confira os requisitos abaixo. Nenhum código foi executado.':'Revise a lista de verificações.')
+    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : isNode ? 'Código reconhecido' : 'ZIP incompatível'),result.publishable||isNode?'success':'failed',result.publishable?'Pronto para publicação HTML/PHP.':isNode?(hpAutoEligible()?'ZIP reconhecido. Use Publicar Portal para resolver as pendências automaticamente.':(result.preflight?.blockedNames?.length?'ZIP bloqueado: '+result.preflight.blockedNames.join(', '):'Confira o diagnóstico para identificar o bloqueio.')):'Revise a lista de verificações.')
     hpChecklistData={}
     hpPaintChecklist()
     $('hosting-file-note').textContent=result.publishable?'A publicação substituirá public/ e guardará a versão anterior.':isNode?'O código Node.js será preparado fora da pasta pública.':'Troque o ZIP após corrigir as pendências.' 
@@ -850,7 +856,7 @@ $('hosting-node-prepare').addEventListener('click',async()=>{
   hpFeedback('hosting-upload-result','Enviando candidato Node.js…','working')
   try {
     const result=await hpUpload(name,file,progress,valid,false,true)
-    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpChecklistData={...hpChecklistData,candidate:result,selectedPrepared:true}; hpPaintChecklist(); hpFeedback('hosting-upload-result','Código guardado em área privada','success','Abra Corrigir nas pendências ou siga o assistente. O site atual não foi alterado.') }
+    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpChecklistData={...hpChecklistData,candidate:result,selectedPrepared:true}; hpPaintChecklist(); hpFeedback('hosting-upload-result','Código guardado em área privada','success','O site atual não foi alterado. Use Publicar Portal quando disponível.') }
   } catch(error) { if(valid()) hpFeedback('hosting-upload-result','Não foi possível preparar','failed',error.message) }
   finally { if(valid()) { progress.hidden=true; hpUploading=false; hpControls() } }
   if(valid() && hpGuidePreparedFile===file) { hpAutoCandidate=hpChecklistData?.candidate; hpAutoPaint(); void hpGuideRefresh() }
@@ -1114,17 +1120,18 @@ $('hosting-upload-submit').addEventListener('click',async () => {
 
 // Persistent server-side deployment; browser polling never owns the task.
 function hpAutoRunning() { return ['queued','running'].includes(hpAutoState?.state) }
+function hpAutoDomain() { return (hpStatus?.plan?.domain||hpProject?.hostingDomain||hpProject?.domain)==='alsistemas.iguatama.online' }
 function hpAutoEligible() {
-  if((hpStatus?.plan?.domain||hpProject?.hostingDomain||hpProject?.domain)!=='alsistemas.iguatama.online') return false
+  if(!hpAutoDomain()) return false
   if(hpFile) return hpDirectEligible(hpInspection)
   const c=hpAutoCandidate
   return c?.technology==='nextjs'&&[22,24].includes(c.runtimeMajor)&&(c.state==='prepared'||c.state==='blocked'&&c.lockfiles?.length===0&&c.blockers?.length===1)
 }
 function hpAutoPaint() {
   const button=$('hosting-auto-start'), out=$('hosting-auto-status'), state=hpAutoState
-  button.hidden=!hpAutoEligible()||state?.state==='success'&&!hpFile
-  button.disabled=hpAutoRunning()||hpAutoSubmitting||hpNodeBusy||hpUploading
-  button.textContent=hpAutoRunning()?'Implantação em andamento':(['failed','interrupted'].includes(state?.state)?'Retomar implantação':'Corrigir pendências e publicar')
+  button.hidden=!(hpAutoEligible()||hpAutoRunning()||hpFile&&hpInspection?.technology==='nextjs'&&hpAutoDomain())||state?.state==='success'&&!hpFile
+  button.disabled=!hpAutoEligible()||hpAutoRunning()||hpAutoSubmitting||hpNodeBusy||hpUploading
+  button.textContent=hpAutoRunning()?'Implantação em andamento':(['failed','interrupted'].includes(state?.state)?'Retomar implantação':!hpAutoEligible()?'ZIP precisa de correção':hpNodeBusy?'Verificando ambiente…':hpAutoSubmitting?'Enviando ZIP…':'Publicar Portal')
   out.hidden=!state||state.state==='empty'
   if(!out.hidden) {
     out.dataset.state=state.state==='success'?'success':['failed','interrupted'].includes(state.state)?'failed':'working'
@@ -1160,8 +1167,8 @@ async function hpAutoPoll() {
 function hpAutoConfirm() {
   if(!hpAutoEligible()||hpAutoRunning()||hpAutoSubmitting||!hpOpenTool('correction')) return
   hpAutoCorrection=true; hpAutoAwaitConfirm=true; hpCorrectionFromGuide=false; hpCorrectionTarget=null
-  $('hosting-tool-title').textContent='Corrigir pendências e publicar'
-  $('hosting-correction-content').replaceChildren(node('p','O servidor vai preparar o ZIP, validar HTTPS, provisionar Node e npm independentes, gerar o lockfile quando necessário, instalar dependências, compilar, configurar saída HTTPS/MongoDB e publicar o Portal.','break-text'),node('p','Confira as variáveis de ambiente nas ferramentas antes de iniciar. A aplicação terá acesso externo controlado. A publicação anterior será preservada se o teste falhar.','small'),node('p','Apenas confirme ZIP de origem confiável. Os scripts de aplicação não rodam como root.','small'))
+  $('hosting-tool-title').textContent='Publicar Portal'
+  $('hosting-correction-content').replaceChildren(node('p','O painel resolve automaticamente as pendências do ZIP, Node.js, dependências, compilação e HTTPS. Não é necessário preparar o código separadamente.','break-text'),node('p','Se o Portal exigir credenciais, cadastre-as em Configurações e logs antes de publicar. A aplicação terá acesso externo controlado.','small'),node('p','Apenas confirme ZIP de origem confiável. Os scripts de aplicação não rodam como root.','small'))
   const action=$('hosting-correction-action'); action.hidden=false;action.disabled=false;action.textContent='Confirmar implantação'
 }
 async function hpAutoStart() {

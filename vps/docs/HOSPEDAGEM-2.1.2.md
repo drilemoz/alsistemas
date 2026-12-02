@@ -1,0 +1,3 @@
+# Hospedagem 2.1.2
+
+Atualize o painel inteiro, abra o projeto alsistemas.iguatama.online, selecione o ZIP original do Portal e aguarde a análise. Clique Publicar Portal e confirme. Não remova `.dockerignore` nem gere manualmente o lockfile ausente. O instalador usa runtime separado, sem alterar o Node do painel. Segredos reais devem ser cadastrados em Configurações e logs. O diagnóstico fica recolhido, mas pode ser aberto. Após aceitação da tarefa, o systemd continua sem navegador. Em caso de falha, consulte a etapa exibida e retome. Se a chave NodeSource previamente confiável não estiver disponível, ainda é necessária importação administrativa assinada. Publicação real na EC2 não foi testada neste ambiente.
