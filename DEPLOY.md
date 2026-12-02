@@ -1,3 +1,8 @@
+## 2.0.97 — Correção da validação no GitHub Actions
+
+- Corrige o teste de detecção do domínio do instalador direto em execução sem root, reproduzindo a propriedade dos arquivos temporários do runner.
+- Preserva a exigência de metadados root-owned em produção e acrescenta testes de rejeição de metadados inseguros. Nenhuma mudança na implantação do Portal; siga [as instruções existentes](vps/docs/HOSPEDAGEM-2.0.96.md).
+
 ## 2.0.96 — Implantação direta do Portal
 
 - Instalador administrativo de ponta a ponta: runtime independente, lockfile gerado na VPS, dependências, build, execução, HTTPS e teste de API.

@@ -1,4 +1,5 @@
-import hashlib,json,sys,tempfile,unittest,zipfile
+import hashlib,json,os,sys,tempfile,unittest,zipfile
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'admin'))
@@ -51,9 +52,25 @@ class DirectDeployTest(unittest.TestCase):
         digest=cli.pack_candidate(target,work,output)
         self.assertEqual(digest,hashlib.sha256(output.read_bytes()).hexdigest())
         with zipfile.ZipFile(output) as z: self.assertEqual(cli.package_entry(z)[1],'package.json')
-    def test_find_domain(self):
+    def domain_fixture(self):
         import types
         class HelperError(Exception): pass
         helper=types.SimpleNamespace(PROJECTS=self.root,TaskError=HelperError,ensure_safe_root=lambda _:None,valid_name=lambda n:n)
         target=self.root/'real-portal'; target.mkdir(); (target/'.alsistemas.json').write_text(json.dumps({'managedBy':'AL Sistemas','type':'static','hosting':True,'domain':cli.DOMAIN}))
-        self.assertEqual(cli.resolve_project(helper,None,cli.DOMAIN),'real-portal')
+        return helper,target
+    def test_find_domain(self):
+        helper,target=self.domain_fixture()
+        # CI runs without root. Keep the real metadata validation, but trust the
+        # fixture owner in this test only; production still requires UID 0.
+        with patch.object(hosting,'read_hosting',side_effect=partial(hosting.read_hosting,uid=os.geteuid())):
+            self.assertEqual(cli.resolve_project(helper,None,cli.DOMAIN),'real-portal')
+    def test_find_domain_rejects_unsafe_metadata(self):
+        helper,target=self.domain_fixture()
+        (target/'.alsistemas.json').chmod(0o666)
+        with patch.object(hosting,'read_hosting',side_effect=partial(hosting.read_hosting,uid=os.geteuid())):
+            self.assertEqual(cli.resolve_project(helper,None,cli.DOMAIN),'portal')
+    @unittest.skipIf(os.geteuid()==0,'verificação de propriedade não-root exige usuário comum')
+    def test_find_domain_default_rejects_non_root_metadata(self):
+        helper,_=self.domain_fixture()
+        self.assertEqual(cli.resolve_project(helper,None,cli.DOMAIN),'portal')
+
