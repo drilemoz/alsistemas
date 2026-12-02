@@ -29,7 +29,7 @@ class HostingInspection(unittest.TestCase):
         task=self.task([('Portal/package.json',package),('Portal/.env.example','EXAMPLE=not-returned'),('Portal/.github/workflows/test.yml','x')])
         result=self.inspect(task)
         self.assertEqual(result['technology'],'nextjs'); self.assertEqual(result['node'],'22.x'); self.assertTrue(result['wrapped']); self.assertFalse(result['publishable']); self.assertEqual(result['lockfiles'],[])
-        self.assertNotIn('not-returned',str(result)); self.assertTrue(any('lockfile' in x for x in result['warnings']))
+        self.assertEqual(result['scripts'],{'build':True,'start':True}); self.assertNotIn('not-returned',str(result)); self.assertTrue(any('lockfile' in x for x in result['warnings']))
         with self.assertRaisesRegex(host.HostingError,'Next.js detectado'):
             host.deploy({**task,'action':'publish_project_zip'},self.project,self.root,self.uid,self.uid)
         self.assertEqual(old,(self.project/'public/index.html').read_bytes())

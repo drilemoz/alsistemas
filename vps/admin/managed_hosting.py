@@ -121,16 +121,18 @@ def source_profile(archive):
     has = lambda name: prefix + (name,) in files
     technology = 'nextjs' if 'next' in deps else 'vite' if 'vite' in deps else 'nodejs'
     locks = [name for name in ('package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','yarn.lock') if has(name)]
-    warnings = ['Hospedagem com compilação e execução Node.js ainda não habilitada. Nenhum código foi executado.']
+    warnings = ['Código Node.js requer preparação privada; a publicação direta de HTML/PHP não se aplica. Nenhum código foi executado.']
     if not locks: warnings.append('Falta lockfile de dependências; gere e inclua package-lock.json para instalação reproduzível com npm ci.')
-    if not isinstance(scripts.get('build'),str): warnings.append('Script build não declarado no package.json.')
-    if not isinstance(scripts.get('start'),str) and technology != 'vite': warnings.append('Script start não declarado no package.json.')
+    if not isinstance(scripts.get('build'),str) or not scripts['build'].strip(): warnings.append('Script build não declarado no package.json.')
+    if technology != 'vite' and (not isinstance(scripts.get('start'),str) or not scripts['start'].strip()): warnings.append('Script start não declarado no package.json.')
     if any(any(part.startswith('.') or SECRET.search(part) for part in parts[len(prefix):]) for parts in files):
         warnings.append('Há arquivos ocultos ou de configuração; não devem ser enviados ao webroot público.')
     engines = package.get('engines')
     node = engines.get('node') if isinstance(engines,dict) else None
     node = node if isinstance(node,str) and re.fullmatch(r'[0-9xXv.*<>=~^| -]{1,80}',node) else None
-    return {'technology':technology,'node':node,'lockfiles':locks,'wrapped':bool(prefix),'warnings':warnings}
+    return {'technology':technology,'node':node,'lockfiles':locks,'wrapped':bool(prefix),'warnings':warnings,
+            'scripts':{'build':isinstance(scripts.get('build'),str) and bool(scripts['build'].strip()),
+                       'start':isinstance(scripts.get('start'),str) and bool(scripts['start'].strip())}}
 
 
 # Preparation is deliberately offline: never run npm or project code in the privileged helper.

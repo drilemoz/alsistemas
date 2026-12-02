@@ -3,6 +3,7 @@ const hpForm = $('create')
 let hpZones = [], hpNext = null, hpZoneRequest = 0, hpHintRequest = 0, hpWizard = 0
 let hpName = '', hpStatus = null, hpTimer = null, hpRequest = 0
 let hpInspection = null
+let hpChecklistData = null, hpCorrectionTarget = null, hpCorrectionFromGuide = false
 let hpNodeRequest = 0, hpNodeBusy = false
 let hpUploading = false, hpCreating = false, hpView = 'wizard', hpPublishScroll = 0
 let hpPlan = null, hpFile = null, hpRelease = null, hpProject = null, hpBusyDns = false, hpRetrying = false
@@ -208,8 +209,8 @@ function hpControls() {
   $('hosting-create-confirm').disabled = busy
   $('hosting-create-confirm').textContent = hpCreating ? 'Criando…' : 'Criar projeto'
   const submit = $('hosting-upload-submit')
-  submit.hidden = hpView !== 'publish' || (!hpFile && !hpUploading)
-  submit.disabled = hpUploading || hpNodeBusy || hpInspection?.publishable === false
+  submit.hidden = hpView !== 'publish' || !hpFile || hpInspection?.publishable !== true
+  submit.disabled = hpUploading || hpNodeBusy || hpInspection?.publishable !== true
   $('hosting-inspect-zip').hidden = hpView !== 'publish' || !hpFile
   $('hosting-inspect-zip').disabled = hpUploading || hpNodeBusy
   $('hosting-node-prepare').hidden = hpView !== 'publish' || !hpFile || !['nextjs','vite','nodejs'].includes(hpInspection?.technology) || hpInspection?.publishable !== false
@@ -363,6 +364,7 @@ function hpPaintStatus() {
   retry.hidden = !!(dns?.state === 'confirmed' && tls?.state === 'active')
   retry.disabled = !plan?.domain || !!working || enabled === false || hpRetrying
   hpControls()
+  hpPaintChecklist()
 }
 async function hpRefresh() {
   const request = ++hpRequest
@@ -480,7 +482,7 @@ function hpChooseFile(file) {
   hpFile = file
   $('hosting-file-name').textContent = file.name
   $('hosting-file-size').textContent = projectReadableSize(file.size)
-  $('hosting-file-note').textContent = 'Ao publicar, os arquivos em public/ serão substituídos. A versão anterior fica guardada.'
+  $('hosting-file-note').textContent = 'O ZIP será analisado automaticamente, sem publicar.'
   hpFeedback('hosting-upload-result')
   hpControls()
 }
@@ -488,6 +490,7 @@ $('hosting-open-upload').addEventListener('click',() => { if (!hpUploading && !h
 $('hosting-file').addEventListener('change',event => {
   hpChooseFile(event.currentTarget.files[0])
   event.currentTarget.value = ''
+  if(hpFile) void hpInspectZip()
 })
 $('hosting-clear-file').addEventListener('click',() => {
   if(hpUploading || hpNodeBusy) return
@@ -540,6 +543,96 @@ function hpDeploymentNext(rows,data,selection) {
   return rows.find(r=>['pending','blocked','unknown','working'].includes(r.state)&&r.name!=='Recursos (referência)'&&r.name!=='Variáveis de ambiente') || rows.find(r=>r.state==='review'||r.state==='warning') || null
 }
 // END deployment guide model.
+// BEGIN ZIP checklist model
+function hpZipChecks(result,data={},status={}) {
+  if(!result) return []
+  const rows=[], add=(name,state,detail,target,help='')=>rows.push({name,state,detail,target,help})
+  const tech=({nextjs:'Next.js',vite:'Vite',nodejs:'Node.js',static:'HTML estático',php:'PHP'})[result.technology]
+  const nodeProject=['nextjs','vite','nodejs'].includes(result.technology)&&!result.publishable
+  add('Estrutura do ZIP',tech?'ok':'blocked',tech?'Formato reconhecido: '+tech:(result.warnings||[]).join(' ')||'Formato incompatível.','hosting-open-upload','Corrija a estrutura ou escolha outro ZIP. Não remova proteções de segurança.')
+  if(nodeProject) {
+    const major=/^(22|24)(?:\.[xX*])?$/.exec(result.node||'')?.[1]
+    const exactLock=Array.isArray(result.lockfiles)&&result.lockfiles.length===1&&result.lockfiles[0]==='package-lock.json'
+    add('package.json','ok','Manifesto encontrado e lido.','hosting-node-candidate')
+    add('Versão Node solicitada',major?'ok':result.node?'review':'blocked',result.node||'engines.node não declarado.','hosting-open-upload','No projeto de origem, confira a versão Node suportada. O instalador direto aceita Next.js com engines.node 22.x ou 24.x.')
+    add('package-lock.json',exactLock?'ok':'blocked',exactLock?'Encontrado; validade será conferida na preparação.':result.lockfiles?.length?'Lockfile incompatível com npm ci.':'Não encontrado no ZIP.','hosting-node-prepare',!exactLock&&result.technology==='nextjs'&&!result.lockfiles?.length?'Não precisa gerar manualmente: prepare o código e execute o instalador administrativo via SSH, que gera o lockfile. Alternativamente, na origem confiável, execute npm install --package-lock-only --ignore-scripts, revise o arquivo e reenvie o ZIP.':'Na origem confiável, gere e revise um package-lock.json compatível com npm ci e reenvie o ZIP. Não misture gerenciadores.')
+    for(const key of result.technology==='vite'?['build']:['build','start']) {
+      const exists=result.scripts?.[key]
+      add('Script '+key,exists===true?'ok':exists===false?'blocked':'unknown',exists===true?'Declarado no manifesto.':exists===false?'Não declarado ou vazio.':'Não informado pela API.','hosting-open-upload','Revise scripts.'+key+' no package.json da origem; use o comando apropriado ao framework, depois reenvie o ZIP.')
+    }
+    const runtime=data.runtime?.runtimes?.find(r=>String(r.major)===major)
+    add('Runtime independente',runtime?.ready===true?'ok':runtime?.ready===false?'blocked':'unknown',runtime?.ready?'Node '+major+' localizado (inclui npm).':runtime?.ready===false?'Node '+major+' independente não instalado.':'Ainda não confirmado.','hosting-node-runtime-check','O runtime independente não substitui o Node do painel. Para Next.js compatível, o instalador administrativo tenta provisioná-lo a partir da chave NodeSource existente; se falhar, use a importação assinada descrita em HOSPEDAGEM-2.0.87.md.')
+    const ram=data.environment?.memory?.availableMiB,disk=data.environment?.storage?.freeMiB
+    add('RAM disponível',!Number.isFinite(ram)?'unknown':ram>=1024?'ok':'blocked',Number.isFinite(ram)?ram+' MiB livres (referência: 1024 MiB).':'Não consultada.','hosting-node-check','Libere memória de tarefas não essenciais antes de compilar. Não interrompa o Nginx, MariaDB ou o portal de notícias. O executor revalida os recursos.')
+    add('Espaço livre',!Number.isFinite(disk)?'unknown':disk>=3072?'ok':'blocked',Number.isFinite(disk)?disk+' MiB livres (referência: 3072 MiB).':'Não consultado.','hosting-node-check','Confira o armazenamento e remova apenas arquivos ou backups que já não sejam necessários.')
+    const c=data.candidate,prepared=data.selectedPrepared===true&&['prepared','blocked'].includes(c?.state)
+    add('Código em área privada',prepared?'ok':'pending',prepared?'ZIP guardado fora de public/.':'Prepare este ZIP antes de instalar.','hosting-node-prepare','Use Preparar código Node.js. Isso guarda o candidato sem executar código, inclusive quando falta o lockfile.')
+  }
+  if(status?.plan?.domain) {
+    add('DNS',status.dns?.state==='confirmed'?'ok':status.dns?.state?'blocked':'unknown',status.dns?.state==='confirmed'?'Confirmado.':'Confira o registro A do domínio.','hosting-domain-open')
+    add('HTTPS',status.tls?.state==='active'?'ok':status.tls?.state?'blocked':'unknown',status.tls?.state==='active'?'Certificado ativo.':'Certificado não confirmado.','hosting-domain-open')
+  }
+  return rows
+}
+// END ZIP checklist model
+function hpCheckList(rows,fromGuide=false) {
+  const list=node('div','','hosting-guide-list hosting-check-list')
+  const labels={ok:'Confirmado',pending:'Pendente',blocked:'Corrigir',working:'Em andamento',unknown:'Não verificado',review:'Revisar',warning:'Atenção'}
+  for(const row of rows) {
+    const item=node('div','','hosting-guide-row'), head=node('div','','hosting-check-head'), info=node('div','','hosting-check-info')
+    item.dataset.state=row.state
+    const marker=node('span',row.state==='ok'?'✓':['blocked','pending','warning'].includes(row.state)?'!':'–','hosting-check-marker'); marker.setAttribute('aria-hidden','true')
+    info.append(node('strong',row.name,'break-text'),node('small',row.state==='ok'?row.detail:row.state==='blocked'?'Pendente':labels[row.state]||'Não verificado','hosting-guide-state break-text'))
+    head.append(marker,info)
+    if(row.state!=='ok') {
+      const fix=node('button',['blocked','pending','warning'].includes(row.state)?'Corrigir':row.state==='unknown'?'Verificar':'Revisar','outline button-small hosting-fix-button')
+      fix.type='button'; fix.addEventListener('click',()=>hpShowCorrection(row,fromGuide)); head.append(fix)
+    }
+    item.append(head)
+    list.append(item)
+  }
+  return list
+}
+function hpPaintChecklist() {
+  const target=$('hosting-checklist')
+  target.hidden=!hpInspection||!hpFile
+  target.replaceChildren()
+  if(target.hidden) return
+  const rows=hpZipChecks(hpInspection,hpChecklistData||{},hpStatus||{})
+  target.append(node('strong','Verificações do ZIP'),hpCheckList(rows))
+  if(hpChecklistData?.environment?.checkedAt) target.append(node('small','Consulta do ambiente: '+new Date(hpChecklistData.environment.checkedAt).toLocaleString('pt-BR'),'muted break-text'))
+}
+function hpShowCorrection(row,fromGuide) {
+  if(!hpOpenTool('correction')) return
+  hpCorrectionTarget=row.target; hpCorrectionFromGuide=fromGuide
+  $('hosting-tool-title').textContent=row.name
+  const instructions={
+    'hosting-node-deps-check':'Consulte as dependências. Se o runtime e o lockfile estiverem prontos, use Instalar dependências; se falhar, abra os logs de instalação.',
+    'hosting-node-config-check':'Abra as variáveis, cadastre as exigidas pelo projeto e salve. Não coloque senhas em nomes NEXT_PUBLIC_ ou VITE_.',
+    'hosting-node-build-check':'Consulte a compilação. Instale primeiro as dependências; depois use Compilar projeto. Se falhar, consulte os logs de compilação.',
+    'hosting-node-process-check':'Consulte o processo. Depois do build, inicie a aplicação. Se precisar de APIs externas, o perfil de rede deve ser provisionado pelo administrador.',
+    'hosting-node-proxy-check':'Consulte a publicação. Com processo ativo e HTTPS configurado, confirme a publicação. Caso já exista, revise antes de restaurar.',
+    'hosting-domain-open':'Abra DNS e HTTPS, teste o DNS e use Retomar DNS e HTTPS se necessário.',
+    'hosting-node-candidate':'Consulte a preparação do código. Se não houver candidato, selecione o ZIP e prepare-o.',
+    'hosting-open-upload':'Corrija o projeto de origem e selecione novamente o ZIP.',
+    'hosting-node-prepare':'Prepare o código em área privada. Isso não executa nem publica o site.',
+    'hosting-inspect-zip':'Analise o ZIP sem publicar para identificar os requisitos.',
+    'hosting-upload-submit':'Publique somente quando a análise confirmar que o ZIP é HTML/PHP compatível.'}
+  const content=$('hosting-correction-content'); content.replaceChildren(node('strong','O que foi identificado'),node('p',row.detail,'break-text'),node('strong','Como proceder'),node('p',row.help||instructions[row.target]||'Abra a ferramenta indicada, consulte o estado atual e siga as ações disponíveis. Depois, volte e atualize o diagnóstico.','break-text'))
+  if(hpInspection?.technology==='nextjs'&&/^(22|24)(?:\.[xX*])?$/.test(hpInspection.node||'')&&(!hpInspection.lockfiles?.length||hpInspection.lockfiles?.length===1&&hpInspection.lockfiles[0]==='package-lock.json')&&['hosting-node-prepare','hosting-node-runtime-check','hosting-node-deps-check','hosting-open-upload'].includes(row.target)) {
+    content.append(node('p','Para o Portal confiável, prepare o ZIP e execute no SSH administrativo (não no terminal restrito do painel):'),node('pre','sudo python3 /usr/local/libexec/node_deploy_cli.py --external','break-text'))
+  }
+  const action=$('hosting-correction-action'),target=$(row.target)
+  action.hidden=!target||target.hidden; action.textContent=target?.textContent.trim()||'Abrir ferramenta'
+}
+$('hosting-correction-back').addEventListener('click',()=>{if(hpCorrectionFromGuide) hpOpenTool('guide'); else hpToolDialog.close()})
+$('hosting-correction-action').addEventListener('click',()=>{
+  const target=$(hpCorrectionTarget); if(!target||target.hidden||target.disabled||hpNodeBusy||hpUploading) return
+  const section=target.closest('[data-hosting-tool]')
+  if(section) hpOpenTool(section.dataset.hostingTool)
+  else {hpToolDialog.close(); if(hpCorrectionTarget==='hosting-domain-open') {hpOpenDetail('dns');return}}
+  target.scrollIntoView({block:'center'});target.focus({preventScroll:true})
+})
 let hpGuideActive=false, hpGuideNext=null, hpGuidePreparedFile=null, hpGuidePreparedHash=null
 function hpGuideInvalidate() {
   hpGuideNext=null
@@ -565,28 +658,22 @@ async function hpGuideRefresh() {
   try {
     await query('candidate','/node-prepare','código-fonte')
     if(selection?.prepared && (!hpGuidePreparedHash||data.candidate?.sha256!==hpGuidePreparedHash)) selection.prepared=false
-    await query('environment','/node-environment','recursos da VPS')
+    await query('environment','/node-environment'+(hpInspection?.node?'?node='+encodeURIComponent(hpInspection.node):''),'recursos da VPS')
+    if(isNode) await query('runtime','/node-runtime','runtime independente')
     if(data.candidate?.state==='prepared'&&(!selection||selection.prepared)) {
       for(const [key,path,label] of [['dependencies','/node-dependencies','dependências'],['config','/node-config','variáveis'],['build','/node-build','compilação'],['process','/node-process','processo e rede'],['proxy','/node-proxy','publicação']]) await query(key,path,label)
       const previous=data.candidate.sha256
       await query('candidate','/node-prepare','identidade do candidato')
       if(!valid()) return
-      if(!previous||data.candidate?.sha256!==previous) { hpGuideInvalidate(); return }
+      if(!previous||data.candidate?.sha256!==previous) { hpChecklistData=null; hpPaintChecklist(); hpGuideInvalidate(); return }
     } else { await query('proxy','/node-proxy','publicação existente') }
     if(!valid()) return
+    hpChecklistData={...data,selectedPrepared:!!selection?.prepared}; hpPaintChecklist()
     const rows=hpDeploymentSteps(data,selection)
-    const labels={ok:'Confirmado',pending:'Pendente',blocked:'Bloqueado',working:'Em andamento',unknown:'Indisponível',review:'Revisar',warning:'Atenção'}
-    const list=node('div','','hosting-guide-list')
-    for(const row of rows) {
-      const item=node('div','','hosting-guide-row'), head=node('div','','hosting-guide-head')
-      head.append(node('strong',row.name),node('small',labels[row.state],'hosting-guide-state'))
-      item.dataset.state=row.state
-      item.append(head,node('small',row.detail,'break-text'))
-      list.append(item)
-    }
+    const list=hpCheckList(rows,true)
     const next=hpDeploymentNext(rows,data,selection)
     hpGuideNext=next?.target||null
-    const message=data.proxy?.published?'Já existe uma publicação. Revise-a antes de substituir o candidato.':next?'Próxima ação sugerida: '+next.name+'.':'Nenhuma próxima ação indicada. Confira a publicação externamente.'
+    const message=data.proxy?.published?'Já existe uma publicação. Revise-a antes de substituir o candidato.':next?'Próxima ação sugerida: '+(next.name||next.label||'revisar publicação')+'.':'Nenhuma próxima ação indicada. Confira a publicação externamente.'
     target.replaceChildren(node('strong',message,'break-text'),list,node('small','Consulta: '+new Date().toLocaleString('pt-BR')+'. Retrato momentâneo; as ações revalidam os requisitos.','muted break-text'))
     $('hosting-guide-next').hidden=!hpGuideNext
   } finally { if(valid()) { hpGuideActive=false; hpNodeBusy=false; hpControls() } }
@@ -603,6 +690,7 @@ $('hosting-guide-next').addEventListener('click',()=>{
 })
 
 function hpResetNode() {
+  hpChecklistData=null; hpCorrectionTarget=null; hpPaintChecklist()
   hpGuideActive=false; hpGuidePreparedFile=null; hpGuidePreparedHash=null; hpGuideInvalidate(); $('hosting-guide-result').hidden=true
   hpNodeRequest++
   hpNodeBusy = false
@@ -688,7 +776,7 @@ function hpUpload(name,file,progress,valid,inspect = false, prepare = false) {
     xhr.send(file)
   })
 }
-$('hosting-inspect-zip').addEventListener('click',async () => {
+async function hpInspectZip() {
   if (hpUploading || hpNodeBusy || !hpFile || hpView !== 'publish' || !hpDialog.open) return
   const session = hpWizard, file = hpFile, name = hpName
   const valid = () => session === hpWizard && hpDialog.open && hpView === 'publish'
@@ -705,14 +793,19 @@ $('hosting-inspect-zip').addEventListener('click',async () => {
     if (!valid()) return
     hpInspection = result
     const label = ({nextjs:'Next.js',vite:'Vite',nodejs:'Node.js',static:'HTML estático',php:'PHP',unknown:'Formato incompatível'})[result.technology] || 'ZIP'
-    const details = [result.node ? 'Node solicitado: ' + result.node + '.' : '', result.wrapped ? 'Pasta envolvente reconhecida.' : '', result.lockfiles?.length ? 'Lockfile: ' + result.lockfiles.join(', ') + '.' : '', ...(result.warnings || []), result.publishable ? hpFileCount(result.files) + '. Pronto para publicar.' : 'Nenhum arquivo do site foi alterado.'].filter(Boolean).join(' ')
-    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : ['nextjs','vite','nodejs'].includes(result.technology) ? 'Requer preparação Node.js' : 'Publicação indisponível'),result.publishable ? 'success' : ['nextjs','vite','nodejs'].includes(result.technology) ? 'working' : 'failed',details)
+    const isNode=['nextjs','vite','nodejs'].includes(result.technology)&&!result.publishable
+    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : isNode ? 'Código reconhecido' : 'ZIP incompatível'),result.publishable||isNode?'success':'failed',result.publishable?'Pronto para publicação HTML/PHP.':isNode?'Confira os requisitos abaixo. Nenhum código foi executado.':'Revise a lista de verificações.')
+    hpChecklistData={}
+    hpPaintChecklist()
+    $('hosting-file-note').textContent=result.publishable?'A publicação substituirá public/ e guardará a versão anterior.':isNode?'O código Node.js será preparado fora da pasta pública.':'Troque o ZIP após corrigir as pendências.' 
   } catch (error) {
-    if (valid()) hpFeedback('hosting-upload-result','Não foi possível analisar','failed',error.message)
+    if (valid()) { hpFeedback('hosting-upload-result','Não foi possível analisar','failed',error.message); hpChecklistData=null; hpPaintChecklist() }
   } finally {
     if (valid()) { progress.hidden = true; hpUploading = false; hpControls() }
   }
-})
+  if(valid() && hpInspection && !hpInspection.publishable && ['nextjs','vite','nodejs'].includes(hpInspection.technology)) void hpGuideRefresh()
+}
+$('hosting-inspect-zip').addEventListener('click',hpInspectZip)
 
 function hpPaintCandidate(result) {
   const target = $('hosting-node-candidate-result')
@@ -734,9 +827,10 @@ $('hosting-node-prepare').addEventListener('click',async()=>{
   hpFeedback('hosting-upload-result','Enviando candidato Node.js…','working')
   try {
     const result=await hpUpload(name,file,progress,valid,false,true)
-    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada',result.state==='prepared'?'success':'working', [ ...(result.blockers||[]), 'A publicação atual não foi alterada. Consulte o assistente ou use o instalador administrativo.' ].join(' ')) }
+    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpChecklistData={...hpChecklistData,candidate:result,selectedPrepared:true}; hpPaintChecklist(); hpFeedback('hosting-upload-result','Código guardado em área privada','success','Abra Corrigir nas pendências ou siga o assistente. O site atual não foi alterado.') }
   } catch(error) { if(valid()) hpFeedback('hosting-upload-result','Não foi possível preparar','failed',error.message) }
   finally { if(valid()) { progress.hidden=true; hpUploading=false; hpControls() } }
+  if(valid() && hpGuidePreparedFile===file) void hpGuideRefresh()
 })
 $('hosting-node-candidate').addEventListener('click',async()=>{
   if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
@@ -960,7 +1054,7 @@ $('hosting-node-deps-check').addEventListener('click',()=>hpDependencies())
 $('hosting-node-deps-start').addEventListener('click',()=>hpDependencies(true))
 
 $('hosting-upload-submit').addEventListener('click',async () => {
-  if (hpUploading || hpNodeBusy || !hpFile || hpInspection?.publishable === false || hpView !== 'publish' || !hpDialog.open) return
+  if (hpUploading || hpNodeBusy || !hpFile || hpInspection?.publishable !== true || hpView !== 'publish' || !hpDialog.open) return
   const session = hpWizard
   const name = hpName
   const file = hpFile

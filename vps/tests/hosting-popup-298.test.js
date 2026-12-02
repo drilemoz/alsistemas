@@ -13,7 +13,7 @@ test('resumo mantém upload e preparação; ferramentas estão em diálogo padr�
   }
 })
 test('atalhos apontam para seções reais e nenhuma ID de hospedagem foi duplicada',()=>{
-  const sections=[...modal.matchAll(/data-hosting-tool="([\w-]+)"/g)].map(m=>m[1]); assert.equal(sections.length,10)
+  const sections=[...modal.matchAll(/data-hosting-tool="([\w-]+)"/g)].map(m=>m[1]); assert.equal(sections.length,11)
   for(const [,key] of html.matchAll(/data-hosting-tool-open="([\w-]+)"/g)) assert.ok(sections.includes(key))
   const ids=[...html.matchAll(/id="(hosting-[\w-]+)"/g)].map(m=>m[1]); assert.equal(ids.length,new Set(ids).size)
 })

@@ -1199,3 +1199,13 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .hosting-tool-log button{width:100%}
 #hosting-node-prepare{width:100%;margin-top:.4rem;white-space:normal}
 @media(max-width:360px){.hosting-tool-grid{grid-template-columns:1fr}}
+/* Compact status checks, with details in the standard hosting popup. */
+#hosting-checklist{min-width:0;margin-top:.25rem}
+.hosting-check-list .hosting-guide-row{padding:.5rem;gap:.2rem}
+.hosting-check-head{display:flex;align-items:center;gap:.5rem;min-width:0}
+.hosting-check-info{display:grid;flex:1;min-width:0;gap:.1rem}
+.hosting-check-marker{display:grid;place-items:center;flex:0 0 1.35rem;height:1.35rem;border:1px solid currentColor;border-radius:50%;font-weight:800;color:var(--muted)}
+.hosting-check-list [data-state=ok] .hosting-check-marker{color:var(--success)}
+.hosting-check-list :is([data-state=blocked],[data-state=pending],[data-state=warning]) :is(.hosting-check-marker,.hosting-guide-state){color:var(--danger)}
+.hosting-fix-button{min-width:0;flex:0 0 auto;font-size:.75rem;padding:.35rem .5rem;white-space:nowrap}
+#hosting-correction-content pre{overflow-wrap:anywhere;white-space:pre-wrap;user-select:all}

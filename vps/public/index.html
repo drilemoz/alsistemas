@@ -308,11 +308,12 @@
       <button type="button" class="outline" id="hosting-inspect-zip" hidden>Analisar ZIP</button>
       <button type="button" class="outline" id="hosting-node-prepare" hidden>Preparar código Node.js</button>
       <p class="small muted" id="hosting-file-note">Até 32 MiB.</p>
+      <div id="hosting-checklist" aria-live="polite" hidden></div>
     </div>
   </section>
   <section class="hosting-files hosting-tool-menu" aria-label="Implantação Node.js">
     <h3>Implantação Node.js</h3>
-    <p class="small muted">Prepare o ZIP e acompanhe a próxima etapa.</p>
+    <p class="small muted">Veja o diagnóstico e as etapas de publicação.</p>
     <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="guide" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Assistente de implantação</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
     <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="menu" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Ferramentas e configurações</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
   </section>
@@ -353,13 +354,17 @@
 <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="logs" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Logs do projeto</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
     </div></section>
 <section class="hosting-tool-content" data-hosting-tool="guide" data-title="Assistente de implantação" hidden>
-<p class="small muted">Consulte o estado atual e encontre a próxima etapa. Nenhuma instalação ou publicação será executada automaticamente.</p>
-    <p class="small muted">Para o Portal, após preparar o ZIP, utilize o instalador administrativo via SSH: <code>sudo python3 /usr/local/libexec/node_deploy_cli.py --external</code>.</p>
+<p class="small muted">Verde: confirmado. Vermelho: pendência. Cinza: não verificado. Use Corrigir para ver instruções específicas.</p>
     <div class="hosting-upload-controls">
       <button type="button" class="outline" id="hosting-guide-refresh">Verificar prontidão</button>
       <button type="button" class="outline" id="hosting-guide-next" hidden>Ir para próxima etapa</button>
     </div>
     <div id="hosting-guide-result" role="status" aria-live="polite" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="correction" data-title="Como corrigir" hidden>
+  <div id="hosting-correction-content" class="context-help-copy"></div>
+  <button type="button" class="outline" id="hosting-correction-action" hidden>Abrir ferramenta</button>
+  <button type="button" class="outline" id="hosting-correction-back">Voltar ao diagnóstico</button>
 </section>
 <section class="hosting-tool-content" data-hosting-tool="environment" data-title="Ambiente Node.js" hidden>
 <p class="small muted">Confira versões, memória e armazenamento antes de preparar um projeto Node.js.</p>

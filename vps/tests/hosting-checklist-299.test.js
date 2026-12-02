@@ -1,0 +1,26 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import vm from 'node:vm'
+const ui=fs.readFileSync(new URL('../public/hosting.js',import.meta.url),'utf8')
+const html=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
+const ctx=vm.createContext({}); vm.runInContext(ui.split('// BEGIN ZIP checklist model\n')[1].split('// END ZIP checklist model')[0],ctx)
+const zip={technology:'nextjs',publishable:false,node:'22.x',lockfiles:[],scripts:{build:true,start:true}}
+const data={runtime:{runtimes:[{major:22,ready:false},{major:24,ready:true}]},environment:{node:{version:'24.22.2'},npm:{state:'missing'},memory:{availableMiB:1200},storage:{freeMiB:18000}}}
+const checks=(z=zip,d=data,status={})=>Array.from(ctx.hpZipChecks(z,d,status))
+const get=(rows,name)=>rows.find(r=>r.name===name)
+test('Next.js: check individual, runtime independente não herda Node/npm do host',()=>{
+ const rows=checks(); assert.equal(get(rows,'Estrutura do ZIP').state,'ok'); assert.equal(get(rows,'package-lock.json').state,'blocked'); assert.match(get(rows,'package-lock.json').help,/instalador administrativo/); assert.equal(get(rows,'Runtime independente').state,'blocked'); assert.equal(get(rows,'RAM disponível').state,'ok'); assert.equal(get(rows,'Script start').state,'ok')
+})
+test('dados ausentes e scripts vazios não são marcados como confirmados',()=>{
+ const rows=checks({...zip,scripts:{start:false}},{}); assert.equal(get(rows,'Script start').state,'blocked'); assert.equal(get(rows,'Script build').state,'unknown'); assert.equal(get(rows,'RAM disponível').state,'unknown'); assert.equal(get(rows,'Runtime independente').state,'unknown')
+})
+test('lockfile compatível e runtime independente podem estar prontos mesmo sem npm do host',()=>{
+ const rows=checks({...zip,lockfiles:['package-lock.json']},{...data,runtime:{runtimes:[{major:22,ready:true}]}}); assert.equal(get(rows,'package-lock.json').state,'ok'); assert.equal(get(rows,'Runtime independente').state,'ok'); assert.equal(get(rows,'Código em área privada').state,'pending')
+})
+test('preparação exige identidade do ZIP e DNS/HTTPS mostram estado real',()=>{
+ const d={...data,candidate:{state:'blocked'}}; assert.equal(get(checks(zip,d),'Código em área privada').state,'pending'); const rows=checks(zip,{...d,selectedPrepared:true},{plan:{domain:'example.org'},dns:{state:'confirmed'},tls:{state:'failed'}}); assert.equal(get(rows,'Código em área privada').state,'ok'); assert.equal(get(rows,'DNS').state,'ok'); assert.equal(get(rows,'HTTPS').state,'blocked')
+})
+test('HTML não exige Node e análise automática não executa publicação',()=>{
+ assert.equal(checks({technology:'static',publishable:true}).length,1); assert.match(ui,/if\(hpFile\) void hpInspectZip\(\)/); assert.match(ui,/submit.hidden = .*hpInspection\?\.publishable !== true/); assert.match(html,/data-hosting-tool="correction"/); const fix=ui.slice(ui.indexOf('function hpShowCorrection'),ui.indexOf('let hpGuideActive')); assert.doesNotMatch(fix,/\.click\(|\bapi\(/)
+})

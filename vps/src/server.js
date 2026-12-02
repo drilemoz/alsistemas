@@ -30,7 +30,7 @@ import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 import { connectivity } from './node_connectivity.js'
 
-const VERSION = '2.0.98'
+const VERSION = '2.0.99'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'

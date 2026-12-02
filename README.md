@@ -1,3 +1,9 @@
+## 2.0.99 — Hospedagem: diagnóstico por verificações
+
+- Análise automática do ZIP selecionado, sem executar ou publicar o projeto. Checklist compacto com status por requisito e instruções individuais no pop-up padrão.
+- Diferencia runtime independente do Node/npm do painel, lockfile ausente, scripts, memória, disco, DNS e HTTPS. Publicar ZIP fica disponível somente para HTML/PHP validado; Node.js segue a preparação privada e o instalador administrativo já existente.
+- Não altera privilégios, instalador ou isolamento. Para o Portal, prepare o ZIP mesmo sem lockfile e siga [a implantação direta](vps/docs/HOSPEDAGEM-2.0.96.md). Não houve validação da implantação em produção.
+
 ## 2.0.98 — Hospedagem: interface compacta
 
 - ZIP e preparação em destaque; assistente e ferramentas técnicas em pop-up padrão com retorno à hospedagem.
