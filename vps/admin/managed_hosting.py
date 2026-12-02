@@ -73,6 +73,43 @@ def archive_entries(archive, site_type):
         if any(seen.get('/'.join(elements[:depth])) is False for depth in range(1,len(elements))):
             raise HostingError('ZIP contém conflito entre arquivo e pasta.')
 
+def source_entry_policy(parts):
+    lower = [x.casefold() for x in parts]
+    if any(x in ('.github','.git','.next','node_modules','.vercel','.cache','coverage') for x in lower) or lower[-1] in ('.gitignore','.env.example','.env.sample'):
+        return 'ignored'
+    if any(x.startswith('.') or SECRET.search(x) for x in parts):
+        return 'blocked'
+    return 'allowed'
+
+
+def npm_specs_valid(manifest, lock=None):
+    if not isinstance(manifest,dict) or any(manifest.get(k) for k in ('workspaces','overrides','bundleDependencies','bundledDependencies')):
+        return False
+    items = [manifest] + (list(lock['packages'].values()) if lock is not None else [])
+    for item in items:
+        if not isinstance(item,dict): return False
+        for field in ('dependencies','devDependencies','optionalDependencies','peerDependencies'):
+            entries = item.get(field, {})
+            if not isinstance(entries,dict): return False
+            for name,spec in entries.items():
+                if not re.fullmatch(r'(?:@[a-z0-9._-]+/)?[a-z0-9._-]+',name,re.I) or not isinstance(spec,str) or not re.fullmatch(r'[0-9A-Za-z.*^~<>=| +\-]{1,160}',spec): return False
+    return True
+
+
+def lock_valid(manifest, parsed):
+    try:
+        packages = parsed.get('packages')
+        if parsed.get('lockfileVersion') != 3 or not isinstance(packages,dict) or not isinstance(packages.get(''),dict): return False
+        for field in ('dependencies','devDependencies','optionalDependencies','peerDependencies'):
+            if (manifest.get(field) or {}) != (packages[''].get(field) or {}): return False
+        for key,entry in packages.items():
+            if not key: continue
+            if not isinstance(entry,dict) or entry.get('link') or not key.startswith('node_modules/') or any(part in ('','.','..') for part in key.split('/')): return False
+            if not re.fullmatch(r'https://registry\.npmjs\.org/[^\s?#]+',entry.get('resolved','')) or not re.fullmatch(r'sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}',entry.get('integrity','')): return False
+        return npm_specs_valid(manifest,parsed)
+    except (ValueError,TypeError,AttributeError,KeyError,RecursionError): return False
+
+
 def source_profile(archive):
     """Inspect names and bounded manifest only; never extract or execute source."""
     infos = archive.infolist()
@@ -84,7 +121,7 @@ def source_profile(archive):
         raw = info.orig_filename
         parts = tuple(raw.removesuffix('/').split('/'))
         mode = (info.external_attr >> 16) & 0xffff
-        if (len(raw) > 300 or len(parts) > 18 or any(not re.fullmatch(r'[A-Za-z0-9_.@ -]{1,120}', part, re.ASCII) or part in ('.','..') or part.endswith((' ', '.')) for part in parts)
+        if (len(raw) > 300 or len(parts) > 18 or any(not re.fullmatch(r'[A-Za-z0-9_.@ ()\[\]-]{1,120}', part, re.ASCII) or part in ('.','..') or part.endswith((' ', '.')) for part in parts)
             or stat.S_IFMT(mode) not in (0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG)
             or info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED)):
             raise HostingError('ZIP contém entrada insegura: caminho inválido, link, criptografia ou formato não permitido.')
@@ -130,8 +167,19 @@ def source_profile(archive):
     engines = package.get('engines')
     node = engines.get('node') if isinstance(engines,dict) else None
     node = node if isinstance(node,str) and re.fullmatch(r'[0-9xXv.*<>=~^| -]{1,80}',node) else None
+    policies = [source_entry_policy(parts[len(prefix):]) for parts in files]
+    lock_state = 'missing' if not locks else 'invalid'
+    if locks == ['package-lock.json']:
+        entry = files[prefix + ('package-lock.json',)]
+        if entry.file_size <= 8*1024*1024:
+            try:
+                with archive.open(entry) as stream:
+                    lock_state = 'valid' if lock_valid(package,json.loads(stream.read(8*1024*1024+1))) else 'invalid'
+            except (ValueError,UnicodeError,RecursionError): pass
+    preflight = {'lockState':lock_state,'manifestCompatible':npm_specs_valid(package),
+                 'blockedFiles':policies.count('blocked'),'ignoredFiles':policies.count('ignored')}
     return {'technology':technology,'node':node,'lockfiles':locks,'wrapped':bool(prefix),'warnings':warnings,
-            'scripts':{'build':isinstance(scripts.get('build'),str) and bool(scripts['build'].strip()),
+            'preflight':preflight,'scripts':{'build':isinstance(scripts.get('build'),str) and bool(scripts['build'].strip()),
                        'start':isinstance(scripts.get('start'),str) and bool(scripts['start'].strip())}}
 
 
@@ -166,13 +214,11 @@ def node_candidate(archive, target, temp, uid, sha256):
     skipped = count = 0
     for item in files:
         parts = item.orig_filename.split('/')[prefix:]
-        lower = [x.casefold() for x in parts]
-        # CI metadata and generated dependencies are not part of the build candidate.
-        if any(x in ('.github','.git','.next','node_modules','.vercel','.cache','coverage') for x in lower) or lower[-1] in ('.gitignore','.env.example','.env.sample'):
+        policy = source_entry_policy(parts)
+        if policy == 'ignored':
             skipped += 1
             continue
-        # Never stage credentials or package-manager configuration supplied by a ZIP.
-        if any(x.startswith('.') or SECRET.search(x) for x in parts):
+        if policy == 'blocked':
             raise HostingError('Remova arquivos ocultos, credenciais e configuração privada do pacote Node.js.')
         dest = source.joinpath(*parts)
         dest.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -188,26 +234,12 @@ def node_candidate(archive, target, temp, uid, sha256):
         major = int(profile['node'][:2])
     else:
         blockers.append('Exigência Node.js sem versão principal suportada explicitamente (22.x ou 24.x).')
-    lock = source/'package-lock.json'
-    if not lock.is_file() or profile['lockfiles'] != ['package-lock.json']:
-        blockers.append('Inclua somente package-lock.json, gerado e revisado na origem, para usar npm ci.')
-    else:
-        try:
-            if lock.stat().st_size > 8*1024*1024: raise ValueError()
-            manifest = json.loads((source/'package.json').read_text(encoding='utf-8'))
-            parsed = json.loads(lock.read_text(encoding='utf-8'))
-            packages = parsed.get('packages')
-            if parsed.get('lockfileVersion') not in (2,3) or not isinstance(packages,dict) or not isinstance(packages.get(''),dict): raise ValueError()
-            for field in ('dependencies','devDependencies','optionalDependencies'):
-                if (manifest.get(field) or {}) != (packages[''].get(field) or {}): raise ValueError()
-            for key,entry in packages.items():
-                if not key: continue
-                if not isinstance(entry,dict) or entry.get('link') or not key.startswith('node_modules/') or any(part in ('','.','..') for part in key.split('/')):
-                    raise ValueError()
-                if not re.fullmatch(r'https://registry\.npmjs\.org/[^\s?#]+',entry.get('resolved','')) or not re.fullmatch(r'sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}',entry.get('integrity','')):
-                    raise ValueError()
-        except (ValueError,TypeError,AttributeError,UnicodeError,RecursionError):
-            blockers.append('Lockfile incompatível com a política inicial: dependências npm registradas, integridade e manifesto coerentes.')
+    if not profile['preflight']['manifestCompatible']:
+        blockers.append('Manifesto incompatível: use somente dependências do registro npm, sem workspaces ou overrides.')
+    if profile['preflight']['lockState'] == 'missing':
+        blockers.append('Falta package-lock.json. Para Next.js, o instalador administrativo pode gerá-lo.')
+    elif profile['preflight']['lockState'] != 'valid':
+        blockers.append('Lockfile incompatível: use package-lock.json versão 3, íntegro e coerente com o manifesto, do registro npm.')
     if any('Script build' in w or 'Script start' in w for w in profile['warnings']):
         blockers.append('Confira os scripts build/start exigidos pela tecnologia.')
     result = {'ok':True,'state':'blocked' if blockers else 'prepared','technology':profile['technology'],

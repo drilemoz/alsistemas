@@ -74,3 +74,37 @@ class DirectDeployTest(unittest.TestCase):
         helper,_=self.domain_fixture()
         self.assertEqual(cli.resolve_project(helper,None,cli.DOMAIN),'portal')
 
+    def test_preflight_rejects_private_and_invalid_lock(self):
+        for filename,content in [('Portal/.env','secret'),('Portal/package-lock.json','{}')]:
+            source=self.archive()
+            with zipfile.ZipFile(source,'a') as z: z.writestr(filename,content)
+            with zipfile.ZipFile(source) as z:
+                result=hosting.inspect_archive(z,'static')
+                self.assertFalse(result['publishable'])
+                self.assertTrue(result['preflight']['blockedFiles'] or result['preflight']['lockState']=='invalid')
+                with self.assertRaises(hosting.HostingError): cli.package_entry(z)
+    def test_next_dynamic_routes_accepted(self):
+        source=self.archive()
+        with zipfile.ZipFile(source,'a') as z:
+            z.writestr('Portal/app/(public)/[slug]/page.jsx','export default function Page() {return null}')
+        with zipfile.ZipFile(source) as z:
+            result=hosting.inspect_archive(z,'static')
+            self.assertEqual(result['preflight']['blockedFiles'],0)
+            self.assertEqual(result['technology'],'nextjs')
+            self.assertTrue(result['preflight']['manifestCompatible'])
+    def test_retry_preserves_prepared_candidate_identity(self):
+        plan={'state':'prepared','sha256':'a'*64}
+        with patch.object(hosting,'candidate_status',return_value=plan), patch.object(hosting,'node_candidate') as prepare:
+            self.assertEqual(cli.candidate_for_deploy(self.root,plan,{'lockfiles':['package-lock.json']},None,'b'*64),plan)
+            prepare.assert_not_called()
+        with patch.object(hosting,'candidate_status',return_value={**plan,'sha256':'c'*64}):
+            with self.assertRaises(hosting.HostingError):
+                cli.candidate_for_deploy(self.root,plan,{'lockfiles':['package-lock.json']},None,'b'*64)
+    def test_job_slots_preflight_reuses_successful_steps(self):
+        info={'state':'installed','buildCompatible':True,'jobsUsed':11,'jobsLimit':12}
+        with patch.object(cli.deps,'status',return_value=info),patch.object(cli.build,'status',return_value={'state':'built'}):
+            cli.require_job_slots(self.root)
+        with patch.object(cli.deps,'status',return_value=info),patch.object(cli.build,'status',return_value={'state':'empty'}):
+            with self.assertRaises(hosting.HostingError): cli.require_job_slots(self.root)
+        with patch.object(cli.deps,'status',return_value={**info,'state':'empty','jobsUsed':10}):
+            with self.assertRaises(hosting.HostingError): cli.require_job_slots(self.root)

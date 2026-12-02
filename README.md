@@ -1,3 +1,11 @@
+## 2.1.0 — Hospedagem: prevenção de falhas e continuidade da instalação
+
+- Análise do ZIP verifica a política do manifesto, lockfile npm v3 e arquivos privados antes da preparação. Metadados conhecidos são ignorados; arquivos privados continuam bloqueados.
+- Pastas Next.js de rotas dinâmicas `[slug]` e grupos `(public)` são reconhecidas sem relaxar as regras de publicação HTML/PHP.
+- O checklist diferencia validade confirmada, ausente e não verificada, e mostra a quantidade de pendências. Instrução de instalação direta usa o nome e o domínio do projeto selecionado, não valores fixos.
+- Após falha, repetir o comando administrativo sem reenviar o ZIP preserva a identidade do candidato já preparado e permite reutilizar dependências/build concluídos, se compatíveis. O instalador verifica RAM e disco de tarefas antes de provisionar.
+- A implantação continua exigindo SSH administrativo; nenhum código roda como root. Não foi validada uma instalação completa em produção.
+
 ## 2.0.99 — Hospedagem: diagnóstico por verificações
 
 - Análise automática do ZIP selecionado, sem executar ou publicar o projeto. Checklist compacto com status por requisito e instruções individuais no pop-up padrão.

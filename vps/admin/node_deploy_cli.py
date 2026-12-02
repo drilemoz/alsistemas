@@ -58,14 +58,8 @@ def snapshot_zip(source, dest):
 
 
 def validate_manifest(package):
-    if not isinstance(package, dict) or package.get('workspaces') or package.get('overrides') or package.get('bundleDependencies') or package.get('bundledDependencies'):
-        raise hosting.HostingError('Manifesto npm não suportado.')
-    for key in ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'):
-        entries = package.get(key) or {}
-        if not isinstance(entries, dict): raise hosting.HostingError('Dependências inválidas.')
-        for name, value in entries.items():
-            if not re.fullmatch(r'(?:@[a-z0-9._-]+/)?[a-z0-9._-]+', name, re.I) or not isinstance(value, str) or not re.fullmatch(r'[0-9A-Za-z.*^~<>=| +\-]{1,160}', value):
-                raise hosting.HostingError('Somente dependências do registro npm são permitidas.')
+    if not hosting.npm_specs_valid(package):
+        raise hosting.HostingError('Manifesto npm incompatível: somente dependências do registro npm são permitidas, sem workspaces ou overrides.')
 
 
 def package_entry(archive):
@@ -75,9 +69,11 @@ def package_entry(archive):
     names = [i.filename for i in archive.infolist() if not i.is_dir() and i.filename.endswith('package.json') and len(i.filename.split('/')) == (2 if profile['wrapped'] else 1)]
     if len(names) != 1: raise hosting.HostingError('Manifesto principal ambíguo.')
     package = json.loads(archive.read(names[0])); validate_manifest(package)
-    if not isinstance(package.get('scripts'), dict) or not all(isinstance(package['scripts'].get(k), str) for k in ('build','start')):
+    if not isinstance(package.get('scripts'), dict) or not all(isinstance(package['scripts'].get(k), str) and package['scripts'][k].strip() for k in ('build','start')):
         raise hosting.HostingError('Scripts build/start ausentes.')
     if profile['lockfiles'] not in ([], ['package-lock.json']): raise hosting.HostingError('Somente package-lock.json é aceito.')
+    if profile['preflight']['blockedFiles']: raise hosting.HostingError('Remova arquivos privados do ZIP antes de instalar; configure segredos no painel.')
+    if profile['preflight']['lockState']=='invalid': raise hosting.HostingError('Lockfile inválido: gere e revise package-lock.json versão 3 na origem.')
     return profile, names[0]
 
 
@@ -201,21 +197,52 @@ def pack_candidate(target,work,output):
     return hashlib.sha256(output.read_bytes()).hexdigest()
 
 
+def resource_preflight(jobs_path=deps.JOBS):
+    available=re.search(r'^MemAvailable:\s+(\d+) kB$',Path('/proc/meminfo').read_text(),re.M)
+    if not available or int(available[1])<1024*1024:
+        raise hosting.HostingError('RAM disponível abaixo de 1 GiB. Libere recursos não essenciais e tente novamente.')
+    if shutil.disk_usage(jobs_path).free<3*1024**3:
+        raise hosting.HostingError('Reserve pelo menos 3 GiB livres na área de tarefas Node.js (/var/lib/alsistemas-node).')
+
+
+def candidate_for_deploy(target, saved_plan, profile, bundle, digest):
+    """Preserve identity only for the exact unchanged snapshot of a prepared candidate."""
+    if saved_plan and saved_plan['state']=='prepared' and profile['lockfiles']:
+        if hosting.candidate_status(target)!=saved_plan:
+            raise hosting.HostingError('O candidato mudou durante a preparação; repita a operação.')
+        return saved_plan
+    with tempfile.TemporaryDirectory(prefix='.als-stage-',dir=target) as staging, zipfile.ZipFile(bundle) as archive:
+        return hosting.node_candidate(archive,target,Path(staging),0,digest)
+
+
+def require_job_slots(target):
+    """Detect exhausted job history before beginning another partial installation."""
+    dependency=deps.status(target)
+    reuse_deps=dependency['state']=='installed' and dependency['buildCompatible']
+    reuse_build=reuse_deps and build.status(target)['state']=='built'
+    required=1+int(not reuse_deps)+int(not reuse_build)
+    if dependency['jobsUsed']+required>dependency['jobsLimit']:
+        raise hosting.HostingError(f'Registros Node.js insuficientes para completar a instalação: são necessárias {required} vagas. Solicite manutenção administrativa; não remova registros de aplicações ativas.')
+
+
 def deploy(helper, args):
     domain=helper.valid_domain(args.domain)
     if not domain: raise hosting.HostingError('Informe um domínio válido.')
     with tempfile.TemporaryDirectory(prefix='als-deploy-',dir='/var/tmp') as tmp:
         work=Path(tmp); original=work/'source.zip'
+        saved_plan=None
         with helper.task_lock():
             name=resolve_project(helper,args.project,domain); target=helper.PROJECTS/name
             if args.zip: digest=snapshot_zip(args.zip,original)
             else:
                 if not target.is_dir(): raise hosting.HostingError('Projeto não encontrado; prepare o ZIP no painel primeiro.')
+                saved_plan=hosting.candidate_status(target)
                 digest=pack_candidate(target,work,original)
         with zipfile.ZipFile(original) as archive:
             profile,entry=package_entry(archive); manifest=archive.read(entry)
             if archive.testzip() is not None: raise hosting.HostingError('ZIP corrompido.')
         major=int(profile['node'][:2])
+        resource_preflight()
         with helper.task_lock():
             helper.ensure_safe_root(helper.PROJECTS)
             if not target.exists() and not target.is_symlink():
@@ -233,6 +260,7 @@ def deploy(helper, args):
             # Serialize changes through the same mutex as the original privileged helper.
             _,_,_,_,token,tls=proxy.config_state(target,helper.SITES_AVAILABLE,helper.SITES_ENABLED,helper.nginx_config)
             if token or not tls: raise hosting.HostingError('Estado HTTPS alterado; implantação cancelada.')
+            if saved_plan and hosting.candidate_status(target)!=saved_plan: raise hosting.HostingError('O candidato mudou durante a preparação; repita a operação.')
             progress('2/6 Preparando runtime e lockfile...')
             runtime=provision_runtime(major)
             bundle=original
@@ -242,10 +270,10 @@ def deploy(helper, args):
                 if args.save_locked:
                     # This is an explicit administrator destination; never overwrite.
                     with args.save_locked.open('xb') as f: f.write(bundle.read_bytes())
-            with tempfile.TemporaryDirectory(prefix='.als-stage-',dir=target) as staging, zipfile.ZipFile(bundle) as archive:
-                plan=hosting.node_candidate(archive,target,Path(staging),0,digest)
+            plan=candidate_for_deploy(target,saved_plan,profile,bundle,digest)
             if plan['state']!='prepared': raise hosting.HostingError(' '.join(plan['blockers']))
             deps.validate_specs(target/hosting.NODE_CANDIDATE/'source')
+            require_job_slots(target)
             if args.external:
                 progress('Preparando rede externa isolada...')
                 if not all(os.access(p,os.X_OK) for p in (network.IP,network.NFT,network.SLIRP)):

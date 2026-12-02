@@ -7,7 +7,7 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
-from managed_hosting import HostingError, NODE_CANDIDATE, candidate_status, trusted_folder
+from managed_hosting import HostingError, NODE_CANDIDATE, candidate_status, trusted_folder, lock_valid
 
 RUNTIMES = Path('/opt/alsistemas-node/runtimes')
 JOBS = Path('/var/lib/alsistemas-node')
@@ -100,15 +100,8 @@ def validate_specs(source):
     """Do not allow npm to resolve file, git, workspace, alias or remote specs."""
     manifest=json.loads((source/'package.json').read_text())
     lock=json.loads((source/'package-lock.json').read_text())
-    if lock.get('lockfileVersion') != 3:
-        raise HostingError('Para instalar, gere package-lock.json versão 3 com npm moderno.')
-    if manifest.get('workspaces') or manifest.get('overrides') or manifest.get('bundleDependencies') or manifest.get('bundledDependencies'):
-        raise HostingError('Workspaces, overrides e dependências empacotadas não são suportados nesta etapa.')
-    for item in [manifest,*lock['packages'].values()]:
-        for key in ('dependencies','devDependencies','optionalDependencies','peerDependencies'):
-            for spec in (item.get(key) or {}).values():
-                if not isinstance(spec,str) or not re.fullmatch(r'[0-9A-Za-z.*^~<>=| +\-]{1,160}',spec):
-                    raise HostingError('Use apenas versões ou tags de dependências do registro npm.')
+    if not lock_valid(manifest,lock):
+        raise HostingError('Manifesto ou package-lock.json incompatível: use versão 3, integridade e dependências do registro npm.')
 
 def start(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
     import time
