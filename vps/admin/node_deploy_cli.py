@@ -36,6 +36,55 @@ def checked(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
+class DeployOperationError(hosting.HostingError):
+    """Fixed diagnostic strings only; never publish command arguments or raw logs."""
+
+
+def failure_reason(output):
+    text = (output or '').lower()
+    if re.search(r'\b(etarget|enoversion)\b|no matching version found', text):
+        return 'Uma versão de dependência solicitada não existe no registro npm. Revise package.json.'
+    if re.search(r'\beresolve\b', text):
+        return 'Conflito de dependências npm. Revise as versões e peerDependencies no package.json.'
+    if re.search(r'\b(eai_again|enotfound)\b|temporary failure resolving|could not resolve|name or service not known', text):
+        return 'Falha de resolução DNS na VPS ou no executor isolado. Verifique o DNS de saída.'
+    if re.search(r'\b(etimedout|econnreset|econnrefused|enetunreach)\b|connection timed out|could not connect|network is unreachable', text):
+        return 'Conexão externa indisponível ou excedeu o tempo limite. Verifique a saída HTTPS.'
+    if re.search(r'no_pubkey|expkeysig|not signed|signature verification|certificate verification|certificate verify failed|unable_to_verify_leaf_signature|self_signed_cert', text):
+        return 'Falha na validação de assinatura ou certificado. Não desative a verificação de confiança.'
+    if re.search(r'could not get lock|unable to acquire.*lock|is another process using it', text):
+        return 'APT ocupado por outra instalação. Aguarde a conclusão e retome.'
+    if re.search(r'no space left|\benospc\b', text):
+        return 'Espaço insuficiente na área de trabalho do instalador.'
+    if re.search(r'out of memory|oom-kill|oom killed|heap limit', text):
+        return 'Memória insuficiente para esta operação.'
+    if re.search(r'permission denied|\beacces\b|failed to set up mount namespacing|failed to mount|226/namespace', text):
+        return 'Permissão ou montagem do executor isolado recusada. Confira a configuração do serviço.'
+    if re.search(r'203/exec|failed at step exec|no such file or directory', text):
+        return 'O executável ou arquivo exigido pelo executor não foi encontrado.'
+    if re.search(r'217/user|failed at step user', text):
+        return 'O systemd não conseguiu iniciar o usuário isolado.'
+    if re.search(r'404 not found|\be404\b', text):
+        return 'Repositório ou pacote não encontrado (HTTP 404).'
+    if re.search(r'\be401\b|\be403\b|401 unauthorized|403 forbidden', text):
+        return 'Acesso ao repositório recusado. Confira as permissões e a configuração do registro.'
+    return 'O servidor não retornou uma causa reconhecida. Não é necessário reenviar o ZIP para retomar.'
+
+
+def run_operation(label, argv, **kwargs):
+    try:
+        return checked(argv, capture_output=True, text=True, errors='replace', **kwargs)
+    except subprocess.CalledProcessError as exc:
+        def as_text(value):
+            return value.decode('utf-8', 'replace') if isinstance(value, bytes) else value or ''
+        reason = failure_reason(as_text(exc.stdout)+'\n'+as_text(exc.stderr))
+        raise DeployOperationError(f'{label}: saída {exc.returncode}. {reason}') from None
+    except subprocess.TimeoutExpired:
+        raise DeployOperationError(f'{label}: tempo limite excedido. Retome após verificar a operação.') from None
+    except OSError as exc:
+        raise DeployOperationError(f'{label}: não foi possível iniciar a operação (errno {exc.errno}).') from None
+
+
 def load_helper():
     file = Path(__file__).resolve().parent / 'alsistemas-helper'
     loader = importlib.machinery.SourceFileLoader('als_node_helper', str(file))
@@ -92,21 +141,23 @@ def provision_runtime(major):
     if shutil.disk_usage(base).free < 2 * 1024**3: raise hosting.HostingError('Reserve 2 GiB para provisionar o runtime.')
     with tempfile.TemporaryDirectory(prefix='als-runtime-', dir='/var/tmp') as tmp:
         work = Path(tmp); work.chmod(0o755)
-        lists = work/'lists'; lists.mkdir(mode=0o755)
-        archives = work/'archives'; archives.mkdir(mode=0o755)
+        lists = work/'lists'; lists.mkdir(mode=0o755); lists.chmod(0o755)
+        archives = work/'archives'; archives.mkdir(mode=0o755); archives.chmod(0o755)
         source = work/'nodesource.list'
         source.write_text(f'deb [signed-by={key}] https://deb.nodesource.com/node_{major}.x nodistro main\n'); source.chmod(0o644)
         opts = ['-o',f'Dir::Etc::sourcelist={source}','-o','Dir::Etc::sourceparts=-','-o',f'Dir::State::lists={lists}','-o',f'Dir::Cache::archives={archives}','-o','Dir::Cache::pkgcache=','-o','Dir::Cache::srcpkgcache=','-o','APT::Get::List-Cleanup=0','-o','APT::Update::Error-Mode=any','-o','Acquire::Retries=1','-o','Acquire::https::Timeout=30']
-        checked(['/usr/bin/apt-get',*opts,'update'], timeout=180)
+        progress('Runtime: atualizando índice NodeSource assinado')
+        run_operation('Índice NodeSource', ['/usr/bin/apt-get',*opts,'update'], timeout=180)
         # Query only this signed source (installed versions may also appear in policy).
-        result = checked(['/usr/bin/apt-cache',*opts,'madison','nodejs'],capture_output=True,text=True,timeout=30)
+        result = run_operation('Consulta de versões NodeSource', ['/usr/bin/apt-cache',*opts,'madison','nodejs'],timeout=30)
         versions = [line.split('|')[1].strip() for line in result.stdout.splitlines() if len(line.split('|'))==3 and f'deb.nodesource.com/node_{major}.x' in line.split('|')[2] and re.match(rf'^{major}\.\d+\.\d+',line.split('|')[1].strip())]
         if not versions: raise hosting.HostingError('Nenhuma versão NodeSource compatível encontrada.')
-        checked(['/usr/bin/apt-get',*opts,'download','nodejs='+versions[0]],cwd=work,timeout=180)
+        progress('Runtime: baixando Node.js assinado')
+        run_operation('Download Node.js', ['/usr/bin/apt-get',*opts,'download','nodejs='+versions[0]],cwd=work,timeout=180)
         packages=list(work.glob('nodejs_*.deb'))
         if len(packages)!=1: raise hosting.HostingError('Pacote Node.js não confirmado.')
         tree=work/'package'; tree.mkdir()
-        checked(['/usr/bin/dpkg-deb','-x',str(packages[0]),str(tree)],timeout=90)
+        run_operation('Extração Node.js', ['/usr/bin/dpkg-deb','-x',str(packages[0]),str(tree)],timeout=90)
         node=tree/'usr/bin/node'; npm=tree/'usr/lib/node_modules/npm'
         if not node.is_file() or node.is_symlink() or not (npm/'bin/npm-cli.js').is_file() or npm.is_symlink():
             raise hosting.HostingError('Estrutura NodeSource inesperada; importe runtime assinado manualmente.')
@@ -129,14 +180,19 @@ def provision_runtime(major):
 def generate_lock(manifest, runtime, work):
     validate_manifest(json.loads(manifest))
     # The package is never executed as root. Only the manifest is mounted, not application code.
-    input_dir=work/'manifest'; input_dir.mkdir(mode=0o755); input_dir.chmod(0o755)
+    with tempfile.TemporaryDirectory(prefix='als-lock-input-',dir='/run') as tmp:
+        return _generate_lock(manifest, runtime, Path(tmp))
+
+
+def _generate_lock(manifest, runtime, input_dir):
+    input_dir.chmod(0o755)
     (input_dir/'package.json').write_bytes(manifest); (input_dir/'package.json').chmod(0o644)
     token='als-node-lock-'+secrets.token_hex(12)
-    command='set -eu; cd "$STATE_DIRECTORY"; cp /mnt/package.json .; export HOME="$STATE_DIRECTORY" PATH="$1/bin:/usr/bin:/bin"; exec "$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund --no-progress --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/null --cache="$STATE_DIRECTORY/cache" --fetch-retries=1'
+    command='set -eu; cd "$STATE_DIRECTORY"; cp /mnt/package.json .; export HOME="$STATE_DIRECTORY" PATH="$1/bin:/usr/bin:/bin"; exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" LC_ALL=C "$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund --no-progress --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/null --cache="$STATE_DIRECTORY/cache" --fetch-retries=1'
     props=['Type=oneshot','DynamicUser=yes','NoNewPrivileges=yes','PrivateTmp=yes','PrivateDevices=yes','ProtectSystem=strict','ProtectHome=yes','RestrictNamespaces=yes','CapabilityBoundingSet=','MemoryMax=512M','MemorySwapMax=256M','CPUQuota=75%','TasksMax=64','TimeoutStartSec=600','StateDirectory='+token,'StateDirectoryMode=0700','UMask=0077','BindReadOnlyPaths='+str(input_dir)+':/mnt','InaccessiblePaths=-/var/www -/var/lib/alsistemas -/var/backups -/etc/alsistemas-vps -/var/lib/alsistemas-node-env -/etc/letsencrypt -/run/alsistemas-vps -/run/dbus -/run/mysqld -/run/php -/run/docker.sock','IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128']
-    args=['/usr/bin/systemd-run','--wait','--expand-environment=no','--unit='+token,*['--property='+p for p in props],'/bin/sh','-c',command,'als-lock',str(runtime)]
+    args=['/usr/bin/systemd-run','--wait','--pipe','--expand-environment=no','--unit='+token,*['--property='+p for p in props],'/bin/sh','-c',command,'als-lock',str(runtime)]
     try:
-        checked(args,timeout=630)
+        run_operation('Geração do package-lock.json',args,timeout=630)
         path=Path('/var/lib/private')/token/'package-lock.json'
         with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
             st=os.fstat(f.fileno())
@@ -145,12 +201,17 @@ def generate_lock(manifest, runtime, work):
         if len(data)>LOCK_LIMIT or json.loads(data).get('lockfileVersion')!=3: raise hosting.HostingError('Lockfile gerado incompatível.')
         return data
     finally:
-        subprocess.run(['/usr/bin/systemctl','stop',token+'.service'],capture_output=True,timeout=20)
-        # The generated state directory is private and named solely by this invocation.
-        path=Path('/var/lib/private')/token
-        if path.is_dir() and not path.is_symlink(): shutil.rmtree(path)
-        link=Path('/var/lib')/token
-        if link.is_symlink() and link.resolve()==path: link.unlink()
+        stopped=False
+        try:
+            stopped=subprocess.run(['/usr/bin/systemctl','stop',token+'.service'],capture_output=True,timeout=20).returncode==0
+        except (OSError,subprocess.SubprocessError):
+            pass  # Do not mask the original npm/systemd failure.
+        # Never remove a potentially active service's state directory.
+        if stopped:
+            path=Path('/var/lib/private')/token
+            if path.is_dir() and not path.is_symlink(): shutil.rmtree(path)
+            link=Path('/var/lib')/token
+            if link.is_symlink() and link.resolve()==path: link.unlink()
 
 
 def add_lock(original, output, entry, lock):
@@ -277,9 +338,11 @@ def deploy(helper, args):
             if token or not tls: raise hosting.HostingError('Estado HTTPS alterado; implantação cancelada.')
             if saved_plan and hosting.candidate_status(target)!=saved_plan: raise hosting.HostingError('O candidato mudou durante a preparação; repita a operação.')
             progress('2/6 Preparando runtime e lockfile...')
+            progress('Runtime: verificando Node.js '+str(major))
             runtime=provision_runtime(major)
             bundle=original
             if not profile['lockfiles']:
+                progress('Lockfile: resolvendo dependências no registro npm')
                 lock=generate_lock(manifest,runtime,work)
                 bundle=work/'locked.zip'; digest=add_lock(original,bundle,entry,lock)
                 if args.save_locked:
@@ -295,8 +358,8 @@ def deploy(helper, args):
             if args.external:
                 progress('Preparando rede externa isolada...')
                 if not all(os.access(p,os.X_OK) for p in (network.IP,network.NFT,network.SLIRP)):
-                    checked(['/usr/bin/apt-get','update'],timeout=180)
-                    checked(['/usr/bin/apt-get','install','-y','--no-remove','--no-install-recommends','iproute2','nftables','slirp4netns'],timeout=300)
+                    run_operation('Índice APT para rede isolada',['/usr/bin/apt-get','-o','DPkg::Lock::Timeout=60','update'],timeout=180)
+                    run_operation('Instalação de rede isolada',['/usr/bin/apt-get','-o','DPkg::Lock::Timeout=60','install','-y','--no-remove','--no-install-recommends','iproute2','nftables','slirp4netns'],timeout=300)
                 net=network.profile(target)
                 if net['mode']=='isolated': network.provision(target)
                 elif not net['ready']:

@@ -99,6 +99,7 @@ def worker(name, token):
         match=re.match(r'^([1-6])/6 ',message)
         if match:
             step=int(match[1]); update(step=step,message=STAGES[step-1])
+        elif message.startswith(('Runtime:', 'Lockfile:')): update(message=message)
         elif message.startswith('Preparando rede'): update(message='Preparando conectividade externa isolada')
     cli.progress=report
     update(state='running',message='Validando candidato e recursos')
@@ -108,8 +109,15 @@ def worker(name, token):
     except Exception as error:
         step=data['step']; hint=HINTS[max(0,step-1)] if step else 'Confira o candidato, memória, armazenamento e publicação existente.'
         # Never serialize subprocess argv, output, tracebacks or application secrets.
-        message=str(error)[:260] if isinstance(error,(hosting.HostingError,helper.TaskError)) else 'Uma operação do servidor falhou ('+type(error).__name__+').'
-        update(state='failed',message=message,hint=hint); return 1
+        operation=data.get('message','Operação do servidor')
+        if isinstance(error,subprocess.CalledProcessError):
+            message=f'{operation}: processo terminou com código {error.returncode}. A saída foi protegida.'
+        elif isinstance(error,subprocess.TimeoutExpired):
+            message=f'{operation}: tempo limite excedido.'
+        else:
+            message=str(error)[:400] if isinstance(error,(hosting.HostingError,helper.TaskError)) else f'{operation}: falha interna ({type(error).__name__}).'
+        update_label=operation
+        update(state='failed',message=message,hint=hint,operation=update_label); return 1
     update(state='success',step=6,message='HTTPS local e API do Portal confirmados. Confira também o acesso externo.')
     return 0
 

@@ -1146,7 +1146,7 @@ function hpAutoPaint() {
     $('hosting-correction-content').replaceChildren(node('strong','Implantação no servidor'),node('p',`${state.step||0}/6 · ${state.message}`,'break-text'),node('small','Pode fechar esta janela; a tarefa continua.','muted'))
     $('hosting-correction-action').hidden=true
   } else if(hpAutoCorrection&&!hpAutoAwaitConfirm&&hpToolDialog.open&&['failed','interrupted','success'].includes(state?.state)&&!hpAutoSubmitting) {
-    $('hosting-correction-content').replaceChildren(node('strong',state.state==='success'?'Publicação verificada localmente':'Implantação interrompida'),node('p',state.message,'break-text'),node('p',state.hint||'Confira o endereço externo.','small'))
+    $('hosting-correction-content').replaceChildren(node('strong',state.state==='success'?'Publicação verificada localmente':'Implantação interrompida'),node('p',`${state.step||0}/6 · ${state.operation||'Implantação'}`,'small'),node('p',state.message,'break-text'),node('p',state.hint||'Confira o endereço externo.','small'))
     $('hosting-correction-action').hidden=state.state==='success'; $('hosting-correction-action').textContent='Tentar novamente'
   }
 }
@@ -1160,7 +1160,7 @@ async function hpAutoPoll() {
     if(!valid()||hpAutoSubmitting) return
     if(!(state.state==='empty'&&hpAutoState?.state==='failed'&&!hpAutoState?.id)) hpAutoState=state; if(state.candidate) {hpAutoCandidate=state.candidate; if(hpGuidePreparedFile===hpFile&&hpFile&&state.sha256===hpGuidePreparedHash&&state.candidate.sha256) hpGuidePreparedHash=state.candidate.sha256}
     hpControls(); hpAutoPaint()
-    if(was&&!hpAutoRunning()) { void hpRefresh(); if(hpView==='publish') void hpGuideRefresh() }
+    if(was&&!hpAutoRunning()) { hpFeedback('hosting-upload-result',state.state==='success'?'Publicação verificada localmente':'Código guardado · implantação interrompida',state.state==='success'?'success':'failed',state.message); void hpRefresh(); if(hpView==='publish') void hpGuideRefresh() }
   } catch(error) { if(valid()) { if(!hpAutoRunning()) hpAutoState={state:'unknown',message:error.message,step:0}; else hpAutoState={...hpAutoState,message:'Conexão de acompanhamento interrompida. O executor pode continuar; aguardando reconexão.'}; hpAutoPaint() } }
   if(valid()) hpAutoTimer=setTimeout(hpAutoPoll,hpAutoRunning()?3500:10000)
 }
@@ -1187,7 +1187,7 @@ async function hpAutoStart() {
     const sha256=file?hpGuidePreparedHash:candidate?.sha256
     if(!sha256) throw new Error('Prepare um candidato válido.')
     const state=await api(hpApi(name,'/node-deploy'),'POST',{sha256},{timeoutMs:50000})
-    if(valid()) {hpAutoState=state;hpAutoPaint()}
+    if(valid()) {hpAutoState=state;hpFeedback('hosting-upload-result','Código guardado em área privada','success','Implantação solicitada ao servidor.');hpAutoPaint()}
   } catch(error) { if(valid()) { hpAutoState={state:'failed',step:0,message:error.message}; $('hosting-correction-content').replaceChildren(node('p',error.message,'break-text'));$('hosting-correction-action').hidden=false;$('hosting-correction-action').textContent='Tentar novamente' } }
   finally { if(valid()) { hpAutoSubmitting=false;hpUploading=false;$('hosting-upload-progress').hidden=true;$('hosting-correction-action').disabled=false;hpControls();hpAutoPaint();void hpAutoPoll() } }
 }

@@ -1,3 +1,11 @@
+## 2.1.3 — Diagnóstico e correção do executor de implantação
+
+- Identifica falhas de atualização do índice, download/extração do runtime, geração do lockfile e provisionamento de rede, com mensagens fixas sem segredos.
+- Move o manifesto temporário do npm para fora de PrivateTmp, captura a saída do systemd-run em memória e utiliza ambiente mínimo para npm.
+- Ajusta permissões dos diretórios temporários APT e espera por lock do dpkg.
+- Interface não permanece indicando preparação quando o código já foi guardado; mostra etapa interrompida.
+- Testes de regressão para diagnósticos seguros e isolamento do manifesto. Sem execução real na EC2.
+
 ## 2.1.2 — Publicação direta do Portal
 
 - `.dockerignore` descartado na análise e preparação Node.js; segredos e caminhos inseguros continuam bloqueados.

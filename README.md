@@ -1,3 +1,10 @@
+## 2.1.3 — Correção de falhas no instalador do Portal
+
+- ZIP Portal 0.1.8 validado localmente: Next.js, Node 22, lockfile ausente, nenhum arquivo privado bloqueado.
+- Separação de runtime, lockfile e rede externa no progresso; falhas APT/npm agora retornam etapa, código e diagnóstico seguro, sem saída bruta ou credenciais.
+- Manifesto para geração do lockfile em `/run`, fora do PrivateTmp, executado com DynamicUser e ambiente mínimo; aguarda APT ocupado. A publicação real na EC2 ainda não foi validada.
+- Atualize o painel completo e retome a implantação do candidato existente. Veja [HOSPEDAGEM-2.1.3.md](vps/docs/HOSPEDAGEM-2.1.3.md).
+
 ## 2.1.2 — Implantação automática do AL Sistemas Portal pelo painel
 
 - Botão **Publicar Portal** no fluxo de hospedagem do domínio `alsistemas.iguatama.online`. Confirmação no pop-up existente, preparação privada e execução assíncrona por unidade systemd dedicada, via helper root-owned e ação de formato fixo. Não amplia o sudoers.
