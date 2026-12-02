@@ -40,6 +40,11 @@ server {
         self.assertEqual(current.count('client_max_body_size 32m;'),3)
         self.assertEqual(mod.new_config(current),current)
 
+    def test_migrates_upload_only_hosting_route(self):
+        full = mod.new_config(self.owned)
+        old = full.replace(mod.HOSTING_LOCATION,mod.OLD_HOSTING_LOCATION)
+        self.assertEqual(mod.new_config(old),full)
+
     def test_rejects_unmanaged_or_unknown_configs(self):
         for config in ('# NOT-MANAGED\n' + self.owned, self.owned.replace('64k', '20m'), self.owned.replace(' listen 443 ssl;', ' listen 80;')):
             with self.assertRaises(ValueError):

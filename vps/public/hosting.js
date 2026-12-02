@@ -2,6 +2,8 @@
 const hpForm = $('create')
 let hpZones = [], hpNext = null, hpZoneRequest = 0, hpHintRequest = 0, hpWizard = 0
 let hpName = '', hpStatus = null, hpTimer = null, hpRequest = 0
+let hpInspection = null
+let hpNodeRequest = 0, hpNodeBusy = false
 let hpUploading = false, hpCreating = false, hpView = 'wizard', hpPublishScroll = 0
 let hpPlan = null, hpFile = null, hpRelease = null, hpProject = null, hpBusyDns = false, hpRetrying = false
 const hpDialog = $('project-dialog')
@@ -179,7 +181,14 @@ function hpControls() {
   $('hosting-create-confirm').textContent = hpCreating ? 'Criando…' : 'Criar projeto'
   const submit = $('hosting-upload-submit')
   submit.hidden = hpView !== 'publish' || (!hpFile && !hpUploading)
-  submit.disabled = hpUploading
+  submit.disabled = hpUploading || hpInspection?.publishable === false
+  $('hosting-inspect-zip').hidden = hpView !== 'publish' || !hpFile
+  $('hosting-inspect-zip').disabled = hpUploading
+  $('hosting-node-prepare').hidden = hpView !== 'publish' || !hpFile || !['nextjs','vite','nodejs'].includes(hpInspection?.technology) || hpInspection?.publishable !== false
+  $('hosting-node-prepare').disabled = hpUploading || hpNodeBusy
+  $('hosting-node-candidate').disabled = hpUploading || hpNodeBusy
+  $('hosting-node-check').disabled = hpUploading || hpNodeBusy
+  $('hosting-node-check').textContent = hpNodeBusy ? 'Verificando…' : 'Verificar ambiente'
   submit.textContent = hpUploading ? 'Publicando…' : 'Publicar ZIP'
   $('hosting-selection').hidden = !hpFile
   $('hosting-file').disabled = hpUploading
@@ -214,6 +223,8 @@ hpDialog.addEventListener('close',() => {
   hpZoneRequest++
   hpHintRequest++
   clearTimeout(hpTimer)
+  hpInspection = null
+  hpResetNode()
   hpFile = null
   hpPlan = null
   hpCreating = hpUploading = false
@@ -343,6 +354,8 @@ function openManagedHosting(project) {
   hpName = project.name
   hpProject = project
   hpStatus = null
+  hpInspection = null
+  hpResetNode()
   hpFile = null
   hpRelease = project.release || null
   hpUploading = hpBusyDns = hpRetrying = false
@@ -417,6 +430,8 @@ $('hosting-dns').addEventListener('click',async () => {
 })
 function hpChooseFile(file) {
   if (hpUploading || !file) return
+  hpInspection = null
+  hpResetNode()
   hpFile = null
   $('hosting-upload-progress').hidden = true
   if (!/\.zip$/i.test(file.name) || file.size < 22 || file.size > 32*1024*1024) {
@@ -438,16 +453,61 @@ $('hosting-file').addEventListener('change',event => {
   event.currentTarget.value = ''
 })
 $('hosting-clear-file').addEventListener('click',() => {
+  hpInspection = null
+  hpResetNode()
   hpFile = null
   $('hosting-file-note').textContent = 'Até 32 MiB.'
   hpFeedback('hosting-upload-result')
   hpControls()
   $('hosting-open-upload').focus()
 })
-function hpUpload(name,file,progress,valid) {
+function hpResetNode() {
+  hpNodeRequest++
+  hpNodeBusy = false
+  const candidate = $('hosting-node-candidate-result')
+  candidate.hidden = true
+  candidate.replaceChildren()
+  const target = $('hosting-node-result')
+  target.hidden = true
+  target.replaceChildren()
+}
+async function hpCheckNode() {
+  if (hpNodeBusy || hpUploading || hpView !== 'publish' || !hpDialog.open) return
+  const request = ++hpNodeRequest, session = hpWizard, name = hpName
+  const valid = () => request === hpNodeRequest && session === hpWizard && hpDialog.open
+  const target = $('hosting-node-result')
+  hpNodeBusy = true
+  hpControls()
+  target.hidden = false
+  target.replaceChildren(node('p','Consultando versões e recursos…','small muted'))
+  try {
+    const requirement = hpInspection?.node
+    const result = await api(hpApi(name,'/node-environment') + (requirement ? '?node='+encodeURIComponent(requirement) : ''),'GET',undefined,{timeoutMs:10000})
+    if (!valid()) return
+    const version = item => item?.version || (item?.state === 'missing' ? 'Não instalado' : 'Indisponível')
+    const size = value => Number.isFinite(value) ? projectReadableSize(value*1024*1024) : 'Não identificado'
+    const label = ({compatible:'Compatível',incompatible:'Incompatível',unknown:'Não confirmado',unspecified:'Sem exigência informada'})[result.compatibility]
+    target.replaceChildren()
+    const rows = node('dl','','hosting-review-data')
+    for (const [key,value] of [['Node.js',version(result.node)],['npm',version(result.npm)],['Node solicitado',result.requirement || 'Analise um ZIP para comparar'],['Compatibilidade',label || 'Não confirmada'],['RAM disponível',size(result.memory.availableMiB)+' / '+size(result.memory.totalMiB)],['Swap livre',size(result.memory.swapFreeMiB)+' / '+size(result.memory.swapTotalMiB)],['Disco livre dos projetos',size(result.storage.freeMiB)],['CPU / arquitetura',result.cpus+' · '+result.architecture]]) rows.append(hpReviewRow(key,value))
+    target.append(rows)
+    const summary = node('div','','hosting-feedback')
+    summary.dataset.state = result.state === 'preflight-ok' ? 'success' : 'failed'
+    summary.append(node('strong',result.state === 'preflight-ok' ? 'Verificações iniciais concluídas' : 'Atenção antes da compilação'))
+    for (const reason of result.reasons || []) summary.append(node('small',reason,'break-text'))
+    summary.append(node('small','Referência: '+size(result.guidance.availableMemoryMiB)+' de RAM disponível e '+size(result.guidance.freeDiskMiB)+' de disco. Não garante compilação ou autorização de deploy.'))
+    target.append(summary,node('small','Consulta: '+new Date(result.checkedAt).toLocaleString('pt-BR'),'muted'))
+  } catch (error) {
+    if (valid()) target.replaceChildren(node('p',error.message,'small break-text'))
+  } finally {
+    if (valid()) { hpNodeBusy = false; hpControls() }
+  }
+}
+$('hosting-node-check').addEventListener('click',hpCheckNode)
+function hpUpload(name,file,progress,valid,inspect = false, prepare = false) {
   return new Promise((resolve,reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST',hpApi(name,'/upload'))
+    xhr.open('POST',hpApi(name,prepare ? '/node-prepare' : inspect ? '/inspect' : '/upload'))
     xhr.timeout = 125000
     xhr.setRequestHeader('Content-Type','application/zip')
     xhr.setRequestHeader('X-CSRF-Token',csrf)
@@ -458,21 +518,81 @@ function hpUpload(name,file,progress,valid) {
     xhr.upload.onload = () => {
       if (!valid()) return
       progress.removeAttribute('value')
-      hpFeedback('hosting-upload-result','Validando e publicando na VPS…','working')
+      hpFeedback('hosting-upload-result',prepare ? 'Preparando código em área privada…' : inspect ? 'Analisando estrutura do ZIP…' : 'Validando e publicando na VPS…','working')
     }
     xhr.onerror = () => reject(new Error('Conexão interrompida. Confira o status antes de reenviar.'))
     xhr.ontimeout = () => reject(new Error('O envio excedeu o tempo limite. Confira o status antes de reenviar.'))
     xhr.onload = () => {
       let response = {}
       try { response = JSON.parse(xhr.responseText) } catch { /* erro HTTP fora do painel */ }
-      if (xhr.status >= 200 && xhr.status < 300 && response.ok && Number.isInteger(response.files)) resolve(response)
+      if (xhr.status >= 200 && xhr.status < 300 && response.ok && (prepare ? ['blocked','prepared'].includes(response.state) : inspect ? typeof response.publishable === 'boolean' : Number.isInteger(response.files))) resolve(response)
       else reject(new Error(response.error || 'Upload não concluído (HTTP ' + xhr.status + ').'))
     }
     xhr.send(file)
   })
 }
-$('hosting-upload-submit').addEventListener('click',async () => {
+$('hosting-inspect-zip').addEventListener('click',async () => {
   if (hpUploading || !hpFile || hpView !== 'publish' || !hpDialog.open) return
+  const session = hpWizard, file = hpFile, name = hpName
+  const valid = () => session === hpWizard && hpDialog.open && hpView === 'publish'
+  const progress = $('hosting-upload-progress')
+  hpUploading = true
+  hpInspection = null
+  hpResetNode()
+  hpControls()
+  progress.value = 0
+  progress.hidden = false
+  hpFeedback('hosting-upload-result','Enviando ZIP para análise…','working')
+  try {
+    const result = await hpUpload(name,file,progress,valid,true)
+    if (!valid()) return
+    hpInspection = result
+    const label = ({nextjs:'Next.js',vite:'Vite',nodejs:'Node.js',static:'HTML estático',php:'PHP',unknown:'Formato incompatível'})[result.technology] || 'ZIP'
+    const details = [result.node ? 'Node solicitado: ' + result.node + '.' : '', result.wrapped ? 'Pasta envolvente reconhecida.' : '', result.lockfiles?.length ? 'Lockfile: ' + result.lockfiles.join(', ') + '.' : '', ...(result.warnings || []), result.publishable ? hpFileCount(result.files) + '. Pronto para publicar.' : 'Nenhum arquivo do site foi alterado.'].filter(Boolean).join(' ')
+    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : 'Publicação indisponível'),result.publishable ? 'success' : 'failed',details)
+  } catch (error) {
+    if (valid()) hpFeedback('hosting-upload-result','Não foi possível analisar','failed',error.message)
+  } finally {
+    if (valid()) { progress.hidden = true; hpUploading = false; hpControls() }
+  }
+})
+
+function hpPaintCandidate(result) {
+  const target = $('hosting-node-candidate-result')
+  target.hidden = false
+  if (result.state === 'empty') { target.replaceChildren(node('p','Nenhum candidato Node.js preparado.','small muted')); return }
+  const details = node('div','','hosting-feedback')
+  details.dataset.state = result.state === 'prepared' ? 'success' : 'failed'
+  details.append(node('strong',result.state === 'prepared' ? 'Código preparado (sem instalação)' : 'Código guardado · pendências'))
+  details.append(node('small','Node: '+(result.runtimeMajor || result.node || 'Não definido')+' · '+result.files+' arquivos · '+result.skipped+' ignorados.','break-text'))
+  for (const reason of result.blockers || []) details.append(node('small',reason,'break-text'))
+  details.append(node('small','Nenhuma dependência instalada. Site público preservado.','break-text'))
+  target.replaceChildren(details)
+}
+$('hosting-node-prepare').addEventListener('click',async()=>{
+  if (hpUploading || hpNodeBusy || !hpFile || hpView !== 'publish' || !hpDialog.open || hpInspection?.publishable !== false || !['nextjs','vite','nodejs'].includes(hpInspection?.technology)) return
+  const session=hpWizard, name=hpName, file=hpFile, progress=$('hosting-upload-progress')
+  const valid=()=>session===hpWizard && hpDialog.open && hpView==='publish'
+  hpUploading=true; hpControls(); progress.value=0; progress.hidden=false
+  hpFeedback('hosting-upload-result','Enviando candidato Node.js…','working')
+  try {
+    const result=await hpUpload(name,file,progress,valid,false,true)
+    if (valid()) { hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada','success','A publicação atual não foi alterada.') }
+  } catch(error) { if(valid()) hpFeedback('hosting-upload-result','Não foi possível preparar','failed',error.message) }
+  finally { if(valid()) { progress.hidden=true; hpUploading=false; hpControls() } }
+})
+$('hosting-node-candidate').addEventListener('click',async()=>{
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open
+  hpNodeBusy=true; hpControls()
+  try { const result=await api(hpApi(name,'/node-prepare'),'GET',undefined,{timeoutMs:50000}); if(valid()) hpPaintCandidate(result) }
+  catch(error) { if(valid()) { const target=$('hosting-node-candidate-result'); target.hidden=false; target.replaceChildren(node('p',error.message,'small break-text')) } }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+})
+
+$('hosting-upload-submit').addEventListener('click',async () => {
+  if (hpUploading || !hpFile || hpInspection?.publishable === false || hpView !== 'publish' || !hpDialog.open) return
   const session = hpWizard
   const name = hpName
   const file = hpFile
@@ -490,6 +610,8 @@ $('hosting-upload-submit').addEventListener('click',async () => {
     void loadProjectCatalog({force:true})
     if (!valid()) return
     hpRelease = {files:result.files,publishedAt:result.publishedAt || new Date().toISOString()}
+    hpInspection = null
+    hpResetNode()
     hpFile = null
     $('hosting-file-note').textContent = 'Até 32 MiB. A versão anterior é guardada a cada publicação.'
     hpFeedback('hosting-upload-result','Publicação concluída','success',hpFileCount(result.files) + '.')

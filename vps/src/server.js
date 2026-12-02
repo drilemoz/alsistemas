@@ -27,8 +27,9 @@ import { listDomains, getDomain, changeDomainSettings, changeDnsLocked, changePo
 import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { createTlsInventory } from './tls_inventory.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
+import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 
-const VERSION = '2.0.82'
+const VERSION = '2.0.85'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -221,12 +222,13 @@ const snapshotMessages={
 export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosticOptions,
   hostingCatalog = () => projects(undefined,{withDomains:false}), retryDelay,
   hostStatus = hostRebootStatus, hostMonitor = hostOverview, siteHealth = hostSites, releaseLookup = checkRelease, projectReleaseLookup = lookupProjectRelease,
-  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory, tlsInventory = createTlsInventory() } = {}) {
+  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory, tlsInventory = createTlsInventory(), nodeEnvironmentReader = nodeEnvironment } = {}) {
   const releaseCache = createReleaseCache({load:releaseLookup})
   const readHost = createReadCache(() => hostMonitor({transfers:0}), 3000)
   const readSites = createReadCache(siteHealth, 10000)
   const readTlsInventory = createReadCache(tlsInventory.list, 10000)
   const readTimers = createReadCache(timersReader, 5000)
+  const readNodeEnvironment = createReadCache(nodeEnvironmentReader, 10000)
   let rebootRequesting = false, activeTransfers = 0, activeTasks = 0
   const executeTask = taskRunner
   taskRunner = async task => {
@@ -387,7 +389,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         } finally {activeTasks--}
       }
       if (req.method==='POST' && (path==='/api/updates/upload' || path==='/api/projects/iguatamaonline/update/upload' ||
-          /^\/api\/projects\/[a-z][a-z0-9-]{1,39}\/hosting\/upload$/.test(path))) {
+          /^\/api\/projects\/[a-z][a-z0-9-]{1,39}\/hosting\/(?:upload|inspect|node-prepare)$/.test(path))) {
         if (activeTransfers >= 2) return fail(res,429,'Limite de uploads simultâneos atingido. Aguarde os envios em andamento.')
         activeTransfers++
         transferTracked = true
@@ -890,11 +892,18 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         const plan = validateHosting(await body(req),panelHost)
         return json(res,201,await hosting.create(plan,ip))
       }
-      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload))?$/.exec(path)
+      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload|inspect|node-environment|node-prepare))?$/.exec(path)
       if (managedHostingRoute) {
         const [,name,operation] = managedHostingRoute
         if (name.includes('--') || !hosting.eligible(name)) return fail(res,404,'Projeto não disponível para publicação.')
         if (!operation && req.method === 'GET') return json(res,200,hosting.status(name))
+        if (operation === 'node-environment' && req.method === 'GET') {
+          if (!limit(ip,'hosting-node-environment',30)) return fail(res,429,'Muitas consultas do ambiente Node.js.')
+          const params = new URL(req.url,'http://localhost').searchParams
+          const requirement = params.get('node')
+          if ([...params.keys()].some(key=>key!=='node') || params.getAll('node').length>1 || (requirement !== null && !/^[0-9xXv.*<>=~^| -]{1,80}$/.test(requirement))) return fail(res,400,'Versão Node.js inválida.')
+          return json(res,200,environmentAssessment(await readNodeEnvironment(),requirement))
+        }
         if (operation === 'dns' && req.method === 'GET') {
           if (!limit(ip,'hosting-dns',20)) return fail(res,429,'Muitas consultas DNS.')
           return json(res,200,await hosting.test(name))
@@ -904,16 +913,21 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           if (Object.keys(await body(req)).length) return fail(res,400,'Parâmetros inválidos.')
           return json(res,202,hosting.retry(name))
         }
-        if (operation === 'upload' && req.method === 'POST') {
+        if (operation === 'node-prepare' && req.method === 'GET') {
+          if (!limit(ip,'hosting-node-candidate',30)) return fail(res,429,'Muitas consultas do projeto Node.js.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Consulta inválida.')
+          try { return json(res,200,await taskRunner({action:'node_candidate_status',name})) } catch(error) { return fail(res,error.status || 422,error.message) }
+        }
+        if (['upload','inspect','node-prepare'].includes(operation) && req.method === 'POST') {
           if (!limit(ip,'hosting-upload',12)) return fail(res,429,'Muitos envios de ZIP.')
           let saved
           try {
             saved = await uploadZip(req,undefined,22)
-            const result = await taskRunner({action:'publish_project_zip',name,upload:saved.name,sha256:saved.sha256})
-            audit('project_files_published',{name,ip,success:true})
+            const result = await taskRunner({action:operation === 'inspect' ? 'inspect_project_zip' : operation === 'node-prepare' ? 'prepare_node_zip' : 'publish_project_zip',name,upload:saved.name,sha256:saved.sha256})
+            audit(operation === 'inspect' ? 'project_zip_inspected' : operation === 'node-prepare' ? 'node_candidate_prepared' : 'project_files_published',{name,ip,success:true})
             return json(res,200,result)
           } catch (error) {
-            audit('project_files_published',{name,ip,success:false})
+            audit(operation === 'inspect' ? 'project_zip_inspected' : operation === 'node-prepare' ? 'node_candidate_prepared' : 'project_files_published',{name,ip,success:false})
             return fail(res,error.status || 422,error.message)
           } finally { if (saved) fs.rmSync(dataPath(saved.name),{force:true}) }
         }

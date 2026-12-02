@@ -26,7 +26,7 @@ from update_intake import deployment_lock
 from other_project_permissions import ProfileError, handle_permissions, configure_profile
 from project_explorer import browse_project, update_mode
 from domain_redirects import RedirectError, execute_redirect
-from managed_hosting import HostingError, deploy, read_hosting
+from managed_hosting import HostingError, deploy, read_hosting, candidate_status
 from package_policy import ALLOWED as APPROVED_PACKAGES, package_status, package_gate, read_job, write_job
 from host_reboot import RebootError, schedule as schedule_host_reboot
 from project_diagnostics import collect as collect_diagnostics, repair_timer, repair_project, GROUPS, database_inventory
@@ -690,12 +690,17 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
         return upload_limits(task, root, available, enabled, runner, atomic_config)
     if action == 'create_project':
         return create_project(task, root, available, enabled, runner)
-    if action == 'publish_project_zip':
+    if action == 'node_candidate_status':
+        if set(task) != {'action','name'}: raise TaskError('Consulta inválida.')
         name = valid_name(task.get('name'))
         ensure_safe_root(root)
-        if (PROJECT_BACKUPS / name / 'permissions-original.json').exists():
+        return candidate_status(root / name)
+    if action in ('publish_project_zip','inspect_project_zip','prepare_node_zip'):
+        name = valid_name(task.get('name'))
+        ensure_safe_root(root)
+        if action in ('publish_project_zip','prepare_node_zip') and (PROJECT_BACKUPS / name / 'permissions-original.json').exists():
             raise TaskError('Restaure a escrita temporária antes de publicar um ZIP.')
-        return deploy(task,root / name,DATA)
+        return deploy(task,root / name,DATA,inspect_only=action == 'inspect_project_zip',prepare_only=action == 'prepare_node_zip')
     if action == 'set_site_state':
         return set_site_state(task, root, available, enabled, runner)
     if action == 'validate_nginx':

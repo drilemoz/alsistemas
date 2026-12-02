@@ -9,7 +9,8 @@ import tempfile
 
 ANCHOR = " client_max_body_size 64k;\n location / {"
 ENDPOINTS = ("/api/updates/upload", "/api/projects/iguatamaonline/update/upload")
-HOSTING_PATTERN = r"/api/projects/[a-z][a-z0-9-]+/hosting/upload$"
+OLD_HOSTING_LOCATION = "location ~ ^/api/projects/[a-z][a-z0-9-]+/hosting/upload$ {"
+HOSTING_PATTERN = r"/api/projects/[a-z][a-z0-9-]+/hosting/(upload|inspect|node-prepare)$"
 HOSTING_LOCATION = "location ~ ^" + HOSTING_PATTERN + " {"
 
 
@@ -19,6 +20,10 @@ def new_config(original):
     if ' listen 443 ssl;' not in original or 'proxy_pass http://127.0.0.1:8181;' not in original:
         raise ValueError('Vhost HTTPS desconhecido')
     existing = [e for e in ENDPOINTS if f'location = {e} {{' in original]
+    if len(existing) == len(ENDPOINTS) and original.count(OLD_HOSTING_LOCATION) == 1 and HOSTING_LOCATION not in original:
+        return original.replace(OLD_HOSTING_LOCATION,HOSTING_LOCATION,1)
+    if OLD_HOSTING_LOCATION in original:
+        raise ValueError('Vhost parcialmente alterado; revisão manual necessária')
     if len(existing) == len(ENDPOINTS) and HOSTING_LOCATION in original:
         return original
     if len(existing) not in (0,len(ENDPOINTS)) or HOSTING_LOCATION in original:

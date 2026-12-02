@@ -305,13 +305,24 @@
     <div class="hosting-upload-controls">
       <input type="file" id="hosting-file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
       <button type="button" id="hosting-open-upload" class="outline hosting-file-picker"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"></use></svg><span>Adicionar ZIP</span></button>
+      <button type="button" class="outline" id="hosting-inspect-zip" hidden>Analisar ZIP</button>
       <p class="small muted" id="hosting-file-note">Até 32 MiB.</p>
     </div>
+  </section>
+  <section class="hosting-files" aria-labelledby="hosting-node-title">
+    <div class="context-heading"><h3 id="hosting-node-title">Ambiente Node.js</h3><span class="small muted">Preparação</span></div>
+    <p class="small muted">Confira versões, memória e armazenamento antes de preparar um projeto Node.js.</p>
+    <button type="button" class="outline" id="hosting-node-check">Verificar ambiente</button>
+    <div id="hosting-node-result" role="status" hidden></div>
+    <button type="button" class="outline" id="hosting-node-prepare" hidden>Preparar código Node.js</button>
+    <button type="button" class="outline" id="hosting-node-candidate">Consultar preparação</button>
+    <div id="hosting-node-candidate-result" role="status" hidden></div>
+    <p class="small muted">A publicação Node.js ainda está em desenvolvimento. A preparação guarda um candidato privado, sem instalar dependências nem alterar o site.</p>
   </section>
   <button type="button" class="outline hosting-domain-link" id="hosting-domain-open" aria-controls="hosting-domain-details" hidden><span>DNS e HTTPS</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
 </section>
 <section id="hosting-zip-help" hidden>
-  <div class="context-help-copy"><p>Inclua <code>index.html</code> ou, em um projeto PHP, <code>index.php</code>. O arquivo de entrada deve ficar na raiz do ZIP ou dentro de <code>public/</code>.</p><p>Compacte os arquivos do site sem uma pasta extra envolvendo todo o conteúdo. Limite de 32 MiB por envio.</p></div>
+  <div class="context-help-copy"><p>Inclua <code>index.html</code> ou, em um projeto PHP, <code>index.php</code>. O arquivo de entrada deve ficar na raiz do ZIP ou dentro de <code>public/</code>.</p><p>Compacte os arquivos publicados sem pasta extra. Use Analisar ZIP para reconhecer código-fonte Node.js, Next.js e Vite e verificar pendências, sem publicar. O suporte à execução Node.js ainda não está disponível. Limite de 32 MiB por envio.</p></div>
 </section>
 <section class="hosting-domain-body" id="hosting-domain-details" aria-labelledby="project-title" hidden>
       <div id="hosting-domain-feedback-slot"></div>

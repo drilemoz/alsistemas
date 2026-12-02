@@ -73,6 +73,175 @@ def archive_entries(archive, site_type):
         if any(seen.get('/'.join(elements[:depth])) is False for depth in range(1,len(elements))):
             raise HostingError('ZIP contém conflito entre arquivo e pasta.')
 
+def source_profile(archive):
+    """Inspect names and bounded manifest only; never extract or execute source."""
+    infos = archive.infolist()
+    if not infos or len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_EXPANDED:
+        raise HostingError('ZIP vazio ou acima do limite expandido de 96 MiB e 3.000 itens.')
+    paths = {}
+    folded = {}
+    for info in infos:
+        raw = info.orig_filename
+        parts = tuple(raw.removesuffix('/').split('/'))
+        mode = (info.external_attr >> 16) & 0xffff
+        if (len(raw) > 300 or len(parts) > 18 or any(not re.fullmatch(r'[A-Za-z0-9_.@ -]{1,120}', part, re.ASCII) or part in ('.','..') or part.endswith((' ', '.')) for part in parts)
+            or stat.S_IFMT(mode) not in (0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG)
+            or info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED)):
+            raise HostingError('ZIP contém entrada insegura: caminho inválido, link, criptografia ou formato não permitido.')
+        key = tuple(part.casefold() for part in parts)
+        if key in folded: raise HostingError('ZIP contém caminhos duplicados.')
+        folded[key] = info.is_dir()
+        paths[parts] = info
+    for key in folded:
+        if any(folded.get(key[:i]) is False for i in range(1,len(key))):
+            raise HostingError('ZIP contém conflito entre arquivo e pasta.')
+    files = {parts: info for parts,info in paths.items() if not info.is_dir()}
+    if not files: raise HostingError('ZIP não contém arquivos.')
+    wrapper = ()
+    if all(len(parts)>1 and parts[0] == next(iter(files))[0] for parts in files):
+        wrapper = (next(iter(files))[0],)
+    # Root manifest wins; accept exactly one common enclosing folder.
+    manifest_path = ('package.json',) if ('package.json',) in files else wrapper + ('package.json',)
+    if manifest_path not in files:
+        return None
+    manifest = files[manifest_path]
+    if manifest.file_size > 65536: raise HostingError('package.json acima do limite de análise de 64 KiB.')
+    try:
+        with archive.open(manifest) as stream:
+            package = json.loads(stream.read(65537))
+    except (ValueError, UnicodeError, RecursionError) as error:
+        raise HostingError('package.json inválido.') from error
+    if not isinstance(package,dict): raise HostingError('package.json inválido.')
+    deps = set()
+    for field in ('dependencies','devDependencies'):
+        if isinstance(package.get(field),dict): deps.update(package[field])
+    scripts = package.get('scripts')
+    scripts = scripts if isinstance(scripts,dict) else {}
+    prefix = manifest_path[:-1]
+    has = lambda name: prefix + (name,) in files
+    technology = 'nextjs' if 'next' in deps else 'vite' if 'vite' in deps else 'nodejs'
+    locks = [name for name in ('package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','yarn.lock') if has(name)]
+    warnings = ['Hospedagem com compilação e execução Node.js ainda não habilitada. Nenhum código foi executado.']
+    if not locks: warnings.append('Falta lockfile de dependências; gere e inclua package-lock.json para instalação reproduzível com npm ci.')
+    if not isinstance(scripts.get('build'),str): warnings.append('Script build não declarado no package.json.')
+    if not isinstance(scripts.get('start'),str) and technology != 'vite': warnings.append('Script start não declarado no package.json.')
+    if any(any(part.startswith('.') or SECRET.search(part) for part in parts[len(prefix):]) for parts in files):
+        warnings.append('Há arquivos ocultos ou de configuração; não devem ser enviados ao webroot público.')
+    engines = package.get('engines')
+    node = engines.get('node') if isinstance(engines,dict) else None
+    node = node if isinstance(node,str) and re.fullmatch(r'[0-9xXv.*<>=~^| -]{1,80}',node) else None
+    return {'technology':technology,'node':node,'lockfiles':locks,'wrapped':bool(prefix),'warnings':warnings}
+
+
+# Preparation is deliberately offline: never run npm or project code in the privileged helper.
+# Only one candidate per project, owned by root and outside the published webroot.
+NODE_CANDIDATE = '.als-node-candidate'
+
+def candidate_status(target, uid=0):
+    read_hosting(target,uid)
+    folder = target / NODE_CANDIDATE
+    if not folder.exists() and not folder.is_symlink():
+        return {'ok':True,'state':'empty'}
+    trusted_folder(folder,uid)
+    if folder.stat().st_mode & 0o077:
+        raise HostingError('Área privada do Node.js não confiável.')
+    with os.fdopen(os.open(folder/'plan.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_mode & 0o077 or st.st_size > 8192:
+            raise HostingError('Plano Node.js não confiável.')
+        return json.load(stream)
+
+def node_candidate(archive, target, temp, uid, sha256):
+    profile = source_profile(archive)
+    if not profile:
+        raise HostingError('Selecione um projeto Node.js com package.json.')
+    files = [i for i in archive.infolist() if not i.is_dir()]
+    prefix = 1 if profile['wrapped'] else 0
+    stage = temp / 'candidate'
+    stage.mkdir(mode=0o700)
+    source = stage / 'source'
+    source.mkdir(mode=0o700)
+    skipped = count = 0
+    for item in files:
+        parts = item.orig_filename.split('/')[prefix:]
+        lower = [x.casefold() for x in parts]
+        # CI metadata and generated dependencies are not part of the build candidate.
+        if any(x in ('.github','.git','.next','node_modules','.vercel','.cache','coverage') for x in lower) or lower[-1] in ('.gitignore','.env.example','.env.sample'):
+            skipped += 1
+            continue
+        # Never stage credentials or package-manager configuration supplied by a ZIP.
+        if any(x.startswith('.') or SECRET.search(x) for x in parts):
+            raise HostingError('Remova arquivos ocultos, credenciais e configuração privada do pacote Node.js.')
+        dest = source.joinpath(*parts)
+        dest.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        with archive.open(item) as stream, dest.open('xb') as out:
+            shutil.copyfileobj(stream,out,131072)
+        dest.chmod(0o600)
+        count += 1
+    if archive.testzip() is not None:
+        raise HostingError('ZIP inválido ou arquivo interno corrompido.')
+    blockers = []
+    major = None
+    if profile['node'] and re.fullmatch(r'(22|24)(?:\.[xX*])?',profile['node']):
+        major = int(profile['node'][:2])
+    else:
+        blockers.append('Exigência Node.js sem versão principal suportada explicitamente (22.x ou 24.x).')
+    lock = source/'package-lock.json'
+    if not lock.is_file() or profile['lockfiles'] != ['package-lock.json']:
+        blockers.append('Inclua somente package-lock.json, gerado e revisado na origem, para usar npm ci.')
+    else:
+        try:
+            if lock.stat().st_size > 8*1024*1024: raise ValueError()
+            manifest = json.loads((source/'package.json').read_text(encoding='utf-8'))
+            parsed = json.loads(lock.read_text(encoding='utf-8'))
+            packages = parsed.get('packages')
+            if parsed.get('lockfileVersion') not in (2,3) or not isinstance(packages,dict) or not isinstance(packages.get(''),dict): raise ValueError()
+            for field in ('dependencies','devDependencies','optionalDependencies'):
+                if (manifest.get(field) or {}) != (packages[''].get(field) or {}): raise ValueError()
+            for key,entry in packages.items():
+                if not key: continue
+                if not isinstance(entry,dict) or entry.get('link') or not key.startswith('node_modules/') or any(part in ('','.','..') for part in key.split('/')):
+                    raise ValueError()
+                if not re.fullmatch(r'https://registry\.npmjs\.org/[^\s?#]+',entry.get('resolved','')) or not re.fullmatch(r'sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}',entry.get('integrity','')):
+                    raise ValueError()
+        except (ValueError,TypeError,AttributeError,UnicodeError,RecursionError):
+            blockers.append('Lockfile incompatível com a política inicial: dependências npm registradas, integridade e manifesto coerentes.')
+    if any('Script build' in w or 'Script start' in w for w in profile['warnings']):
+        blockers.append('Confira os scripts build/start exigidos pela tecnologia.')
+    result = {'ok':True,'state':'blocked' if blockers else 'prepared','technology':profile['technology'],
+              'node':profile['node'],'runtimeMajor':major,'lockfiles':profile['lockfiles'],
+              'files':count,'skipped':skipped,'sha256':sha256,'blockers':blockers,
+              'installSupported':False,'dependencyPolicy':'npm ci --ignore-scripts','preparedAt':datetime.now(timezone.utc).isoformat()}
+    plan = stage/'plan.json'
+    plan.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')
+    plan.chmod(0o600)
+    dest = target/NODE_CANDIDATE
+    if dest.exists() or dest.is_symlink():
+        candidate_status(target,uid)
+        swap_directories(dest,stage)
+    else:
+        os.rename(stage,dest)
+    return result
+
+
+def inspect_archive(archive, site_type):
+    profile = source_profile(archive)
+    if archive.testzip() is not None:
+        raise HostingError('ZIP inválido ou arquivo interno corrompido.')
+    if profile:
+        # Static exports can contain a manifest; preserve existing allowed publication.
+        try:
+            entries = list(archive_entries(archive,site_type))
+        except HostingError:
+            return {'ok':True,'publishable':False,**profile}
+        return {'ok':True,'publishable':True,'technology':site_type,'files':sum(not i.is_dir() for i,_ in entries),'warnings':[]}
+    try:
+        entries = list(archive_entries(archive,site_type))
+    except HostingError as error:
+        return {'ok':True,'publishable':False,'technology':'unknown','warnings':[str(error)]}
+    return {'ok':True,'publishable':True,'technology':site_type,'files':sum(not i.is_dir() for i,_ in entries),'warnings':[]}
+
+
 def swap_directories(first, second):
     libc = ctypes.CDLL(None, use_errno=True)
     swap = libc.renameat2
@@ -93,7 +262,7 @@ def write_release_status(target, value):
     finally:
         if os.path.exists(temp): os.unlink(temp)
 
-def deploy(task,target,data,uid=0,upload_uid=None):
+def deploy(task,target,data,uid=0,upload_uid=None,inspect_only=False,prepare_only=False):
     if set(task) != {'action','name','upload','sha256'}:
         raise HostingError('Dados do upload inválidos.')
     if not isinstance(task['upload'],str) or not re.fullmatch(r'upload-[0-9a-f]{24}\.zip',task['upload']) or not isinstance(task['sha256'],str) or not re.fullmatch('[a-f0-9]{64}',task['sha256']):
@@ -125,7 +294,18 @@ def deploy(task,target,data,uid=0,upload_uid=None):
             if h.hexdigest() != task['sha256']: raise HostingError('Verificação SHA-256 do upload falhou.')
         try:
             with zipfile.ZipFile(bundle) as archive:
-                files = list(archive_entries(archive,info['type']))
+                if inspect_only:
+                    return inspect_archive(archive,info['type'])
+                if prepare_only:
+                    return node_candidate(archive,target,temp,uid,task['sha256'])
+                try:
+                    files = list(archive_entries(archive,info['type']))
+                except HostingError:
+                    profile = source_profile(archive)
+                    if profile:
+                        label = {'nextjs':'Next.js','vite':'Vite','nodejs':'Node.js'}[profile['technology']]
+                        raise HostingError(f'Projeto {label} detectado. A publicação atual aceita HTML/PHP, não código-fonte Node.js. Use Analisar ZIP para ver as pendências.')
+                    raise
                 for item,parts in files:
                     path = staged.joinpath(*parts)
                     folder = path if item.is_dir() else path.parent

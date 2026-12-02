@@ -20,3 +20,11 @@ test('upload tem seletor controlado e botão real para abrir o resultado', () =>
   assert.match(ui,/tls\?\.state === 'active' \? 'https:\/\/' : 'http:\/\/'/)
   assert.match(ui,/url\.searchParams\.set\('v',String\(version\)\)/)
 })
+
+test('diagnóstico Node.js integra a janela de hospedagem e invalida resultados antigos',()=>{
+  assert.match(panel,/id="hosting-node-check"/); assert.match(panel,/id="hosting-node-result"/); assert.match(ui,/hpNodeRequest\+\+/); assert.match(ui,/hpApi\(name,'\/node-environment'\)/); assert.match(ui,/hpInspection\?\.node/)
+})
+
+test('preparação Node.js permanece separada da publicação',()=>{
+  assert.match(panel,/id="hosting-node-prepare"/); assert.match(panel,/id="hosting-node-candidate"/); assert.match(ui,/prepare \? '\/node-prepare'/); assert.match(ui,/Código guardado em área privada/);
+})

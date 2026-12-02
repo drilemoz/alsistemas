@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AL Sistemas VPS 2.0.82: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
+# AL Sistemas VPS 2.0.85: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 umask 027
@@ -531,7 +531,7 @@ server {
    proxy_set_header X-Forwarded-Proto https;
    proxy_read_timeout 120s;
  }
- location ~ ^/api/projects/[a-z][a-z0-9-]+/hosting/upload$ {
+ location ~ ^/api/projects/[a-z][a-z0-9-]+/hosting/(upload|inspect|node-prepare)$ {
    client_max_body_size 32m;
    proxy_pass http://127.0.0.1:8181;
    proxy_set_header Host \$host;

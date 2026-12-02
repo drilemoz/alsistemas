@@ -1164,3 +1164,9 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .explorer-properties dt{color:var(--muted)}
 .explorer-properties dd{margin:0;overflow-wrap:anywhere;text-align:right}
 .explorer-entry-action{min-height:44px;min-width:44px}
+
+#hosting-inspect-zip{width:100%;margin-top:.5rem;min-height:40px}
+
+#hosting-node-check{width:100%;min-height:40px;margin:.15rem 0 .5rem}
+#hosting-node-result{margin:.35rem 0 .65rem}
+#hosting-node-result .hosting-review-data{margin:.35rem 0}

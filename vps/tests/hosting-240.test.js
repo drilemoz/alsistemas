@@ -72,6 +72,17 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
   const taskRunner=async task=>{
     actions.push(task)
     if(task.action==='create_project') projects.push({name:task.name,hostingDomain:task.domain,enabled:true,capabilities:{hosting:true}})
+    if(task.action==='inspect_project_zip'){
+      const payload=fs.readFileSync(path.join(dir,task.upload))
+      assert.equal(createHash('sha256').update(payload).digest('hex'),task.sha256)
+      return {ok:true,publishable:false,technology:'nextjs',warnings:[]}
+    }
+    if(task.action==='node_candidate_status') return {ok:true,state:'empty'}
+    if(task.action==='prepare_node_zip'){
+      const payload=fs.readFileSync(path.join(dir,task.upload))
+      assert.equal(createHash('sha256').update(payload).digest('hex'),task.sha256)
+      return {ok:true,state:'blocked',runtimeMajor:22,installSupported:false}
+    }
     if(task.action==='publish_project_zip'){
       const payload=fs.readFileSync(path.join(dir,task.upload))
       assert.equal(createHash('sha256').update(payload).digest('hex'),task.sha256)
@@ -80,7 +91,7 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
     }
     return {ok:true,httpsConfigured:true,path:'/var/www/projetos/'+task.name}
   }
-  const server=createServer({taskRunner,spaceshipOptions:{fetchImpl},hostingCatalog:()=>projects,diagnosticOptions:{fetchImpl:pubFetch,direct},retryDelay:1})
+  const server=createServer({taskRunner,spaceshipOptions:{fetchImpl},hostingCatalog:()=>projects,diagnosticOptions:{fetchImpl:pubFetch,direct},retryDelay:1,nodeEnvironmentReader:async()=>({node:{state:'ready',version:'22.16.0'},npm:{state:'ready',version:'10.9.2'},memory:{availableMiB:1024},storage:{freeMiB:4096},checkedAt:new Date().toISOString()})})
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   const base='http://127.0.0.1:'+server.address().port
   async function call(url, method='GET',payload,auth=true,withCsrf=true){
@@ -109,6 +120,29 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
     assert.equal(actions[1].action,'enable_project_tls')
     assert.equal((await call('/api/projects/uaicortes/hosting/dns')).body.expected[0],ipv4)
     assert.equal((await call('/api/projects/ficticio/hosting/upload','POST',Buffer.alloc(50))).status,404)
+    assert.equal((await call('/api/projects/uaicortes/hosting/inspect','POST',Buffer.alloc(50),false)).status,401)
+    assert.equal((await call('/api/projects/uaicortes/hosting/inspect','POST',Buffer.alloc(50),true,false)).status,403)
+    assert.equal((await call('/api/projects/ficticio/hosting/inspect','POST',Buffer.alloc(50))).status,404)
+    const inspection=await call('/api/projects/uaicortes/hosting/inspect','POST',Buffer.alloc(50))
+    assert.equal(inspection.status,200); assert.equal(inspection.body.technology,'nextjs')
+    const runtime='/api/projects/uaicortes/hosting/node-environment'
+    assert.equal((await call(runtime,'GET',undefined,false)).status,401)
+    assert.equal((await call('/api/projects/ficticio/hosting/node-environment')).status,404)
+    assert.equal((await call(runtime+'?node=22.x&node=24.x')).status,400)
+    assert.equal((await call(runtime+'?node=%3Bcommand')).status,400)
+    assert.equal((await call(runtime,'POST',{})).status,405)
+    const beforeRuntime=actions.length
+    const env=await call(runtime+'?node=22.x')
+    assert.equal(env.status,200); assert.equal(env.body.compatibility,'compatible'); assert.equal(env.body.deploymentSupported,false)
+    assert.equal((await call(runtime+'?node=24.x')).body.compatibility,'incompatible')
+    assert.equal(actions.length,beforeRuntime,'diagnóstico não invoca helper privilegiado')
+    const prepare='/api/projects/uaicortes/hosting/node-prepare'
+    assert.equal((await call(prepare,'POST',Buffer.alloc(50),false)).status,401)
+    assert.equal((await call(prepare,'POST',Buffer.alloc(50),true,false)).status,403)
+    assert.equal((await call('/api/projects/ficticio/hosting/node-prepare')).status,404)
+    assert.equal((await call(prepare)).body.state,'empty')
+    assert.equal((await call(prepare,'POST',Buffer.alloc(50))).body.state,'blocked')
+    assert.equal(projects[0].release,undefined)
     assert.equal((await call('/api/projects/uaicortes/hosting/upload','POST',Buffer.alloc(50))).status,200)
     assert.equal((await call('/api/projects/uaicortes/hosting')).body.release.files,2)
     assert.equal(fs.readdirSync(dir).filter(file=>file.startsWith('upload-')).length,0)

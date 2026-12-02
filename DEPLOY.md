@@ -1,3 +1,28 @@
+## 2.0.85 — Hospedagem inteligente: preparação privada de projetos Node.js
+
+- Novo fluxo **Preparar código Node.js** após análise do ZIP, com consulta persistente do candidato por projeto. Área privada fora de `public/`, permissões restritas, substituição atômica e preservação do site ativo.
+- Seleção inicial explícita da família de runtime 22 ou 24; política preliminar de lockfile npm (registro oficial, integridade declarada e manifesto coerente), com pendências visíveis. Ignora metadados CI, exemplos de ambiente e artefatos gerados; recusa configuração privada e links.
+- Corrige o limite de upload no vhost gerenciado do painel para análise e preparação, mantendo 32 MiB nas três rotas e sem modificar sites externos.
+- Ainda não instala Node/npm nem executa scripts; a próxima etapa precisa de executor separado, usuário sem privilégios, limites e logs. Preserva HTML/PHP e workflow único.
+- Consulte [Hospedagem inteligente 2.0.85](vps/docs/HOSPEDAGEM-2.0.85.md).
+
+## 2.0.84 — Hospedagem inteligente: diagnóstico do ambiente Node.js
+
+- Nova central de ambiente Node.js na janela de hospedagem: versão real do Node e npm, compatibilidade com a exigência do ZIP, RAM, swap, disco, CPU e arquitetura.
+- Consulta autenticada, limitada e em cache, usando binários fixos e leitura de recursos sem helper privilegiado; não executa scripts do projeto.
+- Referências de recursos para orientar a próxima etapa, sem autorização de build ou instalação. Node 22 e Node 24 não são tratados como equivalentes para exigência `22.x`.
+- Preserva publicação HTML/PHP e workflow único. Runtime isolado, instalação, build e publicação Node.js ainda pendentes.
+- Consulte [Hospedagem inteligente 2.0.84](vps/docs/HOSPEDAGEM-2.0.84.md).
+
+## 2.0.83 — Hospedagem inteligente: etapa 1, análise segura de ZIP
+
+- Novo botão **Analisar ZIP** na janela de hospedagem, sem alteração no site publicado.
+- Identificação de Next.js, Vite e Node.js por package.json na raiz ou em pasta envolvente, com indicação da versão Node solicitada, lockfile e scripts ausentes.
+- Publicação HTML/PHP existente preservada; tentativa de publicar fonte Node incompatível retorna diagnóstico explícito. Análise não instala dependências nem executa scripts.
+- Reutiliza upload autenticado, CSRF, limites, SHA-256 e helper restrito. Valida caminhos, tipos, duplicatas e CRC na análise; não expõe conteúdo de configuração.
+- Etapa inicial: build isolado, serviço systemd, proxy Nginx, variáveis e rollback de Node.js ainda não implementados. Não há alteração em produção. Workflow único preservado.
+- Consulte [Hospedagem inteligente 2.0.83](vps/docs/HOSPEDAGEM-2.0.83.md).
+
 ## 2.0.82 — Pacote completo de continuidade com workflow único
 
 - Nova versão sequencial do código-fonte completo, mantendo as correções de testes da 2.0.81 e somente `.github/workflows/vps-signed-release.yml`.
