@@ -149,6 +149,7 @@ def logs(target,runner=subprocess.run,base=JOBS,kind='deps'):
     plan=candidate_status(target)
     latest=next((item for item in records(base) if item.get('kind','deps')==kind and item['project']==target.name and (kind=='preview' or item['sha256']==plan.get('sha256'))),None)
     if not latest: return {'ok':True,'state':'empty','lines':[]}
+    if latest.get('logsSuppressed'): return {'ok':True,'state':'protected','lines':[],'job':latest['id']}
     result=runner(['/usr/bin/journalctl','--no-pager','--quiet','--output=cat','--lines=40','--unit='+unit_name(latest['id'],kind)+'.service'],capture_output=True,text=True,errors='replace',timeout=4)
     if result.returncode: return {'ok':True,'state':'unavailable','lines':[]}
     # Strip terminal controls and limit the response before sending it to the panel.

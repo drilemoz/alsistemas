@@ -1170,3 +1170,12 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 #hosting-node-check{width:100%;min-height:40px;margin:.15rem 0 .5rem}
 #hosting-node-result{margin:.35rem 0 .65rem}
 #hosting-node-result .hosting-review-data{margin:.35rem 0}
+
+/* Node.js deployment guide */
+.hosting-guide-list{display:grid;gap:.35rem;margin:.45rem 0}
+.hosting-guide-row{display:grid;gap:.18rem;padding:.45rem .55rem;border:1px solid var(--border);border-radius:.5rem;font-size:.82rem}
+.hosting-guide-head{display:flex;align-items:baseline;justify-content:space-between;gap:.4rem;flex-wrap:wrap}
+.hosting-guide-state{font-weight:650;color:var(--muted)}
+.hosting-guide-row[data-state=ok] .hosting-guide-state{color:var(--success)}
+.hosting-guide-row[data-state=blocked] .hosting-guide-state{color:var(--danger)}
+.hosting-guide-row[data-state=working] .hosting-guide-state{color:var(--accent)}

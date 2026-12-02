@@ -47,3 +47,8 @@ test('prévia privada tem controles explícitos e métricas textuais',()=>{
   for(const id of ['start','stop','restart','logs','check']) assert.match(panel,new RegExp('id="hosting-node-process-'+id+'"'))
   assert.match(ui,/logs\?'\/node-process-logs':'\/node-process'/); assert.match(ui,/operation:mode/); assert.match(ui,/result.cpuUsageNs/); assert.match(panel,/porta é interna à rede privada/)
 })
+
+test('proxy HTTPS exige confirmação e permite restaurar',()=>{
+  for(const id of ['check','publish','restore']) assert.match(panel,new RegExp('id="hosting-node-proxy-'+id+'"'))
+  assert.match(ui,/hpApi\(name,'\/node-proxy'\)/); assert.match(ui,/window.confirm/); assert.match(ui,/result.canRestore/)
+})

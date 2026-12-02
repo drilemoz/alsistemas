@@ -1,3 +1,43 @@
+## 2.0.96 — Implantação direta do Portal
+
+- Instalador administrativo de ponta a ponta: runtime independente, lockfile gerado na VPS, dependências, build, execução, HTTPS e teste de API.
+- Sem sobrescrever publicações Node existentes; reutiliza o isolamento e o rollback do Nginx. Consulte [implantação direta](vps/docs/HOSPEDAGEM-2.0.96.md).
+
+## 2.0.95 — Hospedagem inteligente: assistente de implantação
+
+- Diagnóstico centralizado de prontidão dentro da janela de hospedagem, com indicação da próxima etapa e navegação até os controles existentes.
+- Consultas autenticadas somente de leitura; candidato, recursos, runtime, dependências, configuração, build, rede, processo, HTTPS, publicação e supervisor. Distingue pendências e consultas indisponíveis de estados confirmados.
+- Orientação de lockfile e manutenção de registros, sem executar instalação ou limpeza automática. Publicação existente tem prioridade sobre tarefas transitórias antigas. Consulte [Hospedagem inteligente 2.0.95](vps/docs/HOSPEDAGEM-2.0.95.md).
+
+## 2.0.94 — Hospedagem inteligente: supervisor persistente (experimental)
+
+- Timer administrativo para recuperar publicações Next.js novas, reutilizando o candidato e a porta, com teste HTTP e restauração do vhost original se a tentativa falhar.
+- Recuperação do perfil de rede externo previamente autorizado somente quando namespace e transporte estão ausentes; revisão e firewall preservados. Não altera o firewall global, não libera a rede do host.
+- Monitoramento periódico e indicação do timer no painel. Publicações antigas devem ser recriadas; autenticação MongoDB e reboot real ainda pendentes. Consulte [Hospedagem inteligente 2.0.94](vps/docs/HOSPEDAGEM-2.0.94.md).
+
+## 2.0.93 — Hospedagem inteligente: saída externa controlada (experimental)
+
+- Perfil administrativo por projeto: namespace próprio, firewall nftables local, transporte IPv4 slirp4netns, DNS fixo e portas públicas TCP 443/27017. Não altera o firewall global da VPS.
+- Padrão isolado preservado; perfil inválido bloqueia execução e reinício; estado da política exibido no painel. A ativação é manual por CLI root, após restaurar e parar a prévia.
+- Não há lista de domínios, autenticação MongoDB, persistência pós-reboot nem validação integral com rede real. Consulte [Hospedagem inteligente 2.0.93](vps/docs/HOSPEDAGEM-2.0.93.md).
+
+## 2.0.92 — Hospedagem inteligente: diagnóstico de conectividade
+
+- Diagnóstico autenticado por projeto de DNS SRV/A, TLS e resposta do protocolo MongoDB Atlas; TLS do GitHub. Destinos limitados, IP público fixado e credenciais nunca enviadas ao teste.
+- O painel realiza as consultas, sem liberar a rede da prévia. Sem autenticação MongoDB, teste de token ou alteração de firewall; conexão real na VPS ainda precisa ser verificada. Consulte [Hospedagem inteligente 2.0.92](vps/docs/HOSPEDAGEM-2.0.92.md).
+
+## 2.0.91 — Hospedagem inteligente: variáveis privadas por projeto
+
+- Central de cadastro, substituição e remoção de variáveis sem leitura dos valores pelo painel; arquivos JSON root:root 0600 em área separada da publicação.
+- Configurações públicas NEXT_PUBLIC_/VITE_ vinculadas ao build; credenciais privadas somente na execução, via systemd LoadCredential e preload Node.js fixo. Mudanças exigem novo build ou nova prévia conforme o escopo.
+- Mantém isolamento de rede; validação MongoDB somente de formato, sem conexão externa. Logs stdout/stderr da prévia com variáveis desativados. Consulte [Hospedagem inteligente 2.0.91](vps/docs/HOSPEDAGEM-2.0.91.md).
+
+## 2.0.90 — Hospedagem inteligente: proxy HTTPS temporário Next.js
+
+- Exposição explícita de prévia Next.js por socket Unix e ponte systemd, sem abrir porta TCP no host; exige domínio gerenciado, certificado HTTPS existente e resposta HTTP local.
+- Validação Nginx antes de recarregar, restauração do modelo original e bloqueio de alterações no candidato publicado. Não modifica configurações externas.
+- Temporário: restaure antes de reiniciar a VPS; sem acesso de saída, variáveis de ambiente ou persistência. Consulte [Hospedagem inteligente 2.0.90](vps/docs/HOSPEDAGEM-2.0.90.md).
+
 ## 2.0.89 — Hospedagem inteligente: execução privada Node.js
 
 - Prévia Next.js/Vite vinculada à compilação atual, com início, parada, reinício, porta lógica privada, métricas systemd e logs. Uma prévia ou tarefa de instalação/build por VPS; sem publicação e sem acesso externo.

@@ -28,8 +28,9 @@ import { dnsDiagnostics, recordHost } from './dns_diagnostics.js'
 import { createTlsInventory } from './tls_inventory.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 import { nodeEnvironment, environmentAssessment } from './node_environment.js'
+import { connectivity } from './node_connectivity.js'
 
-const VERSION = '2.0.89'
+const VERSION = '2.0.96'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -183,7 +184,7 @@ function runTask(task) {
     let output = ''; let error = ''; let overflow = false
     const outputLimit = ['node_dependencies_logs','node_build_logs','node_process_logs'].includes(task.action) ? 131072 : ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
     let outputBytes = 0, errorBytes = 0
-    const deadline = task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
+    const deadline = task.action.startsWith('node_proxy_') ? 150000 : task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
     proc.stdout.setEncoding('utf8'); proc.stderr.setEncoding('utf8')
     function tooMuch() { if (!overflow) { overflow = true; killSubprocessGroup() } }
@@ -229,7 +230,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
   const readTlsInventory = createReadCache(tlsInventory.list, 10000)
   const readTimers = createReadCache(timersReader, 5000)
   const readNodeEnvironment = createReadCache(nodeEnvironmentReader, 10000)
-  let rebootRequesting = false, activeTransfers = 0, activeTasks = 0
+  let rebootRequesting = false, activeTransfers = 0, activeTasks = 0, connectivityBusy = false
   const executeTask = taskRunner
   taskRunner = async task => {
     if (task.action !== 'schedule_host_reboot' && (rebootRequesting || rebootPending(hostStatus())))
@@ -892,7 +893,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         const plan = validateHosting(await body(req),panelHost)
         return json(res,201,await hosting.create(plan,ip))
       }
-      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload|inspect|node-environment|node-prepare|node-dependencies|node-runtime|node-dependencies-logs|node-build|node-build-logs|node-process|node-process-logs))?$/.exec(path)
+      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload|inspect|node-environment|node-prepare|node-dependencies|node-runtime|node-dependencies-logs|node-build|node-build-logs|node-process|node-process-logs|node-proxy|node-config|node-connectivity))?$/.exec(path)
       if (managedHostingRoute) {
         const [,name,operation] = managedHostingRoute
         if (name.includes('--') || !hosting.eligible(name)) return fail(res,404,'Projeto não disponível para publicação.')
@@ -942,6 +943,54 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
             return json(res,start?202:200,result)
           } catch(error) {
             if(start) audit('node_build_start',{name,ip,success:false})
+            return fail(res,error.status || 422,error.message)
+          }
+        }
+        if (operation === 'node-connectivity' && req.method === 'POST') {
+          if (!limit(ip,'hosting-node-connectivity',6)) return fail(res,429,'Muitas consultas de conectividade.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Consulta inválida.')
+          const input=await body(req)
+          if (!input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).length) return fail(res,400,'Consulta inválida.')
+          if (connectivityBusy) return fail(res,429,'Já há um diagnóstico de conectividade em andamento.')
+          connectivityBusy=true
+          try {
+            const result=await taskRunner({action:'node_connectivity_target',name})
+            return json(res,200,await connectivity(result.atlas))
+          } catch(error) { return fail(res,error.status || 422,'Não foi possível consultar a conectividade do projeto.') }
+          finally { connectivityBusy=false }
+        }
+        if (operation === 'node-config' && ['GET','POST'].includes(req.method)) {
+          const mutate=req.method==='POST'
+          if (!limit(ip,'hosting-node-config',mutate?20:30)) return fail(res,429,'Muitas operações de configuração.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Consulta inválida.')
+          const input=mutate?await body(req):{}
+          const op=mutate?input.operation:'status'
+          if (mutate && (!['set','remove'].includes(op) || Object.keys(input).sort().join(',')!==(op==='set'?'key,operation,value':'key,operation') || typeof input.key!=='string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(input.key) || (op==='set' && (typeof input.value!=='string' || !input.value || Buffer.byteLength(input.value)>1536 || /[\x00-\x1f\x7f]/.test(input.value))))) return fail(res,400,'Variável ou valor inválido.')
+          const action='node_config_'+op
+          const task={action,name,...(mutate?{key:input.key}:{}),...(op==='set'?{value:input.value}:{})}
+          if(Buffer.byteLength(JSON.stringify(task))>4096) return fail(res,400,'Configuração acima do limite.')
+          try {
+            const result=await taskRunner(task)
+            if(mutate) audit(action,{name,ip,success:true})
+            return json(res,200,result)
+          } catch(error) {
+            if(mutate) audit(action,{name,ip,success:false})
+            return fail(res,error.status || 422,'Não foi possível acessar ou alterar as variáveis. Confira o nome, os limites, o formato e se a prévia está parada e o site restaurado.')
+          }
+        }
+        if (operation === 'node-proxy' && ['GET','POST'].includes(req.method)) {
+          const mutate=req.method==='POST'
+          if (!limit(ip,'hosting-node-proxy',mutate?6:30)) return fail(res,429,'Muitas operações de proxy.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Parâmetros inválidos.')
+          const input=mutate?await body(req):{}
+          if (mutate && (Object.keys(input).join(',')!=='operation' || !['publish','restore'].includes(input.operation))) return fail(res,400,'Operação inválida.')
+          const action=mutate?'node_proxy_'+input.operation:'node_proxy_status'
+          try {
+            const result=await taskRunner({action,name})
+            if(mutate) audit(action,{name,ip,success:true})
+            return json(res,200,result)
+          } catch(error) {
+            if(mutate) audit(action,{name,ip,success:false})
             return fail(res,error.status || 422,error.message)
           }
         }

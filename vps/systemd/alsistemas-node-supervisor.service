@@ -1,0 +1,10 @@
+[Unit]
+Description=AL Sistemas - supervisor de publicacoes Node.js
+Wants=network-online.target
+After=network-online.target nginx.service systemd-tmpfiles-setup.service
+ConditionPathIsDirectory=/var/lib/alsistemas-node
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/node_supervisor.py
+TimeoutStartSec=180

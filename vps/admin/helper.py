@@ -29,7 +29,11 @@ from domain_redirects import RedirectError, execute_redirect
 from managed_hosting import HostingError, deploy, read_hosting, candidate_status
 from node_dependencies import status as node_deps_status, start as node_deps_start, logs as node_deps_logs
 from node_runtime import inventory as node_runtime_inventory
+import node_config
+import node_connectivity
+from node_dependencies import records as node_job_records, unit_status as node_unit_status, JOBS as NODE_JOBS
 from node_build import status as node_build_status, start as node_build_start
+from node_proxy import status as node_proxy_status, control as node_proxy_control, MARKER as NODE_PROXY_MARKER
 from node_process import status as node_process_status, control as node_process_control, logs as node_process_logs
 from package_policy import ALLOWED as APPROVED_PACKAGES, package_status, package_gate, read_job, write_job
 from host_reboot import RebootError, schedule as schedule_host_reboot
@@ -694,6 +698,33 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
         return upload_limits(task, root, available, enabled, runner, atomic_config)
     if action == 'create_project':
         return create_project(task, root, available, enabled, runner)
+    if action in ('node_proxy_status','node_proxy_publish','node_proxy_restore'):
+        if set(task) != {'action','name'}: raise TaskError('Parâmetros inválidos.')
+        name = valid_name(task.get('name'))
+        ensure_safe_root(root)
+        if action == 'node_proxy_status': return node_proxy_status(root / name,available,enabled,nginx_config,runner)
+        if action == 'node_proxy_publish' and (PROJECT_BACKUPS / name / 'permissions-original.json').exists():
+            raise TaskError('Restaure a escrita temporária antes de publicar.')
+        return node_proxy_control(root / name,action.removeprefix('node_proxy_'),available,enabled,nginx_config,atomic_config,runner)
+    if action in ('node_process_start','node_process_stop','node_process_restart','node_dependencies_start','node_build_start','prepare_node_zip','publish_project_zip','node_config_set','node_config_remove'):
+        name = valid_name(task.get('name'))
+        conf = available / f'als-{name}.conf'
+        if conf.is_file() and not conf.is_symlink() and conf.stat().st_size <= 32768 and conf.read_text(encoding='utf-8').startswith(NODE_PROXY_MARKER):
+            raise TaskError('Restaure a hospedagem original antes de alterar a prévia ou o candidato publicado.')
+    if action == 'node_connectivity_target':
+        if set(task) != {'action','name'}: raise TaskError('Parâmetros de conectividade inválidos.')
+        name=valid_name(task.get('name')); ensure_safe_root(root)
+        return node_connectivity.status(root/name)
+    if action in ('node_config_status','node_config_set','node_config_remove'):
+        expected={'action','name'} | ({'key','value'} if action=='node_config_set' else {'key'} if action=='node_config_remove' else set())
+        if set(task)!=expected: raise TaskError('Parâmetros de configuração inválidos.')
+        name=valid_name(task.get('name')); ensure_safe_root(root); target=root/name
+        read_hosting(target)
+        if action=='node_config_status': return node_config.status(target)
+        for job in node_job_records(NODE_JOBS):
+            if job['project']==name and job.get('kind') in ('build','preview') and node_unit_status(job['id'],runner,job['kind'])=='running':
+                raise TaskError('Pare a prévia e aguarde a compilação antes de alterar as variáveis.')
+        return node_config.save(target,action.removeprefix('node_config_'),task['key'],task.get('value'))
     if action in ('node_runtime_inventory','node_dependencies_logs','node_build_logs'):
         if set(task) != {'action','name'}: raise TaskError('Parâmetros inválidos.')
         name = valid_name(task.get('name'))

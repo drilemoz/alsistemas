@@ -66,3 +66,22 @@ class Build(unittest.TestCase):
                 self.assertIn('--unit=als-node-build-'+local.name+'.service',args)
                 return SimpleNamespace(returncode=0,stdout='\x1b[31mhello\x1b[0m\n')
             self.assertEqual(deps.logs(self.target,run,base=self.jobs,kind='build')['lines'],['hello'])
+
+    def test_public_config_change_requires_build_and_private_value_is_not_forwarded(self):
+        from node_config import save
+        env=self.root/'env'; env.mkdir(mode=0o700)
+        with patch.object(build.config,'BASE',env), patch.object(Path,'read_text',autospec=True,side_effect=lambda p,*a,**k:'MemAvailable: 2097152 kB\n' if str(p)=='/proc/meminfo' else p.read_bytes().decode()):
+            save(self.target,'set','APP_SECRET','do-not-forward')
+            calls=[]
+            def run(args,**kw): calls.append(args); return SimpleNamespace(returncode=0)
+            first=build.start(self.target,run,base=self.jobs)
+            self.assertFalse(any('LoadCredential=' in arg for arg in calls[-1]))
+            self.assertFalse(build.status(self.target,base=self.jobs)['canBuild'])
+            save(self.target,'set','NEXT_PUBLIC_SITE','public-site')
+            self.assertTrue(build.status(self.target,base=self.jobs)['canBuild'])
+            second=build.start(self.target,run,base=self.jobs)
+            snap=self.jobs/second['job']/'public-config.json'
+            self.assertIn('--property=LoadCredential=als-app-config:'+str(snap),calls[-1])
+            self.assertEqual(json.loads(snap.read_text()),{'values':{'NEXT_PUBLIC_SITE':'public-site'}})
+            self.assertNotIn('do-not-forward',' '.join(calls[-1]))
+            self.assertNotEqual(first['job'],second['job'])

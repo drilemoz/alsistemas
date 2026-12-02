@@ -174,6 +174,9 @@ $('hosting-zip-help-open').addEventListener('click', () => hpOpenDetail('zip-hel
 $('hosting-detail-back').addEventListener('click', hpBackToPublish)
 function hpControls() {
   const busy = hpCreating || hpUploading
+  if ((hpNodeBusy && !hpGuideActive) || hpUploading) hpGuideInvalidate()
+  $('hosting-guide-refresh').disabled=hpNodeBusy||hpUploading
+  $('hosting-guide-next').disabled=hpNodeBusy||hpUploading
   hpDialog.querySelector('.modal-x').disabled = busy
   $('hosting-close').disabled = busy
   $('hosting-review-back').disabled = busy
@@ -181,9 +184,9 @@ function hpControls() {
   $('hosting-create-confirm').textContent = hpCreating ? 'Criando…' : 'Criar projeto'
   const submit = $('hosting-upload-submit')
   submit.hidden = hpView !== 'publish' || (!hpFile && !hpUploading)
-  submit.disabled = hpUploading || hpInspection?.publishable === false
+  submit.disabled = hpUploading || hpNodeBusy || hpInspection?.publishable === false
   $('hosting-inspect-zip').hidden = hpView !== 'publish' || !hpFile
-  $('hosting-inspect-zip').disabled = hpUploading
+  $('hosting-inspect-zip').disabled = hpUploading || hpNodeBusy
   $('hosting-node-prepare').hidden = hpView !== 'publish' || !hpFile || !['nextjs','vite','nodejs'].includes(hpInspection?.technology) || hpInspection?.publishable !== false
   $('hosting-node-prepare').disabled = hpUploading || hpNodeBusy
   $('hosting-node-candidate').disabled = hpUploading || hpNodeBusy
@@ -191,14 +194,14 @@ function hpControls() {
   $('hosting-node-logs-check').disabled = hpUploading || hpNodeBusy
   $('hosting-node-deps-check').disabled = hpUploading || hpNodeBusy
   $('hosting-node-deps-start').disabled = hpUploading || hpNodeBusy
-  for(const id of ['hosting-node-build-check','hosting-node-build-start','hosting-node-build-logs','hosting-node-process-check','hosting-node-process-start','hosting-node-process-stop','hosting-node-process-restart','hosting-node-process-logs']) $(id).disabled=hpUploading || hpNodeBusy
+  for(const id of ['hosting-node-connectivity-check','hosting-node-build-check','hosting-node-build-start','hosting-node-build-logs','hosting-node-process-check','hosting-node-process-start','hosting-node-process-stop','hosting-node-process-restart','hosting-node-process-logs','hosting-node-proxy-check','hosting-node-proxy-publish','hosting-node-proxy-restore','hosting-node-config-check','hosting-node-config-save','hosting-node-config-remove','hosting-node-config-key','hosting-node-config-value']) $(id).disabled=hpUploading || hpNodeBusy
   $('hosting-node-check').disabled = hpUploading || hpNodeBusy
   $('hosting-node-check').textContent = hpNodeBusy ? 'Verificando…' : 'Verificar ambiente'
   submit.textContent = hpUploading ? 'Publicando…' : 'Publicar ZIP'
   $('hosting-selection').hidden = !hpFile
-  $('hosting-file').disabled = hpUploading
-  $('hosting-open-upload').disabled = hpUploading
-  $('hosting-clear-file').disabled = hpUploading
+  $('hosting-file').disabled = hpUploading || hpNodeBusy
+  $('hosting-open-upload').disabled = hpUploading || hpNodeBusy
+  $('hosting-clear-file').disabled = hpUploading || hpNodeBusy
   $('hosting-domain-open').disabled = hpUploading
   $('hosting-zip-help-open').disabled = hpUploading
   $('hosting-open-upload').querySelector('span').textContent = hpFile ? 'Trocar ZIP' : hpRelease ? 'Publicar outro ZIP' : 'Adicionar ZIP'
@@ -434,7 +437,7 @@ $('hosting-dns').addEventListener('click',async () => {
   }
 })
 function hpChooseFile(file) {
-  if (hpUploading || !file) return
+  if (hpUploading || hpNodeBusy || !file) return
   hpInspection = null
   hpResetNode()
   hpFile = null
@@ -452,12 +455,13 @@ function hpChooseFile(file) {
   hpFeedback('hosting-upload-result')
   hpControls()
 }
-$('hosting-open-upload').addEventListener('click',() => { if (!hpUploading) $('hosting-file').click() })
+$('hosting-open-upload').addEventListener('click',() => { if (!hpUploading && !hpNodeBusy) $('hosting-file').click() })
 $('hosting-file').addEventListener('change',event => {
   hpChooseFile(event.currentTarget.files[0])
   event.currentTarget.value = ''
 })
 $('hosting-clear-file').addEventListener('click',() => {
+  if(hpUploading || hpNodeBusy) return
   hpInspection = null
   hpResetNode()
   hpFile = null
@@ -466,9 +470,117 @@ $('hosting-clear-file').addEventListener('click',() => {
   hpControls()
   $('hosting-open-upload').focus()
 })
+// BEGIN deployment guide model (pure, no network or mutations).
+function hpDeploymentSteps(data, selection) {
+  const rows=[]
+  const add=(name,state,detail,target)=>rows.push({name,state,detail,target})
+  const c=data.candidate, d=data.dependencies, b=data.build, p=data.process, x=data.proxy, cfg=data.config, e=data.environment
+  const missing=selection && !selection.prepared
+  if(selection?.static) { add('ZIP selecionado','review','ZIP compatível com publicação HTML/PHP. Use a publicação tradicional; não é necessário Node.js.','hosting-upload-submit'); return rows }
+  const reason=(r,fallback)=>r?.reasons?.[0] || fallback
+  if (missing) add('ZIP selecionado',selection.unsupported?'blocked':'pending',selection.unsupported?'ZIP incompatível. Revise os avisos da análise e substitua o arquivo.':selection.inspected?'Prepare o código deste ZIP; o candidato anterior pode ser diferente.':'Analise o ZIP selecionado antes de preparar.',selection.unsupported?'hosting-open-upload':'hosting-'+(selection.inspected?'node-prepare':'inspect-zip'))
+  else if (!c) add('Código-fonte','unknown','Não foi possível consultar o candidato.','hosting-node-candidate')
+  else if(c.state==='prepared') add('Código-fonte','ok',(c.technology||'Node.js')+' · Node '+c.runtimeMajor,'hosting-node-candidate')
+  else if(c.state==='blocked') add('Código-fonte','blocked',(c.blockers?.join(' ') || 'Revise o ZIP na origem.')+(!c.lockfiles?.includes('package-lock.json')?' Na origem confiável, com Node/npm compatíveis, gere e revise o lockfile (npm install --package-lock-only --ignore-scripts) e reenvie o ZIP.':''),'hosting-open-upload')
+  else add('Código-fonte','pending','Adicione e analise um ZIP de código-fonte.','hosting-open-upload')
+  if(e) {
+    const ram=e.memory?.availableMiB, disk=e.storage?.freeMiB
+    const enough=Number.isFinite(ram)&&Number.isFinite(disk)&&ram>=1024&&disk>=3072
+    add('Recursos (referência)',enough?'ok':'warning',`RAM livre: ${ram ?? '?'} MiB · disco livre: ${disk ?? '?'} MiB. Referência: 1024 / 3072 MiB; não garante build.`,'hosting-node-check')
+  } else add('Recursos (referência)','unknown','Consulta indisponível.','hosting-node-check')
+  if(missing || c?.state!=='prepared') return rows
+  add('Runtime independente',d?.runtimeReady===true?'ok':d?.runtimeReady===false?'blocked':'unknown',d?.runtimeReady?'Runtime Node '+c.runtimeMajor+' disponível.':'Confira o inventário e importe uma distribuição oficial assinada, se necessário.','hosting-node-runtime-check')
+  const installed=d?.state==='installed'&&d.buildCompatible===true&&d.runtimeReady===true
+  add('Dependências',installed?'ok':!d?'unknown':d.state==='running'?'working':d.canInstall?'pending':'blocked',installed?'npm ci concluído para o candidato.':d?.state==='running'?'Instalação em andamento.':reason(d,'Consulte a instalação ou os logs.'),'hosting-node-deps-check')
+  if(Number.isInteger(d?.jobsUsed)&&Number.isInteger(d?.jobsLimit)) add('Registros de tarefas',d.jobsUsed>=d.jobsLimit?'blocked':'review',`${d.jobsUsed} / ${d.jobsLimit} registros. Limpeza requer manutenção administrativa.`, 'hosting-node-deps-check')
+  const built=b?.state==='built'&&installed
+  add('Variáveis de ambiente',cfg?'review':'unknown',cfg?`${cfg.variables?.length ?? 0} variável(is). Revise as exigidas pelo projeto antes do build e da execução.`:'Consulta indisponível. Confira a configuração.','hosting-node-config-check')
+  add('Compilação',built?'ok':!b?'unknown':b.state==='running'?'working':b.canBuild?'pending':'blocked',built?'Build do candidato atual concluído.':b?.state==='running'?'Compilação em andamento.':reason(b,'Consulte o build e seus logs.'),'hosting-node-build-check')
+  add('Rede',p?.networkReady===true?(p.networkMode==='isolated'?'review':'ok'):p?.networkReady===false?'blocked':'unknown',p?.networkReady===true?(p.networkMode==='isolated'?'Isolada: APIs externas não funcionarão. Revise se o projeto precisa de internet.':'Perfil externo provisionado; conexão real não confirmada.'):reason(p,'Consulte o perfil administrativo de rede.'),'hosting-node-process-check')
+  const running=p?.state==='running'&&p.stale===false&&p.networkReady===true
+  add('Execução privada',running?'ok':!p?'unknown':p.state==='transitioning'?'working':p.canStart?'pending':'blocked',running?'Processo ativo; saúde HTTP ainda não confirmada.':p?.stale?'Prévia desatualizada. Consulte antes de reiniciar.':reason(p,'Consulte o processo.'),'hosting-node-process-check')
+  add('HTTPS e domínio',x?.httpsConfigured===true?'ok':x?'pending':'unknown',x?.httpsConfigured?'HTTPS configurado; DNS público não confirmado nesta consulta.':'Configure o domínio e o HTTPS existentes no assistente.','hosting-domain-open')
+  add('Publicação',x?.published?(x.processState==='running'&&running?'ok':'warning'):!x?'unknown':x.canPublish?'pending':'blocked',x?.published?'Proxy configurado; disponibilidade externa não verificada.':reason(x,'Consulte a publicação; exposição por domínio somente Next.js.'),'hosting-node-proxy-check')
+  if(x?.published) add('Recuperação',x.recoveryRegistered&&x.supervisorActive?'ok':'warning',x.recoveryRegistered&&x.supervisorActive?'Supervisor registrado e timer ativo; reboot real não confirmado.':'Consulte o registro de recuperação e o timer.','hosting-node-proxy-check')
+  return rows
+}
+function hpDeploymentNext(rows,data,selection) {
+  // Never suggest replacing a published candidate merely because transient build units disappeared after reboot.
+  if(data.proxy?.published) return {target:'hosting-node-proxy-check',label:'Revisar publicação existente'}
+  if(selection && !selection.prepared) return rows[0]
+  return rows.find(r=>['pending','blocked','unknown','working'].includes(r.state)&&r.name!=='Recursos (referência)'&&r.name!=='Variáveis de ambiente') || rows.find(r=>r.state==='review'||r.state==='warning') || null
+}
+// END deployment guide model.
+let hpGuideActive=false, hpGuideNext=null, hpGuidePreparedFile=null, hpGuidePreparedHash=null
+function hpGuideInvalidate() {
+  hpGuideNext=null
+  $('hosting-guide-next').hidden=true
+  const target=$('hosting-guide-result')
+  if(!target.hidden) target.replaceChildren(node('small','Estado alterado. Atualize o diagnóstico antes de avançar.','muted'))
+}
+async function hpGuideRefresh() {
+  if(hpNodeBusy || hpUploading || hpView!=='publish' || !hpDialog.open) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName, file=hpFile
+  const valid=()=>session===hpWizard&&request===hpNodeRequest&&hpDialog.open
+  const target=$('hosting-guide-result'), data={}
+  const isNode=hpInspection?.publishable===false&&['nextjs','vite','nodejs'].includes(hpInspection?.technology)
+  const selection=file?{prepared:hpGuidePreparedFile===file,inspected:isNode,static:hpInspection?.publishable===true,unsupported:hpInspection?.publishable===false&&!isNode}:null
+  hpGuideActive=true; hpNodeBusy=true; hpGuideNext=null; $('hosting-guide-next').hidden=true; hpControls()
+  target.hidden=false
+  const query=async(key,path,label)=>{
+    if(!valid()) return
+    target.replaceChildren(node('small','Consultando '+label+'…','muted'))
+    try { const result=await api(hpApi(name,path),'GET',undefined,{timeoutMs:50000}); if(valid()) data[key]=result }
+    catch { if(valid()) data[key]=null }
+  }
+  try {
+    await query('candidate','/node-prepare','código-fonte')
+    if(selection?.prepared && (!hpGuidePreparedHash||data.candidate?.sha256!==hpGuidePreparedHash)) selection.prepared=false
+    await query('environment','/node-environment','recursos da VPS')
+    if(data.candidate?.state==='prepared'&&(!selection||selection.prepared)) {
+      for(const [key,path,label] of [['dependencies','/node-dependencies','dependências'],['config','/node-config','variáveis'],['build','/node-build','compilação'],['process','/node-process','processo e rede'],['proxy','/node-proxy','publicação']]) await query(key,path,label)
+      const previous=data.candidate.sha256
+      await query('candidate','/node-prepare','identidade do candidato')
+      if(!valid()) return
+      if(!previous||data.candidate?.sha256!==previous) { hpGuideInvalidate(); return }
+    } else { await query('proxy','/node-proxy','publicação existente') }
+    if(!valid()) return
+    const rows=hpDeploymentSteps(data,selection)
+    const labels={ok:'Confirmado',pending:'Pendente',blocked:'Bloqueado',working:'Em andamento',unknown:'Indisponível',review:'Revisar',warning:'Atenção'}
+    const list=node('div','','hosting-guide-list')
+    for(const row of rows) {
+      const item=node('div','','hosting-guide-row'), head=node('div','','hosting-guide-head')
+      head.append(node('strong',row.name),node('small',labels[row.state],'hosting-guide-state'))
+      item.dataset.state=row.state
+      item.append(head,node('small',row.detail,'break-text'))
+      list.append(item)
+    }
+    const next=hpDeploymentNext(rows,data,selection)
+    hpGuideNext=next?.target||null
+    const message=data.proxy?.published?'Já existe uma publicação. Revise-a antes de substituir o candidato.':next?'Próxima ação sugerida: '+next.name+'.':'Nenhuma próxima ação indicada. Confira a publicação externamente.'
+    target.replaceChildren(node('strong',message,'break-text'),list,node('small','Consulta: '+new Date().toLocaleString('pt-BR')+'. Retrato momentâneo; as ações revalidam os requisitos.','muted break-text'))
+    $('hosting-guide-next').hidden=!hpGuideNext
+  } finally { if(valid()) { hpGuideActive=false; hpNodeBusy=false; hpControls() } }
+}
+$('hosting-guide-refresh').addEventListener('click',hpGuideRefresh)
+$('hosting-guide-next').addEventListener('click',()=>{
+  if(!hpGuideNext||hpNodeBusy||hpUploading||hpView!=='publish') return
+  const target=$(hpGuideNext)
+  if(!target||target.hidden||target.disabled) { hpGuideInvalidate(); return }
+  target.scrollIntoView({block:'center'}); target.focus({preventScroll:true})
+})
+
 function hpResetNode() {
+  hpGuideActive=false; hpGuidePreparedFile=null; hpGuidePreparedHash=null; hpGuideInvalidate(); $('hosting-guide-result').hidden=true
   hpNodeRequest++
   hpNodeBusy = false
+  $('hosting-node-connectivity-result').hidden=true; $('hosting-node-connectivity-result').replaceChildren()
+  $('hosting-node-config-key').value=''; $('hosting-node-config-value').value=''
+  $('hosting-node-config-editor').hidden=true
+  $('hosting-node-config-result').hidden=true; $('hosting-node-config-result').replaceChildren()
+  $('hosting-node-proxy-publish').hidden=true
+  $('hosting-node-proxy-restore').hidden=true
+  $('hosting-node-proxy-result').hidden=true; $('hosting-node-proxy-result').replaceChildren()
   $('hosting-node-build-start').hidden=true
   for(const id of ['start','stop','restart']) $('hosting-node-process-'+id).hidden=true
   for(const id of ['hosting-node-process-result','hosting-node-process-log-result']) { $(id).hidden=true; $(id).replaceChildren() }
@@ -545,7 +657,7 @@ function hpUpload(name,file,progress,valid,inspect = false, prepare = false) {
   })
 }
 $('hosting-inspect-zip').addEventListener('click',async () => {
-  if (hpUploading || !hpFile || hpView !== 'publish' || !hpDialog.open) return
+  if (hpUploading || hpNodeBusy || !hpFile || hpView !== 'publish' || !hpDialog.open) return
   const session = hpWizard, file = hpFile, name = hpName
   const valid = () => session === hpWizard && hpDialog.open && hpView === 'publish'
   const progress = $('hosting-upload-progress')
@@ -590,7 +702,7 @@ $('hosting-node-prepare').addEventListener('click',async()=>{
   hpFeedback('hosting-upload-result','Enviando candidato Node.js…','working')
   try {
     const result=await hpUpload(name,file,progress,valid,false,true)
-    if (valid()) { $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada','success','A publicação atual não foi alterada.') }
+    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada','success','A publicação atual não foi alterada.') }
   } catch(error) { if(valid()) hpFeedback('hosting-upload-result','Não foi possível preparar','failed',error.message) }
   finally { if(valid()) { progress.hidden=true; hpUploading=false; hpControls() } }
 })
@@ -664,7 +776,7 @@ async function hpBuild(mode='status') {
     if(logs) {
       detail.append(node('strong','Últimas mensagens da compilação'))
       if(result.lines?.length) { const pre=node('pre',result.lines.join('\n'),'small break-text'); pre.style.whiteSpace='pre-wrap'; pre.style.overflowWrap='anywhere'; pre.style.maxHeight='240px'; pre.style.overflowY='auto'; detail.append(pre) }
-      else detail.append(node('small',result.state==='unavailable'?'Journal indisponível.':'Nenhuma mensagem disponível.','break-text'))
+      else detail.append(node('small',result.state==='protected'?'Saída desativada para proteger as variáveis de ambiente.':result.state==='unavailable'?'Journal indisponível.':'Nenhuma mensagem disponível.','break-text'))
     } else {
       const labels={empty:'Sem compilação',queued:'Compilação solicitada',running:'Compilando',built:'Compilação concluída',failed:'Compilação falhou',unknown:'Estado não confirmado'}
       detail.dataset.state=result.state==='built'?'success':result.state==='failed'?'failed':'working'
@@ -694,25 +806,118 @@ async function hpProcess(mode='status') {
     if(logs) {
       detail.append(node('strong','Últimas mensagens da execução'))
       if(result.lines?.length) { const pre=node('pre',result.lines.join('\n'),'small break-text'); pre.style.whiteSpace='pre-wrap'; pre.style.overflowWrap='anywhere'; pre.style.maxHeight='240px'; pre.style.overflowY='auto'; detail.append(pre) }
-      else detail.append(node('small',result.state==='unavailable'?'Journal indisponível.':'Nenhuma mensagem disponível.','break-text'))
+      else detail.append(node('small',result.state==='protected'?'Saída desativada para proteger as variáveis de ambiente.':result.state==='unavailable'?'Journal indisponível.':'Nenhuma mensagem disponível.','break-text'))
     } else {
       const labels={empty:'Sem prévia',transitioning:'Operação solicitada / em transição',running:'Processo ativo',stopped:'Processo parado',failed:'Falha na execução',unknown:'Estado não confirmado'}
       detail.dataset.state=result.state==='running'?'success':result.state==='failed'?'failed':'working'
       detail.append(node('strong',labels[result.state]||'Estado indisponível'))
       if(result.port!=null) detail.append(node('small','Porta privada: '+result.port,'break-text'))
+      if(result.networkMode) detail.append(node('small',result.networkMode==='isolated'?'Rede: isolada (sem internet)':result.networkReady?'Rede: saída IPv4 controlada provisionada (HTTPS e MongoDB público)':'Rede: perfil externo indisponível; início bloqueado.','break-text'))
+      if(result.activeNetworkMode && result.activeNetworkMode!==result.networkMode) detail.append(node('small','Modo do processo anterior: '+result.activeNetworkMode,'break-text'))
       if(result.pid>0) detail.append(node('small','PID principal: '+result.pid,'break-text'))
       if(result.memoryBytes!=null) detail.append(node('small','RAM do serviço: '+(result.memoryBytes/1048576).toFixed(1)+' MiB','break-text'))
       if(result.cpuUsageNs!=null) detail.append(node('small','Tempo de CPU acumulado: '+(result.cpuUsageNs/1e9).toFixed(1)+' s','break-text'))
       if(result.tasks!=null) detail.append(node('small','Tarefas: '+result.tasks,'break-text'))
-      if(result.stale) detail.append(node('small','Prévia de compilação anterior; pare antes de iniciar outra.','break-text'))
+      if(result.logsSuppressed) detail.append(node('small','Logs de saída desativados nesta prévia para proteger as variáveis.','break-text'))
+      if(result.stale) detail.append(node('small','Prévia de compilação ou configuração anterior; pare antes de iniciar outra.','break-text'))
       for(const reason of result.reasons||[]) detail.append(node('small',reason,'break-text'))
-      detail.append(node('small','Sem publicação. Consulte novamente; o teste HTTP inicial aparece nos logs.','break-text'))
+      detail.append(node('small','Consulte a seção de publicação para verificar a exposição pelo domínio. O teste HTTP inicial aparece nos logs.','break-text'))
       for(const [id,key] of [['start','canStart'],['stop','canStop'],['restart','canRestart']]) $('hosting-node-process-'+id).hidden=!result[key]
     }
     target.replaceChildren(detail)
   } catch(error) { if(valid()) target.replaceChildren(node('p',error.message,'small break-text')) }
   finally { if(valid()) { hpNodeBusy=false; hpControls() } }
 }
+async function hpConnectivity() {
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open && hpView==='publish'
+  const target=$('hosting-node-connectivity-result')
+  hpNodeBusy=true; hpControls(); target.hidden=false; target.replaceChildren(node('p','Testando DNS e conexões externas…','small muted'))
+  const describe=(result,atlas=false)=>{
+    if(result?.state==='reachable') return atlas?'Resposta do protocolo MongoDB recebida; autenticação não testada.':'Conexão TLS confirmada; token não testado.'
+    if(result?.state==='not-configured') return 'Cadastre MONGODB_URI nas variáveis de ambiente.'
+    if(result?.state==='ambiguous') return 'Há URIs MongoDB diferentes; mantenha somente a configuração correta.'
+    if(result?.state==='unsupported') return 'Somente Atlas público, URI SRV ou host único na porta 27017.'
+    if(result?.stage==='srv') return 'Não foi possível confirmar os registros SRV públicos do Atlas.'
+    if(result?.stage==='dns') return 'DNS indisponível ou endereço não público bloqueado.'
+    return 'Conexão não confirmada. Confira rede, TLS e, no Atlas, a lista de acesso IP.'
+  }
+  try {
+    const result=await api(hpApi(name,'/node-connectivity'),'POST',{},{timeoutMs:50000})
+    if(!valid()) return
+    const detail=node('div','','hosting-feedback')
+    detail.dataset.state=result.atlas?.state==='reachable' && result.github?.state==='reachable'?'success':'warning'
+    detail.append(node('strong','MongoDB Atlas'),node('small',describe(result.atlas,true),'break-text'))
+    if(Number.isInteger(result.atlas?.tested)) detail.append(node('small',result.atlas.reachable+' de '+result.atlas.tested+' destinos responderam.'))
+    detail.append(node('strong','GitHub'),node('small',describe(result.github),'break-text'))
+    detail.append(node('small','Teste do painel, não da aplicação. Consulte a seção de execução para conferir a política de rede.','break-text'))
+    target.replaceChildren(detail)
+  } catch { if(valid()) target.replaceChildren(node('p','Não foi possível concluir o diagnóstico.','small break-text')) }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+}
+$('hosting-node-connectivity-check').addEventListener('click',hpConnectivity)
+async function hpConfig(mode='status') {
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  const mutate=mode!=='status', key=$('hosting-node-config-key').value.trim(), input=$('hosting-node-config-value')
+  if(mutate && !/^[A-Z][A-Z0-9_]{0,63}$/.test(key)) { $('hosting-node-config-key').focus(); return }
+  if(mode==='set' && !input.value) { input.focus(); return }
+  if(mode==='set' && /^(NEXT_PUBLIC_|VITE_)/.test(key) && !window.confirm('Esta variável poderá aparecer no JavaScript público. Não inclua segredos. Continuar?')) return
+  if(mode==='remove' && !window.confirm('Remover a variável '+key+'? O valor não poderá ser recuperado pelo painel.')) return
+  const payload=mutate?{operation:mode,key,...(mode==='set'?{value:input.value}:{})}:undefined
+  input.value=''
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open && hpView==='publish'
+  const target=$('hosting-node-config-result')
+  hpNodeBusy=true; hpControls(); target.hidden=false; target.replaceChildren(node('p','Consultando configuração…','small muted'))
+  try {
+    const result=await api(hpApi(name,'/node-config'),mutate?'POST':'GET',payload,{timeoutMs:50000})
+    if(!valid()) return
+    const detail=node('div','','hosting-feedback'); detail.dataset.state='success'
+    detail.append(node('strong',mutate?'Configuração atualizada':'Variáveis configuradas'))
+    for(const item of result.variables||[]) {
+      const button=node('button',item.name+' · '+(item.scope==='public-build'?'pública / build':'privada / execução'),'outline')
+      button.type='button'; button.addEventListener('click',()=>{ $('hosting-node-config-key').value=item.name; input.value=''; input.focus() }); detail.append(button)
+    }
+    if(!result.variables?.length) detail.append(node('small','Nenhuma variável configurada.'))
+    detail.append(node('small','Mudanças públicas exigem novo build; mudanças privadas exigem nova prévia. Valores não são retornados.','break-text'))
+    target.replaceChildren(detail); $('hosting-node-config-editor').hidden=false
+    if(mutate) { $('hosting-node-connectivity-result').hidden=true; $('hosting-node-connectivity-result').replaceChildren(); $('hosting-node-build-start').hidden=true; for(const id of ['start','stop','restart']) $('hosting-node-process-'+id).hidden=true; $('hosting-node-proxy-publish').hidden=true; }
+  } catch { if(valid()) target.replaceChildren(node('p','Não foi possível consultar ou alterar a configuração. Confira os limites e se a prévia foi parada.','small break-text')) }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+}
+for(const [id,mode] of [['check','status'],['save','set'],['remove','remove']]) $('hosting-node-config-'+id).addEventListener('click',()=>hpConfig(mode))
+async function hpProxy(mode='status') {
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  const mutate=mode!=='status'
+  if(mutate && $('hosting-node-proxy-'+mode).hidden) return
+  if(mode==='publish' && !window.confirm('Publicar o candidato Next.js? O supervisor tenta recuperar publicações novas; caso não consiga, restaura o site original.')) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open && hpView==='publish'
+  const target=$('hosting-node-proxy-result')
+  hpNodeBusy=true; hpControls()
+  for(const id of ['publish','restore']) $('hosting-node-proxy-'+id).hidden=true
+  target.hidden=false; target.replaceChildren(node('p','Consultando publicação…','small muted'))
+  try {
+    const result=await api(hpApi(name,'/node-proxy'),mutate?'POST':'GET',mutate?{operation:mode}:undefined,{timeoutMs:160000})
+    if(!valid()) return
+    const detail=node('div','','hosting-feedback')
+    detail.dataset.state=result.published?'success':'working'
+    detail.append(node('strong',result.published?(result.recoveryRegistered?'Proxy configurado · recuperação registrada':'Proxy configurado (temporário)'):'Site original / sem proxy'))
+    if(result.domain) detail.append(node('small','Domínio: '+result.domain,'break-text'))
+    if(result.processState) detail.append(node('small','Processo: '+result.processState,'break-text'))
+    if(result.recoveryRegistered && typeof result.supervisorActive==='boolean') detail.append(node('small','Supervisor: '+(result.supervisorActive?'ativo':'não confirmado'),'break-text'))
+    if(result.httpStatus) detail.append(node('small','Resposta HTTP da ponte: '+result.httpStatus,'break-text'))
+    if(result.warning) detail.append(node('small',result.warning,'break-text'))
+    for(const reason of result.reasons||[]) detail.append(node('small',reason,'break-text'))
+    detail.append(node('small','Recuperação registrada não garante disponibilidade externa. A rede externa precisa estar válida.','break-text'))
+    $('hosting-node-proxy-publish').hidden=!result.canPublish
+    $('hosting-node-proxy-restore').hidden=!(result.canRestore||result.published)
+    target.replaceChildren(detail)
+  } catch(error) { if(valid()) target.replaceChildren(node('p',error.message,'small break-text')) }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+}
+for(const [id,mode] of [['check','status'],['publish','publish'],['restore','restore']]) $('hosting-node-proxy-'+id).addEventListener('click',()=>hpProxy(mode))
 for(const [id,mode] of [['check','status'],['start','start'],['stop','stop'],['restart','restart'],['logs','logs']]) $('hosting-node-process-'+id).addEventListener('click',()=>hpProcess(mode))
 $('hosting-node-build-check').addEventListener('click',()=>hpBuild())
 $('hosting-node-build-start').addEventListener('click',()=>hpBuild('start'))
@@ -723,7 +928,7 @@ $('hosting-node-deps-check').addEventListener('click',()=>hpDependencies())
 $('hosting-node-deps-start').addEventListener('click',()=>hpDependencies(true))
 
 $('hosting-upload-submit').addEventListener('click',async () => {
-  if (hpUploading || !hpFile || hpInspection?.publishable === false || hpView !== 'publish' || !hpDialog.open) return
+  if (hpUploading || hpNodeBusy || !hpFile || hpInspection?.publishable === false || hpView !== 'publish' || !hpDialog.open) return
   const session = hpWizard
   const name = hpName
   const file = hpFile

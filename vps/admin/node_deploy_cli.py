@@ -1,0 +1,309 @@
+#!/usr/bin/python3
+"""One administrator command: deploy a trusted Next.js ZIP using the existing hosting pipeline."""
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+import managed_hosting as hosting
+import node_dependencies as deps
+import node_build as build
+import node_process as process
+import node_proxy as proxy
+import node_network as network
+import node_config as config
+
+DOMAIN = 'alsistemas.iguatama.online'
+LOCK_LIMIT = 8 * 1024**2
+
+
+def progress(message):
+    print(message, flush=True)
+
+
+def checked(args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def load_helper():
+    file = Path(__file__).resolve().parent / 'alsistemas-helper'
+    loader = importlib.machinery.SourceFileLoader('als_node_helper', str(file))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def snapshot_zip(source, dest):
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as src:
+        info = os.fstat(src.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 22 <= info.st_size <= hosting.MAX_ZIP:
+            raise hosting.HostingError('ZIP inválido ou acima do limite de 32 MiB.')
+        data = src.read(hosting.MAX_ZIP + 1)
+    if len(data) > hosting.MAX_ZIP:
+        raise hosting.HostingError('ZIP acima do limite de 32 MiB.')
+    dest.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def validate_manifest(package):
+    if not isinstance(package, dict) or package.get('workspaces') or package.get('overrides') or package.get('bundleDependencies') or package.get('bundledDependencies'):
+        raise hosting.HostingError('Manifesto npm não suportado.')
+    for key in ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'):
+        entries = package.get(key) or {}
+        if not isinstance(entries, dict): raise hosting.HostingError('Dependências inválidas.')
+        for name, value in entries.items():
+            if not re.fullmatch(r'(?:@[a-z0-9._-]+/)?[a-z0-9._-]+', name, re.I) or not isinstance(value, str) or not re.fullmatch(r'[0-9A-Za-z.*^~<>=| +\-]{1,160}', value):
+                raise hosting.HostingError('Somente dependências do registro npm são permitidas.')
+
+
+def package_entry(archive):
+    profile = hosting.source_profile(archive)
+    if not profile or profile['technology'] != 'nextjs' or not re.fullmatch(r'(22|24)(?:\.[xX*])?', profile.get('node') or ''):
+        raise hosting.HostingError('O ZIP deve conter Next.js e engines.node 22.x ou 24.x.')
+    names = [i.filename for i in archive.infolist() if not i.is_dir() and i.filename.endswith('package.json') and len(i.filename.split('/')) == (2 if profile['wrapped'] else 1)]
+    if len(names) != 1: raise hosting.HostingError('Manifesto principal ambíguo.')
+    package = json.loads(archive.read(names[0])); validate_manifest(package)
+    if not isinstance(package.get('scripts'), dict) or not all(isinstance(package['scripts'].get(k), str) for k in ('build','start')):
+        raise hosting.HostingError('Scripts build/start ausentes.')
+    if profile['lockfiles'] not in ([], ['package-lock.json']): raise hosting.HostingError('Somente package-lock.json é aceito.')
+    return profile, names[0]
+
+
+def provision_runtime(major):
+    existing = deps.runtime_path(major)
+    if existing: return existing
+    # Reuse the existing administrator-approved NodeSource trust anchor. Isolated apt lists;
+    # download and extract a package, never install/replace the host's Node.js.
+    key = Path('/usr/share/keyrings/nodesource.gpg')
+    if not key.is_file() or key.is_symlink() or key.stat().st_uid != 0 or key.stat().st_mode & 0o022:
+        raise hosting.HostingError('Runtime ausente e chave NodeSource não disponível. Importe o runtime assinado pela instrução 2.0.87 antes de repetir.')
+    base = deps.RUNTIMES
+    hosting.trusted_folder(base); hosting.trusted_folder(base.parent)
+    dest = base / str(major)
+    if os.path.lexists(dest): raise hosting.HostingError('Runtime existente inválido; não será sobrescrito.')
+    if shutil.disk_usage(base).free < 2 * 1024**3: raise hosting.HostingError('Reserve 2 GiB para provisionar o runtime.')
+    with tempfile.TemporaryDirectory(prefix='als-runtime-', dir='/var/tmp') as tmp:
+        work = Path(tmp); work.chmod(0o755)
+        lists = work/'lists'; lists.mkdir(mode=0o755)
+        archives = work/'archives'; archives.mkdir(mode=0o755)
+        source = work/'nodesource.list'
+        source.write_text(f'deb [signed-by={key}] https://deb.nodesource.com/node_{major}.x nodistro main\n'); source.chmod(0o644)
+        opts = ['-o',f'Dir::Etc::sourcelist={source}','-o','Dir::Etc::sourceparts=-','-o',f'Dir::State::lists={lists}','-o',f'Dir::Cache::archives={archives}','-o','Dir::Cache::pkgcache=','-o','Dir::Cache::srcpkgcache=','-o','APT::Get::List-Cleanup=0','-o','APT::Update::Error-Mode=any','-o','Acquire::Retries=1','-o','Acquire::https::Timeout=30']
+        checked(['/usr/bin/apt-get',*opts,'update'], timeout=180)
+        # Query only this signed source (installed versions may also appear in policy).
+        result = checked(['/usr/bin/apt-cache',*opts,'madison','nodejs'],capture_output=True,text=True,timeout=30)
+        versions = [line.split('|')[1].strip() for line in result.stdout.splitlines() if len(line.split('|'))==3 and f'deb.nodesource.com/node_{major}.x' in line.split('|')[2] and re.match(rf'^{major}\.\d+\.\d+',line.split('|')[1].strip())]
+        if not versions: raise hosting.HostingError('Nenhuma versão NodeSource compatível encontrada.')
+        checked(['/usr/bin/apt-get',*opts,'download','nodejs='+versions[0]],cwd=work,timeout=180)
+        packages=list(work.glob('nodejs_*.deb'))
+        if len(packages)!=1: raise hosting.HostingError('Pacote Node.js não confirmado.')
+        tree=work/'package'; tree.mkdir()
+        checked(['/usr/bin/dpkg-deb','-x',str(packages[0]),str(tree)],timeout=90)
+        node=tree/'usr/bin/node'; npm=tree/'usr/lib/node_modules/npm'
+        if not node.is_file() or node.is_symlink() or not (npm/'bin/npm-cli.js').is_file() or npm.is_symlink():
+            raise hosting.HostingError('Estrutura NodeSource inesperada; importe runtime assinado manualmente.')
+        with tempfile.TemporaryDirectory(prefix='.provision-',dir=base) as stage:
+            root=Path(stage)/'runtime'; (root/'bin').mkdir(parents=True); (root/'lib/node_modules').mkdir(parents=True)
+            shutil.copy2(node,root/'bin/node'); shutil.copytree(npm,root/'lib/node_modules/npm',symlinks=True)
+            # npm needs its normal executable on PATH for tooling; fixed relative link.
+            (root/'bin/npm').symlink_to('../lib/node_modules/npm/bin/npm-cli.js')
+            for folder,dirs,files in os.walk(root,followlinks=False):
+                for name in [*dirs,*files]:
+                    p=Path(folder)/name
+                    if p.is_symlink():
+                        if not p.resolve().is_relative_to(root): raise hosting.HostingError('Link externo no runtime.')
+                    else: os.chmod(p,0o755 if p.is_dir() or p.stat().st_mode & 0o111 else 0o644)
+            root.chmod(0o755); root.rename(dest)
+        if not deps.runtime_path(major): raise hosting.HostingError('Runtime provisionado, mas não validado.')
+    return dest
+
+
+def generate_lock(manifest, runtime, work):
+    validate_manifest(json.loads(manifest))
+    # The package is never executed as root. Only the manifest is mounted, not application code.
+    input_dir=work/'manifest'; input_dir.mkdir(mode=0o755); input_dir.chmod(0o755)
+    (input_dir/'package.json').write_bytes(manifest); (input_dir/'package.json').chmod(0o644)
+    token='als-node-lock-'+secrets.token_hex(12)
+    command='set -eu; cd "$STATE_DIRECTORY"; cp /mnt/package.json .; export HOME="$STATE_DIRECTORY" PATH="$1/bin:/usr/bin:/bin"; exec "$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund --no-progress --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/null --cache="$STATE_DIRECTORY/cache" --fetch-retries=1'
+    props=['Type=oneshot','DynamicUser=yes','NoNewPrivileges=yes','PrivateTmp=yes','PrivateDevices=yes','ProtectSystem=strict','ProtectHome=yes','RestrictNamespaces=yes','CapabilityBoundingSet=','MemoryMax=512M','MemorySwapMax=256M','CPUQuota=75%','TasksMax=64','TimeoutStartSec=600','StateDirectory='+token,'StateDirectoryMode=0700','UMask=0077','BindReadOnlyPaths='+str(input_dir)+':/mnt','InaccessiblePaths=-/var/www -/var/lib/alsistemas -/var/backups -/etc/alsistemas-vps -/var/lib/alsistemas-node-env -/etc/letsencrypt -/run/alsistemas-vps -/run/dbus -/run/mysqld -/run/php -/run/docker.sock','IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128']
+    args=['/usr/bin/systemd-run','--wait','--expand-environment=no','--unit='+token,*['--property='+p for p in props],'/bin/sh','-c',command,'als-lock',str(runtime)]
+    try:
+        checked(args,timeout=630)
+        path=Path('/var/lib/private')/token/'package-lock.json'
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+            st=os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>LOCK_LIMIT: raise hosting.HostingError('Lockfile gerado inválido.')
+            data=f.read(LOCK_LIMIT+1)
+        if len(data)>LOCK_LIMIT or json.loads(data).get('lockfileVersion')!=3: raise hosting.HostingError('Lockfile gerado incompatível.')
+        return data
+    finally:
+        subprocess.run(['/usr/bin/systemctl','stop',token+'.service'],capture_output=True,timeout=20)
+        # The generated state directory is private and named solely by this invocation.
+        path=Path('/var/lib/private')/token
+        if path.is_dir() and not path.is_symlink(): shutil.rmtree(path)
+        link=Path('/var/lib')/token
+        if link.is_symlink() and link.resolve()==path: link.unlink()
+
+
+def add_lock(original, output, entry, lock):
+    with zipfile.ZipFile(original) as src, zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist(): dst.writestr(info,src.read(info))
+        dst.writestr(entry.removesuffix('package.json')+'package-lock.json',lock)
+    if output.stat().st_size>hosting.MAX_ZIP: raise hosting.HostingError('ZIP com lockfile acima do limite.')
+    return hashlib.sha256(output.read_bytes()).hexdigest()
+
+
+def wait_job(token, kind, timeout, sleep=time.sleep):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        state=deps.unit_status(token,kind=kind)
+        if state=='installed': return
+        if state=='failed': raise hosting.HostingError(f'Tarefa {kind} falhou. Consulte journalctl -u {deps.unit_name(token,kind)}.service')
+        sleep(2)
+    raise hosting.HostingError(f'Tarefa {kind} não concluída. Consulte journalctl -u {deps.unit_name(token,kind)}.service')
+
+
+def resolve_project(helper, requested, domain):
+    helper.ensure_safe_root(helper.PROJECTS)
+    if requested: return helper.valid_name(requested)
+    matches=[]
+    for target in helper.PROJECTS.iterdir():
+        try: helper.valid_name(target.name); info=hosting.read_hosting(target)
+        except (helper.TaskError,hosting.HostingError,OSError,ValueError): continue
+        if info.get('domain')==domain: matches.append(target.name)
+    if len(matches)>1: raise hosting.HostingError('Domínio associado a mais de um projeto; informe --project.')
+    return matches[0] if matches else 'portal'
+
+
+def pack_candidate(target,work,output):
+    plan=hosting.candidate_status(target)
+    if plan.get('technology')!='nextjs' or plan.get('state') not in ('blocked','prepared'):
+        raise hosting.HostingError('Envie o ZIP e use Preparar código Node.js no painel, ou informe o caminho do ZIP.')
+    source=work/'private-source'; build.snapshot_source(target/hosting.NODE_CANDIDATE/'source',source)
+    with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as z:
+        for file in sorted(source.rglob('*')):
+            if file.is_file():
+                entry=zipfile.ZipInfo(file.relative_to(source).as_posix()); entry.compress_type=zipfile.ZIP_DEFLATED; entry.external_attr=0o100644<<16
+                z.writestr(entry,file.read_bytes())
+    if output.stat().st_size>hosting.MAX_ZIP: raise hosting.HostingError('Candidato acima do limite compactado.')
+    return hashlib.sha256(output.read_bytes()).hexdigest()
+
+
+def deploy(helper, args):
+    domain=helper.valid_domain(args.domain)
+    if not domain: raise hosting.HostingError('Informe um domínio válido.')
+    with tempfile.TemporaryDirectory(prefix='als-deploy-',dir='/var/tmp') as tmp:
+        work=Path(tmp); original=work/'source.zip'
+        with helper.task_lock():
+            name=resolve_project(helper,args.project,domain); target=helper.PROJECTS/name
+            if args.zip: digest=snapshot_zip(args.zip,original)
+            else:
+                if not target.is_dir(): raise hosting.HostingError('Projeto não encontrado; prepare o ZIP no painel primeiro.')
+                digest=pack_candidate(target,work,original)
+        with zipfile.ZipFile(original) as archive:
+            profile,entry=package_entry(archive); manifest=archive.read(entry)
+            if archive.testzip() is not None: raise hosting.HostingError('ZIP corrompido.')
+        major=int(profile['node'][:2])
+        with helper.task_lock():
+            helper.ensure_safe_root(helper.PROJECTS)
+            if not target.exists() and not target.is_symlink():
+                helper.execute_task({'action':'create_project','name':name,'type':'static','domain':domain,'displayName':'AL Sistemas Portal'})
+            info=hosting.read_hosting(target)
+            if info.get('domain')!=domain: raise hosting.HostingError('O domínio cadastrado não corresponde ao solicitado.')
+            _,_,_,_,token,_=proxy.config_state(target,helper.SITES_AVAILABLE,helper.SITES_ENABLED,helper.nginx_config)
+            if token: raise hosting.HostingError('Já existe publicação Node.js. Não será sobrescrita.')
+            if (helper.PROJECT_BACKUPS/name/'permissions-original.json').exists(): raise hosting.HostingError('Restaure permissões temporárias antes de implantar.')
+            for job in deps.records(deps.JOBS):
+                if deps.unit_status(job['id'],kind=job.get('kind','deps'))=='running': raise hosting.HostingError('Outra tarefa Node.js está ativa.')
+        progress('1/6 HTTPS: conferindo domínio e certificado...')
+        helper.enable_project_tls({'action':'enable_project_tls','name':name,'domain':domain},helper.task_lock)
+        with helper.task_lock():
+            # Serialize changes through the same mutex as the original privileged helper.
+            _,_,_,_,token,tls=proxy.config_state(target,helper.SITES_AVAILABLE,helper.SITES_ENABLED,helper.nginx_config)
+            if token or not tls: raise hosting.HostingError('Estado HTTPS alterado; implantação cancelada.')
+            progress('2/6 Preparando runtime e lockfile...')
+            runtime=provision_runtime(major)
+            bundle=original
+            if not profile['lockfiles']:
+                lock=generate_lock(manifest,runtime,work)
+                bundle=work/'locked.zip'; digest=add_lock(original,bundle,entry,lock)
+                if args.save_locked:
+                    # This is an explicit administrator destination; never overwrite.
+                    with args.save_locked.open('xb') as f: f.write(bundle.read_bytes())
+            with tempfile.TemporaryDirectory(prefix='.als-stage-',dir=target) as staging, zipfile.ZipFile(bundle) as archive:
+                plan=hosting.node_candidate(archive,target,Path(staging),0,digest)
+            if plan['state']!='prepared': raise hosting.HostingError(' '.join(plan['blockers']))
+            deps.validate_specs(target/hosting.NODE_CANDIDATE/'source')
+            if args.external:
+                progress('Preparando rede externa isolada...')
+                if not all(os.access(p,os.X_OK) for p in (network.IP,network.NFT,network.SLIRP)):
+                    checked(['/usr/bin/apt-get','update'],timeout=180)
+                    checked(['/usr/bin/apt-get','install','-y','--no-install-recommends','iproute2','nftables','slirp4netns'],timeout=300)
+                net=network.profile(target)
+                if net['mode']=='isolated': network.provision(target)
+                elif not net['ready']: raise hosting.HostingError('Perfil de rede existente inválido; não será substituído.')
+            if args.github_owner: config.save(target,'set','GITHUB_OWNER',args.github_owner)
+            progress('3/6 Instalando dependências...')
+            state=deps.status(target)
+            if state['state']!='installed' or not state['buildCompatible']:
+                task=deps.start(target); wait_job(task['job'],'deps',630)
+            progress('4/6 Compilando...')
+            if build.status(target)['state']!='built':
+                task=build.start(target); wait_job(task['job'],'build',930)
+            progress('5/6 Iniciando aplicação...')
+            task=process.start(target)
+            # A running systemd unit does not yet mean Next is listening. Retry only
+            # the existing reversible publish operation after startup delay.
+            time.sleep(12)
+            if process.process_info(task['job'],subprocess.run)['state']!='running': raise hosting.HostingError('Aplicação não permaneceu ativa; consulte os logs no painel.')
+            progress('6/6 Publicando e verificando HTTPS...')
+            try:
+                result=helper.execute_task({'action':'node_proxy_publish','name':name})
+            except proxy.UnconfirmedRollback:
+                raise
+            except (hosting.HostingError,helper.TaskError,OSError,subprocess.SubprocessError):
+                subprocess.run(['/usr/bin/systemctl','stop',deps.unit_name(task['job'],'preview')+'.service'],capture_output=True,timeout=20)
+                raise
+            try:
+                for path in ('/','/api/core/v1'):
+                    checked(['/usr/bin/curl','-q','--noproxy','*','--resolve',domain+':443:127.0.0.1','--fail','--silent','--show-error','--max-time','15','--output','/dev/null','https://'+domain+path],timeout=20)
+            except (OSError,subprocess.SubprocessError):
+                helper.execute_task({'action':'node_proxy_restore','name':name})
+                subprocess.run(['/usr/bin/systemctl','stop',deps.unit_name(task['job'],'preview')+'.service'],capture_output=True,timeout=20)
+                raise hosting.HostingError('Teste HTTPS falhou. Site anterior restaurado.') from None
+            progress('Publicação local confirmada: https://'+domain+' (confira também pelo navegador externo).')
+            return result
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('zip',nargs='?',type=Path,help='ZIP confiável; se omitido, usa código preparado no painel')
+    parser.add_argument('--project',help='Nome cadastrado no painel; padrão: detectar pelo domínio')
+    parser.add_argument('--domain',default=DOMAIN)
+    parser.add_argument('--external',action='store_true',help='Instala pré-requisitos e autoriza saída HTTPS/MongoDB isolada')
+    parser.add_argument('--github-owner',help='Conta pública do GitHub (opcional)')
+    parser.add_argument('--save-locked',type=Path,help='Cópia opcional do ZIP com lockfile (não sobrescreve)')
+    args=parser.parse_args()
+    if os.geteuid()!=0: parser.error('Execute como administrador via sudo em SSH; não no terminal restrito do painel.')
+    if args.github_owner and (not args.external or not re.fullmatch(r'[A-Za-z0-9-]{1,39}',args.github_owner)): parser.error('GitHub exige --external e nome de conta válido.')
+    os.umask(0o027)
+    try: deploy(load_helper(),args)
+    except (OSError,ValueError,RuntimeError,zipfile.BadZipFile,hosting.HostingError,subprocess.SubprocessError) as exc:
+        print('Implantação interrompida: '+str(exc),file=sys.stderr); return 1
+    except Exception as exc:
+        print('Implantação interrompida: '+str(exc),file=sys.stderr); return 1
+    return 0
+
+if __name__=='__main__': sys.exit(main())

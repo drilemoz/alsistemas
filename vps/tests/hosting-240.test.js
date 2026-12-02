@@ -188,6 +188,19 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
     }
     assert.equal((await call(processUrl+'-logs')).status,200)
     assert.deepEqual(actions.at(-1),{action:'node_process_logs',name:'uaicortes'})
+    const proxyUrl='/api/projects/uaicortes/hosting/node-proxy'
+    assert.equal((await call(proxyUrl,'GET',undefined,false)).status,401)
+    assert.equal((await call(proxyUrl,'POST',{operation:'publish'},true,false)).status,403)
+    assert.equal((await call('/api/projects/ficticio/hosting/node-proxy')).status,404)
+    assert.equal((await call(proxyUrl+'?domain=other.com')).status,400)
+    assert.equal((await call(proxyUrl,'POST',{operation:'publish',port:42})).status,400)
+    assert.equal((await call(proxyUrl,'POST',{operation:'exec'})).status,400)
+    assert.equal((await call(proxyUrl)).status,200)
+    assert.deepEqual(actions.at(-1),{action:'node_proxy_status',name:'uaicortes'})
+    for(const operation of ['publish','restore']) {
+      assert.equal((await call(proxyUrl,'POST',{operation})).status,200)
+      assert.deepEqual(actions.at(-1),{action:'node_proxy_'+operation,name:'uaicortes'})
+    }
     assert.equal(projects[0].release,undefined)
     assert.equal((await call('/api/projects/uaicortes/hosting/upload','POST',Buffer.alloc(50))).status,200)
     assert.equal((await call('/api/projects/uaicortes/hosting')).body.release.files,2)

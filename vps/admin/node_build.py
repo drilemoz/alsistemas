@@ -8,13 +8,14 @@ import stat
 import subprocess
 import time
 from pathlib import Path
+import node_config as config
 from managed_hosting import HostingError, NODE_CANDIDATE, candidate_status, trusted_folder
 from node_dependencies import (JOBS, RUNTIMES, MAX_JOBS, records, unit_name, unit_status,
                                runtime_path, build_user, validate_specs)
 
 # All paths/arguments are fixed or derived from root-owned records. Package code runs only
 # inside the transient unit, never in the helper. Do not parse generated artifacts as root.
-COMMAND = '''set -eu
+COMMAND = 'set -eu\n'+config.SHELL_LOADER+'''
 export HOME="$STATE_DIRECTORY" PATH="$1/bin:/usr/bin:/bin"
 export NEXT_TELEMETRY_DISABLED=1 CI=1 NODE_OPTIONS=--max-old-space-size=640
 work="$STATE_DIRECTORY/build-$3"
@@ -28,7 +29,7 @@ case "$4" in
   vite) rm -rf -- dist ;;
   *) exit 1 ;;
 esac
-"$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" --ignore-scripts --userconfig=/dev/null --globalconfig=/dev/null run build
+als_node "$1" "$1/lib/node_modules/npm/bin/npm-cli.js" --ignore-scripts --userconfig=/dev/null --globalconfig=/dev/null run build
 case "$4" in
   nextjs) test -s .next/BUILD_ID && test ! -L .next && test ! -L .next/BUILD_ID ;;
   vite) test -s dist/index.html && test ! -L dist && test ! -L dist/index.html ;;
@@ -44,6 +45,8 @@ def status(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
     jobs=records(base)
     dep=latest_for(jobs,target,plan,'deps')
     build=next((j for j in jobs if dep and j.get('kind')=='build' and j['project']==target.name and j['sha256']==plan.get('sha256') and j.get('dependencyJob')==dep['id']),None)
+    revision=config.load(target)['publicRevision']
+    if build and build.get('publicRevision','none')!=revision: build=None
     state=unit_status(build['id'],runner,'build') if build else 'empty'
     if state=='installed': state='built'
     reasons=list(plan.get('blockers',[]))
@@ -88,6 +91,7 @@ def start(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
     plan=candidate_status(target); dep=latest_for(jobs,target,plan,'deps')
     runtime=runtime_path(plan['runtimeMajor'],runtimes)
     if not runtime or not dep or dep.get('isolationVersion')!=2: raise HostingError('Dependências ou runtime indisponíveis.')
+    settings=config.load(target)
     source=target/NODE_CANDIDATE/'source'
     validate_specs(source)
     token=secrets.token_hex(12); folder=base/token; folder.mkdir(mode=0o700)
@@ -97,7 +101,8 @@ def start(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
         for name in ('package.json','package-lock.json'):
             if (snapshot/name).read_bytes()!=(base/dep['id']/'input'/name).read_bytes():
                 raise HostingError('Manifesto alterado desde a instalação; prepare e reinstale o candidato.')
-        data={'id':token,'kind':'build','project':target.name,'sha256':plan['sha256'],'created':time.time_ns(),'dependencyJob':dep['id']}
+        has_public=config.public_snapshot(settings,folder/'public-config.json')
+        data={'publicRevision':settings['publicRevision'],'id':token,'kind':'build','project':target.name,'sha256':plan['sha256'],'created':time.time_ns(),'dependencyJob':dep['id']}
         with (folder/'job.json').open('x') as f: json.dump(data,f); os.fchmod(f.fileno(),0o600)
     except BaseException:
         shutil.rmtree(folder); raise
@@ -108,8 +113,9 @@ def start(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
         'CapabilityBoundingSet=','UMask=0077','MemoryMax=1024M','MemorySwapMax=256M','CPUQuota=100%',
         'TasksMax=96','TimeoutStartSec=900','TimeoutStopSec=10','LimitFSIZE=268435456',
         'StateDirectory='+unit_name(dep['id']),'StateDirectoryMode=0700','BindReadOnlyPaths='+str(snapshot)+':/mnt/source',
-        'InaccessiblePaths=-/var/www -/var/lib/alsistemas -/var/backups -/etc/alsistemas-vps -/run/alsistemas-vps -/etc/letsencrypt -/run/mysqld -/run/php -/run/dbus -/run/systemd -/run/docker.sock',
+        'InaccessiblePaths=-/var/www -/var/lib/alsistemas -/var/backups -/etc/alsistemas-vps -/run/alsistemas-vps -/etc/letsencrypt -/run/mysqld -/run/php -/run/dbus -/run/systemd -/run/docker.sock -/var/lib/alsistemas-node-env -/run/systemd/journal -/dev/log',
         'IPAddressDeny=any','IPAddressAllow=localhost']
+    if has_public: properties.append('LoadCredential=als-app-config:'+str(folder/'public-config.json'))
     args=['/usr/bin/systemd-run','--no-block','--expand-environment=no','--unit='+unit_name(token,'build'),
           *['--property='+p for p in properties],'/bin/sh','-c',COMMAND,'als-node-build',str(runtime),str(plan['runtimeMajor']),token,plan['technology']]
     result=runner(args,capture_output=True,text=True,timeout=12)

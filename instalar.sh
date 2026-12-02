@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AL Sistemas VPS 2.0.89: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
+# AL Sistemas VPS 2.0.96: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 umask 027
@@ -154,16 +154,17 @@ done
 [[ ! -L /usr/local/libexec/alsistemas-helper ]] || fail 'Helper existente é um link simbólico; operação recusada.'
 install -o root -g root -m 0700 "$BASE/vps/admin/helper.py" /usr/local/libexec/alsistemas-helper
 # Runtime independente e registros de tarefas privados (não instala binários automaticamente).
-for dir in /opt/alsistemas-node /opt/alsistemas-node/runtimes /var/lib/alsistemas-node; do
+for dir in /opt/alsistemas-node /opt/alsistemas-node/runtimes /var/lib/alsistemas-node /var/lib/alsistemas-node-env /var/lib/alsistemas-node-network; do
   [[ ! -L "$dir" ]] || fail 'Diretório Node.js é link simbólico.'
   if [[ -e "$dir" ]]; then
     [[ -d "$dir" && "$(stat -c %u "$dir")" == 0 && -z "$(find "$dir" -maxdepth 0 -perm /022 -print)" ]] || fail 'Diretório Node.js não confiável.'
   fi
-  install -d -o root -g root -m 0755 "$dir"
+  mode=0755; [[ "$dir" != /var/lib/alsistemas-node* ]] || mode=0700
+  install -d -o root -g root -m "$mode" "$dir"
 done
-chmod 0700 /var/lib/alsistemas-node
+chmod 0700 /var/lib/alsistemas-node /var/lib/alsistemas-node-env /var/lib/alsistemas-node-network
 # Rotinas isoladas de manutenção de projetos externos; somente o helper fixo usa sudo.
-for candidate in project_diagnostics.py project_upload_limits.py project_maintenance.py project_updater.py other_project_permissions.py project_explorer.py domain_redirects.py managed_hosting.py node_dependencies.py node_runtime.py node_build.py node_process.py package_policy.py mongo_repo.py admin_services.py host_reboot.py; do
+for candidate in project_diagnostics.py project_upload_limits.py project_maintenance.py project_updater.py other_project_permissions.py project_explorer.py domain_redirects.py managed_hosting.py node_dependencies.py node_runtime.py node_build.py node_process.py node_proxy.py node_config.py node_connectivity.py node_network.py node_network_cli.py node_deploy_cli.py node_supervisor.py package_policy.py mongo_repo.py admin_services.py host_reboot.py; do
   [[ ! -L "/usr/local/libexec/$candidate" ]] || fail 'Script de projeto existente é link simbólico.'
   install -o root -g root -m 0700 "$BASE/vps/admin/$candidate" "/usr/local/libexec/$candidate"
 done
@@ -239,7 +240,7 @@ RestartSec=5
 UMask=0077
 ProtectSystem=strict
 ReadWritePaths=/run/alsistemas-vps /var/lib/alsistemas /var/backups/alsistemas-vps /var/backups/alsistemas /var/www/projetos /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/alsistemas-vps /var/log/nginx -/run/nginx.pid -/etc/letsencrypt -/var/lib/letsencrypt -/var/log/letsencrypt
-ReadWritePaths=/var/lib/alsistemas-node
+ReadWritePaths=/var/lib/alsistemas-node /var/lib/alsistemas-node-env
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
@@ -439,7 +440,7 @@ sed -i "/^Environment=ALS_PORT=/a Environment=ALS_ORIGIN=$ORIGIN" /etc/systemd/s
 PREVIOUS_CORE="$(python3 "$BASE/vps/admin/core_switch.py" activate "$STAGED_CORE" /opt/alsistemas-vps/current)" || fail 'Não foi possível ativar a versão preparada.'
 CORE_ACTIVATED=1
 # Terminal em UID separado; nenhuma alteração no sudoers ou no confinamento do painel.
-for unit in alsistemas-terminal.socket alsistemas-terminal@.service; do
+for unit in alsistemas-terminal.socket alsistemas-terminal@.service alsistemas-node-supervisor.service alsistemas-node-supervisor.timer; do
   target="/etc/systemd/system/$unit"
   [[ ! -L "$target" ]] || fail 'Unidade do terminal é link simbólico.'
   if [[ -e "$target" ]]; then
@@ -633,6 +634,7 @@ HEALTH
 then
   fail 'A nova versão não respondeu ao teste de saúde; restauração do núcleo anterior acionada.'
 fi
+systemctl enable --now alsistemas-node-supervisor.timer || log 'Aviso: supervisor Node.js indisponível; restauração automática não habilitada.'
 log 'Verificações finais:'
 /usr/bin/node --version
 nginx -t
