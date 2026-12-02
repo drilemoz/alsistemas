@@ -1242,3 +1242,5 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 #hosting-deploy-retry{grid-column:1/-1}
 #hosting-auto-status[data-state=failed]{background:var(--surface);color:var(--text);border:1px solid var(--border);border-inline-start:4px solid var(--danger)}
 #hosting-auto-status[data-state=failed]>strong{color:var(--danger)}
+
+.update-state-error,.update-step-list li.step-failed{color:var(--danger,#b42318);font-weight:700}.update-step-list li.step-failed{border-color:var(--danger,#b42318)}

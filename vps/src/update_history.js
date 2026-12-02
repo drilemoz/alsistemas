@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { dataPath } from './store.js'
 const files = { 'al-sistemas-vps': 'core-update-history.json', iguatamaonline: 'project-update-history.json' }
 const maxBytes = 256 * 1024
-const stages = new Set(['queued','checking','downloading','validating','backup','installing','verifying','migrating','rolling_back','completed','failed','up_to_date'])
+const stages = new Set(['queued','checking','downloading','validating','backup','installing','verifying','migrating','rolling_back','completed','failed','up_to_date','cancelled'])
 const textFields = {
   operationId: /^[a-f0-9]{24}$/, updatedAt: /^[0-9T:.+Z-]{19,40}$/, startedAt: /^[0-9T:.+Z-]{19,40}$/,
   mode: /^(file|github)$/, installedBefore: /^\d{1,9}(\.\d{1,9}){2}$/, targetVersion: /^\d{1,9}(\.\d{1,9}){2}$/, installed: /^\d{1,9}(\.\d{1,9}){2}$/,

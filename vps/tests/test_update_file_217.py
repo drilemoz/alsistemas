@@ -44,7 +44,7 @@ class UpdateFileTests(unittest.TestCase):
                     (target / 'package.json').write_text(json.dumps({'version': '2.0.17'}))
                 with patch.multiple(u, DATA=data, BACKUP=backup, TARGET=target, HELPER=helper, UNIT=unit,
                                     SUDOERS=sudoers), patch.object(u, 'trusted_local_archive', lambda _: True), \
-                     patch.object(u, 'status', lambda stage, msg, **kw: events.append(stage)), \
+                     patch.object(u, 'checkpoint'), patch.object(u, 'status', lambda stage, msg, **kw: events.append(stage)), \
                      patch.object(u.os, 'geteuid', lambda: 0), patch.object(u, 'health', lambda: True), \
                      patch.object(u, 'wait_healthy', lambda _: True), patch.object(u, 'run_installer', installer):
                     if valid:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 FILES = {'al-sistemas-vps': 'core-update-history.json', 'iguatamaonline': 'project-update-history.json'}
 STAGES = frozenset(('queued', 'checking', 'downloading', 'validating', 'backup', 'installing',
-                    'verifying', 'migrating', 'rolling_back', 'completed', 'failed', 'up_to_date'))
+                    'verifying', 'migrating', 'rolling_back', 'completed', 'failed', 'up_to_date', 'cancelled'))
 MAX_BYTES = 256 * 1024
 MAX_OPERATIONS = 30
 MAX_STEPS = 20

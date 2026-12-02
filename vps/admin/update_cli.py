@@ -11,7 +11,7 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from update_intake import stage_archive, publish_request, remove_own_request, read_small_json
+from update_intake import stage_archive, publish_request, remove_own_request, read_small_json, control_gate, control_status
 
 BACKUP = Path('/var/backups/alsistemas')
 REQUEST = Path('/etc/alsistemas-vps/update-request.json')
@@ -41,8 +41,13 @@ def submit(source):
     for directory in (BACKUP, REQUEST.parent):
         if directory.is_symlink() or not directory.is_dir() or directory.stat().st_uid != 0 or directory.stat().st_mode & 0o022:
             raise RuntimeError('Diretório administrativo ausente ou inseguro; instale o painel primeiro.')
-    state = subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', SERVICE], timeout=10)
-    if state.returncode != 3 or REQUEST.exists() or REQUEST.is_symlink():
+    with control_gate(REQUEST):
+        return submit_locked(source)
+
+
+def submit_locked(source):
+    info = control_status(REQUEST, DATA)
+    if not info['idle'] or info['orphan'] or REQUEST.exists() or REQUEST.is_symlink():
         raise RuntimeError('Atualizador ocupado ou serviço indisponível.')
     token = secrets.token_hex(12)
     staged = BACKUP / f'upload-{token}.zip'
@@ -77,7 +82,7 @@ def wait_result(token, timeout=650):
                 if stage != previous:
                     print(f'[{stage}] {str(data.get("message", ""))[:350]}', flush=True)
                     previous = stage
-                if stage == 'failed':
+                if stage in ('failed','cancelled'):
                     return 1
                 if stage in ('completed', 'up_to_date'):
                     with urllib.request.urlopen('http://127.0.0.1:8181/api/health', timeout=5) as response:

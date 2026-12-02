@@ -19,7 +19,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from update_intake import safe_release_url, remove_own_request, deployment_lock
+from update_intake import safe_release_url, remove_own_request, deployment_lock, checkpoint, control_gate, write_control, UpdateCancelled
 from update_history import record_safely
 import secrets
 
@@ -285,6 +285,8 @@ def apply(request=None):
     backup_state = None
     def progress(stage, message, **extra):
         nonlocal failed_stage
+        if request and request.get('id') and stage in ('checking','downloading','validating','up_to_date'):
+            checkpoint(REQUEST, request['id'])
         if stage != 'rolling_back':
             failed_stage = stage
         status(stage, message, **extra)
@@ -367,6 +369,7 @@ def apply(request=None):
                 return
             if not health():
                 raise RuntimeError('Painel não respondeu à verificação inicial')
+            if request and request.get('id'): checkpoint(REQUEST, request['id'], commit=True)
             progress('backup', 'Criando cópia de segurança antes da instalação', target=installed, archive=archive_name, candidateVersion=installed, installedBefore=current)
             ensure_capacity(expanded_bytes)
             snapshot = BACKUP / f'pre-update-{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}-{os.getpid()}'
@@ -381,7 +384,8 @@ def apply(request=None):
                                  (Path('/etc/systemd/system/alsistemas-updater.service'), 'updater-service'),
                                  (Path('/usr/local/libexec/update_intake.py'), 'update-intake'),
                                  (Path('/usr/local/libexec/update_cli.py'), 'update-cli'),
-                                 (Path('/usr/local/libexec/update_history.py'), 'update-history')):
+                                 (Path('/usr/local/libexec/update_history.py'), 'update-history'),
+                                 (Path('/usr/local/libexec/alsistemas-inbox'), 'inbox')):
                 if source.is_file(): shutil.copy2(source, snapshot / name)
             backup_state = 'ready'
             progress('installing', 'Instalando arquivos e reiniciando o serviço', target=installed, archive=archive_name, backupSnapshot=snapshot.name, backupState=backup_state, candidateVersion=installed, installedBefore=current)
@@ -406,7 +410,8 @@ def apply(request=None):
                                    (Path('/etc/systemd/system/alsistemas-updater.service'), 'updater-service'),
                                    (Path('/usr/local/libexec/update_intake.py'), 'update-intake'),
                                    (Path('/usr/local/libexec/update_cli.py'), 'update-cli'),
-                                 (Path('/usr/local/libexec/update_history.py'), 'update-history')):
+                                 (Path('/usr/local/libexec/update_history.py'), 'update-history'),
+                                 (Path('/usr/local/libexec/alsistemas-inbox'), 'inbox')):
                     if (snapshot / name).is_file():
                         try:
                             shutil.copy2(snapshot / name, dest)
@@ -427,6 +432,9 @@ def apply(request=None):
             progress('completed', 'Versão instalada e verificada. Atualize a página para carregar a nova interface.',
                    installed=installed, target=installed, archive=archive_name, backupSnapshot=snapshot.name,
                    candidateVersion=installed, percent=100)
+    except UpdateCancelled as err:
+        status('cancelled', str(err), installed=current)
+        return
     except Exception as err:
         diagnostics = {'installedBefore': current, 'mode': mode, 'errorType': type(err).__name__, 'failedStage': failed_stage, 'recovery': recovery, 'backupState': backup_state}
         if target_version is not None:
@@ -479,9 +487,12 @@ def main():
         sys.exit(1)
     finally:
         # O pedido só existe enquanto é consumido; nunca repetir upload automaticamente.
-        if request and remove_own_request(REQUEST, request['id']):
-            if request['mode'] == 'file':
-                (BACKUP / request['archive']).unlink(missing_ok=True)
+        if request:
+            with control_gate(REQUEST):
+                if remove_own_request(REQUEST, request['id']):
+                    write_control(REQUEST, request['id'], 'closed')
+                    if request['mode'] == 'file':
+                        (BACKUP / request['archive']).unlink(missing_ok=True)
 
 
 

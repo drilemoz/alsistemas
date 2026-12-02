@@ -164,7 +164,7 @@ export function updateTargets(version, portalRepo) {
     const stage = state.stage === 'complete' ? 'completed' : state.stage
     return {
       operationId: state[idKey] || null, stage,
-      terminal: ['completed', 'failed', 'up_to_date'].includes(stage),
+      terminal: ['completed', 'failed', 'up_to_date', 'cancelled'].includes(stage),
       updatedAt: state[timeKey] || null, message: state.message || null,
       version: state.target || state.version || state.installed || null
     }
@@ -172,7 +172,7 @@ export function updateTargets(version, portalRepo) {
   const prefix = '/api/projects/iguatamaonline/update'
   return { schema: 1, maxUploadBytes: 32 * 1024 * 1024, targets: [
     { id: 'al-sistemas-vps', installed: version, repo: core.repo,
-      routes: { release: '/api/updates/availability', github: '/api/updates/apply', upload: '/api/updates/upload', status: '/api/updates', history: '/api/updates/history' },
+      routes: { release: '/api/updates/availability', github: '/api/updates/apply', upload: '/api/updates/upload', status: '/api/updates', history: '/api/updates/history', control:'/api/updates/control', cancel:'/api/updates/cancel' },
       status: normalize(core.status, 'id', 'time') },
     { id: 'iguatamaonline', repo: portalRepo,
       routes: { release: `${prefix}/release`, github: `${prefix}/github`, upload: `${prefix}/upload`, status: `${prefix}/status`, history: '/api/updates/history' },

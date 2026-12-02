@@ -3414,8 +3414,8 @@ function paintRelease() {
   const operation=info?.status
   $('update-last-operation').textContent=stage==='completed' ? 'v'+info.installed+' instalada e verificada.' :
     operation ? updateStageLabel(stage)+' · '+(operation.message||'') : 'Nenhuma operação registrada.'
-  $('view-update-progress').hidden=!operation
-  $('view-update-progress').textContent=busy?'Acompanhar':'Ver detalhes'
+  $('view-update-progress').hidden=false
+  $('view-update-progress').textContent=busy?'Acompanhar':operation?'Ver detalhes':'Verificar operação'
   $('apply-update').hidden=!ready
   $('apply-update').disabled=busy||!ready
   $('upload-update').disabled=busy
@@ -3515,6 +3515,8 @@ const updateSteps = [
 const updateBusy = new Set(['queued', 'checking', 'uploading', 'downloading', 'validating', 'backup', 'installing', 'verifying', 'rolling_back'])
 let updatePollingTimeout = null
 let currentOperation = null
+let updateControl = null
+let updateControlGeneration = 0
 let latestUpdateReport = ''
 let lastSelectedZip = null
 function rememberUpdateZip(file) {
@@ -3539,7 +3541,7 @@ function updateConnectionTimestamp(state) {
   const recent = date && !Number.isNaN(date.getTime()) ? ` · último registro da etapa às ${date.toLocaleTimeString('pt-BR')}` : ''
   progressConnection(`Conectado ao painel · consulta às ${new Date().toLocaleTimeString('pt-BR')}${recent}`)
 }
-const updateHistoryLabels = {queued:'Na fila',checking:'Consultando release',downloading:'Download',validating:'Validação',backup:'Backup',installing:'Instalação',verifying:'Verificação',migrating:'Migração do banco',rolling_back:'Reversão',completed:'Concluída',failed:'Falhou',up_to_date:'Já atualizado'}
+const updateHistoryLabels = {queued:'Na fila',checking:'Consultando release',downloading:'Download',validating:'Validação',backup:'Backup',installing:'Instalação',verifying:'Verificação',migrating:'Migração do banco',rolling_back:'Reversão',completed:'Concluída',failed:'Falhou',up_to_date:'Já atualizado',cancelled:'Cancelada'}
 const updateHistoryRecovery = {attempted:'Reversão iniciada; resultado não registrado',confirmed:'Reversão concluída pelo executor',unconfirmed:'Reversão não confirmada',assisted_required:'Recuperação assistida necessária'}
 const updateHistoryBackup = {creating:'Criação iniciada, não confirmada',ready:'Criação concluída na operação',removed:'Cópia parcial removida',unconfirmed:'Não confirmado'}
 const updateHistoryReasons = {integrity:'Possível divergência de integridade',compatibility:'Possível incompatibilidade do pacote',capacity:'Possível falta de espaço',concurrency:'Outra atualização ou restauração em andamento',download:'Consulta ou download',health:'Verificação após instalação',migration:'Migração ou verificação do banco',backup:'Preparação ou criação do backup',installation:'Instalação',validation:'Validação do pacote ou pré-requisitos',startup:'Inicialização do serviço',unknown:'Causa não classificada'}
@@ -3586,7 +3588,7 @@ async function loadUpdateHistory() {
     for (const op of result.operations) {
       const details = node('details', '', 'update-history-entry')
       const stage = updateHistoryLabels[op.stage] || op.stage
-      const terminal = ['completed','failed','up_to_date'].includes(op.stage)
+      const terminal = ['completed','failed','up_to_date','cancelled'].includes(op.stage)
       const summary = `${stage}${op.targetVersion ? ' · v' + op.targetVersion : ''} · ${historyDate(op.updatedAt)}`
       details.append(node('summary', summary), node('p', terminal ? '' : 'Última etapa registrada; não confirma que o processo esteja ativo.', 'small muted'), node('pre', historyDetails(op).join('\n'), 'release-text'))
       list.append(details); lines.push(summary, ...historyDetails(op), '')
@@ -3661,12 +3663,13 @@ function openProgress() {
   $('view-update-progress').classList.remove('hidden')
 }
 function updateStageLabel(stage) {
-  return updateSteps.find(([key]) => key === stage)?.[1] || ({failed:'Falha na atualização', up_to_date:'Nenhuma versão nova', rolling_back:'Revertendo instalação', stalled:'Progresso interrompido'})[stage] || 'Estado não informado'
+  return updateSteps.find(([key]) => key === stage)?.[1] || ({failed:'Falha na atualização', up_to_date:'Nenhuma versão nova', rolling_back:'Revertendo instalação', stalled:'Progresso interrompido', cancelled:'Atualização cancelada', rejected:'Solicitação recusada', idle:'Nenhuma atualização registrada'})[stage] || 'Estado não informado'
 }
 function showUpdateProgress(state) {
   const stage = state?.stage || 'queued'
   const label=updateStageLabel(stage)
   $('update-progress-state').textContent = label
+  $('update-progress-state').classList.toggle('update-state-error', ['failed','stalled','rejected'].includes(stage))
   $('update-progress-message').textContent = state?.message || 'Verificando a atualização no servidor.'
   showProgressSource()
   const percent = Number(state?.percent)
@@ -3674,25 +3677,69 @@ function showUpdateProgress(state) {
   $('update-progress-track').classList.toggle('indeterminate', !determinate && updateBusy.has(stage))
   $('update-progress-fill').style.width = determinate ? `${percent}%` : (updateBusy.has(stage) ? '' : '0%')
   $('update-progress-track').setAttribute('aria-valuenow', determinate ? String(percent) : '0')
-  $('update-progress-percent').textContent = determinate ? (stage === 'completed' ? 'Concluído · 100%' : `Transferência: ${percent}%`) : (updateBusy.has(stage) ? 'Etapa em andamento · progresso percentual indisponível' : 'Operação finalizada')
+  $('update-progress-percent').textContent = determinate ? (stage === 'completed' ? 'Concluído · 100%' : `Transferência: ${percent}%`) : (updateBusy.has(stage) ? 'Etapa em andamento · progresso percentual indisponível' : stage === 'rejected' ? 'Nova solicitação não confirmada' : stage === 'idle' ? 'Sem operação registrada' : 'Operação finalizada')
   $('update-step-list').replaceChildren()
   const sequence = updateSteps.filter(([key]) => updateMethod === 'file' ? key !== 'downloading' && key !== 'checking' : key !== 'uploading')
-  const index = sequence.findIndex(([key]) => key === stage)
+  const index = sequence.findIndex(([key]) => key === (stage === 'failed' ? state?.failedStage : stage))
   for (const [i, [key, name]] of sequence.entries()) {
     const li = node('li', `${i < index || stage === 'completed' ? '✓' : i === index ? '●' : '○'} ${name}`)
     if (i < index || stage === 'completed') li.classList.add('done')
-    if (i === index && stage !== 'completed') li.classList.add('active')
+    if (i === index && stage !== 'completed') li.classList.add(stage === 'failed' ? 'step-failed' : 'active')
     $('update-step-list').append(li)
   }
-  if (stage === 'failed' || stage === 'stalled') latestUpdateReport = composeUpdateReport(state)
+  if (['failed','stalled','rejected'].includes(stage)) latestUpdateReport = composeUpdateReport(state)
   else if (updateBusy.has(stage) || stage === 'completed') latestUpdateReport = ''
-  $('update-report-open').classList.toggle('hidden', !(stage === 'failed' || stage === 'stalled'))
-  const terminal = ['completed', 'failed', 'up_to_date', 'stalled'].includes(stage)
+  $('update-report-open').classList.toggle('hidden', !['failed','stalled','rejected'].includes(stage))
+  const terminal = ['completed', 'failed', 'up_to_date', 'stalled', 'cancelled', 'rejected', 'idle'].includes(stage)
   $('update-progress-reload').classList.toggle('hidden', stage !== 'completed')
   $('update-progress-reload').textContent = 'Atualizar página'
   $('update-progress-close').textContent = terminal ? 'Fechar' : 'Ocultar'
-  if (terminal && stage !== 'stalled') { try { sessionStorage.removeItem('als-update-id'); sessionStorage.removeItem('als-update-zip') } catch {} }
+  if (terminal && !['stalled','rejected'].includes(stage)) { try { sessionStorage.removeItem('als-update-id'); sessionStorage.removeItem('als-update-zip') } catch {} }
 }
+async function refreshUpdateControl() {
+  const generation=++updateControlGeneration
+  const button=$('update-control-cancel')
+  button.classList.add('hidden'); updateControl=null
+  try {
+    const data=await api('/api/updates/control','GET',undefined,{timeoutMs:12000})
+    if (generation!==updateControlGeneration) return null
+    updateControl=data
+    $('update-control-status').textContent=`${data.message} Serviço: ${data.activeState}/${data.subState}.`
+    button.textContent=data.orphan?'Encerrar pendência':'Cancelar atualização'
+    button.classList.toggle('hidden',!data.canCancel)
+    return data
+  } catch(error) {
+    if (generation===updateControlGeneration) $('update-control-status').textContent='Não foi possível verificar o serviço: '+error.message
+    return null
+  }
+}
+async function inspectUpdateOperation() {
+  const info=await loadUpdateInfo()
+  if (info.status) {
+    currentOperation=info.status.id||null; updateMethod=info.status.mode||updateMethod
+    showUpdateProgress(info.status); updateConnectionTimestamp(info.status)
+  } else showUpdateProgress({stage:'idle',message:'Nenhuma atualização registrada neste servidor.'})
+  const control=await refreshUpdateControl()
+  if (control && !control.idle) {
+    if (control.operationId) currentOperation=control.operationId
+    beginUpdatePolling()
+  }
+}
+$('update-control-check').addEventListener('click',async()=>{
+  try { await inspectUpdateOperation() } catch(error) { progressConnection(error.message,true) }
+})
+$('update-control-cancel').addEventListener('click',async()=>{
+  const selected=updateControl
+  if (!selected?.canCancel || !selected.operationId) return
+  if (!await confirmAction(selected.orphan?'Encerrar a solicitação pendente sem interromper serviços?':'Solicitar cancelamento antes da instalação? A tarefa terminará no próximo ponto seguro.', 'Confirmar cancelamento')) return
+  const button=$('update-control-cancel'); button.disabled=true
+  try {
+    const result=await api('/api/updates/cancel','POST',{id:selected.operationId},{timeoutMs:15000})
+    await inspectUpdateOperation()
+    progressConnection(result.message)
+  } catch(error) { await refreshUpdateControl(); progressConnection(error.message,true) }
+  finally { button.disabled=false }
+})
 function clearUpdateTimer() { if (updatePollingTimeout) clearTimeout(updatePollingTimeout); updatePollingTimeout = null }
 function beginUpdatePolling() {
   clearUpdateTimer()
@@ -3705,9 +3752,11 @@ function beginUpdatePolling() {
       if (info.status && (!currentOperation || info.status.id === currentOperation)) {
         updateMethod = info.status.mode || updateMethod
         showUpdateProgress(info.status)
-        if (!updateBusy.has(info.status.stage)) return
+        const control=$('update-progress-dialog').open ? await refreshUpdateControl() : null
+        if (!updateBusy.has(info.status.stage) && (!control || control.idle)) return
       } else if (currentOperation) {
         progressConnection('Conectado, mas o serviço ainda não informou o estado desta operação.', true)
+        if ($('update-progress-dialog').open) await refreshUpdateControl()
       }
     } catch (error) {
       errors++
@@ -3738,6 +3787,7 @@ function beginTrackedUpdate(result) {
   try { if (currentOperation) sessionStorage.setItem('als-update-id', currentOperation) } catch {}
   showUpdateProgress({ stage:'queued', message:result.message || 'Solicitação recebida.' })
   progressConnection('Pedido aceito · aguardando a primeira atualização do instalador.')
+  void refreshUpdateControl()
   beginUpdatePolling()
 }
 async function resumeUpdateIfNeeded() {
@@ -3785,13 +3835,13 @@ $('update-progress-close').addEventListener('click', () => $('update-progress-di
 $('update-progress-reload').addEventListener('click', () => window.location.reload())
 $('update-report-open').addEventListener('click', () => {
   if (!latestUpdateReport) return
-  $('update-report-text').textContent = latestUpdateReport
+  $('update-report-text').textContent = latestUpdateReport + (updateControl ? '\nEstado confirmado do atualizador: '+JSON.stringify(updateControl) : '')
   $('update-report-dialog').showModal()
 })
 $('update-report-copy').addEventListener('click', async () => {
   if (!latestUpdateReport) return
   try {
-    await navigator.clipboard.writeText(latestUpdateReport)
+    await navigator.clipboard.writeText($('update-report-text').textContent)
     notice('Relatório copiado. Revise antes de compartilhá-lo.')
   } catch {
     const selection = window.getSelection()
@@ -3801,7 +3851,7 @@ $('update-report-copy').addEventListener('click', async () => {
 })
 $('update-report-download').addEventListener('click', () => {
   if (!latestUpdateReport) return
-  const blob = new Blob([latestUpdateReport + '\n'], { type:'text/plain;charset=utf-8' })
+  const blob = new Blob([latestUpdateReport + (updateControl ? '\nEstado confirmado do atualizador: '+JSON.stringify(updateControl) : '') + '\n'], { type:'text/plain;charset=utf-8' })
   const link = document.createElement('a')
   const url = URL.createObjectURL(blob)
   link.href = url
@@ -3813,15 +3863,8 @@ $('update-report-download').addEventListener('click', () => {
 })
 $('view-update-progress').addEventListener('click', async () => {
   openProgress()
-  try {
-    const info = await loadUpdateInfo()
-    if (info.status) {
-      updateMethod = info.status.mode || updateMethod
-      currentOperation = info.status.id || null
-      showUpdateProgress(info.status)
-      if (updateBusy.has(info.status.stage)) beginUpdatePolling()
-    } else showUpdateProgress({stage:'idle', message:'Nenhuma atualização registrada neste servidor.'})
-  } catch (error) { showUpdateProgress({stage:'failed', message:error.message, httpStatus:error.httpStatus}) }
+  try { await inspectUpdateOperation() }
+  catch (error) { showUpdateProgress({stage:'rejected', message:error.message, httpStatus:error.httpStatus}); progressConnection(error.message,true) }
 })
 function sendZip(file, onProgress) {
   return new Promise((resolve, reject) => {
@@ -3853,6 +3896,8 @@ $('update-apply-form').addEventListener('submit', async e => {
     return
   }
   button.disabled = true
+  clearUpdateTimer(); currentOperation=null; updateControl=null; updateControlGeneration++
+  $('update-control-cancel').classList.add('hidden'); $('update-control-status').textContent=''
   rememberUpdateZip(updateMethod === 'file' ? file : null)
   $('update-dialog').close()
   openProgress()
@@ -3866,7 +3911,13 @@ $('update-apply-form').addEventListener('submit', async e => {
     syncFilePicker('update-file-input', 'update-file-name', 'Nenhum arquivo selecionado.')
     beginTrackedUpdate(result)
   } catch (error) {
-    showUpdateProgress({ stage:'failed', message:error.message, mode:updateMethod, httpStatus:error.httpStatus })
+    showUpdateProgress({ stage:'rejected', message:error.message, mode:updateMethod, httpStatus:error.httpStatus })
+    progressConnection('Pedido não confirmado pelo servidor; verificando se já existe uma operação.',true)
+    const control=await refreshUpdateControl()
+    if (control && !control.idle) {
+      currentOperation=control.operationId||null
+      try { await inspectUpdateOperation() } catch {}
+    }
   } finally { button.disabled = false }
 })
 

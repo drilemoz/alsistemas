@@ -30,7 +30,7 @@ test('Atualizações separa o botão principal de ZIP e andamento', () => {
 test('Relatório do erro em diálogo com cópia e download, disponível em falhas', () => {
   for (const id of ['update-report-dialog','update-report-open','update-report-text','update-report-copy','update-report-download']) assert.ok(html.includes(`id="${id}"`), id)
   assert.match(js, /function composeUpdateReport\(state\)/)
-  assert.match(js, /navigator\.clipboard\.writeText\(latestUpdateReport\)/)
+  assert.match(js, /navigator\.clipboard\.writeText\(\$\('update-report-text'\)\.textContent\)/)
   assert.match(js, /new Blob\(\[latestUpdateReport/)
   assert.match(js, /update-report-open'\)\.classList\.toggle/)
   assert.match(js, /httpStatus = xhr\.status/)

@@ -111,7 +111,7 @@ class CliTests(unittest.TestCase):
                  patch.object(cli.os, 'geteuid', return_value=0), \
                  patch.object(cli.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=os.getuid(),pw_gid=os.getgid())), \
                  patch.object(cli.os, 'fchown'), \
-                 patch.object(cli.subprocess, 'run', side_effect=[SimpleNamespace(returncode=3),SimpleNamespace(returncode=0)]) as systemctl:
+                 patch.object(cli.subprocess, 'run', side_effect=[SimpleNamespace(returncode=0,stdout='LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=0\nMainPID=0\nControlPID=0\nResult=success\n'),SimpleNamespace(returncode=0)]) as systemctl:
                 # The directories really are root-owned in local root tests; non-root CI
                 # exercises the same workflow with the owner check mocked below.
                 if os.getuid() != 0:

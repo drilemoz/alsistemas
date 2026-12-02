@@ -41,7 +41,7 @@ from host_reboot import RebootError, schedule as schedule_host_reboot
 from project_diagnostics import collect as collect_diagnostics, repair_timer, repair_project, GROUPS, database_inventory
 from project_upload_limits import execute as upload_limits
 from admin_services import ServiceError, control_service
-from update_intake import stage_archive, publish_request, remove_own_request
+from update_intake import stage_archive, publish_request, remove_own_request, control_gate, control_status, cancel_update
 
 DATA = Path('/var/lib/alsistemas')
 PROJECTS = Path('/var/www/projetos')
@@ -990,72 +990,86 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
             package_status('failed',package,'Não foi possível iniciar o APT.',job=job,operation=operation)
             raise
         return {'ok':True,'started':True,'job':job,'operation':operation,'package':package}
-    if action == 'start_update':
-        if set(task) not in ({'action'}, {'action', 'upload', 'sha256'}, {'action', 'version', 'repo'}):
-            raise TaskError('Parâmetros inesperados na atualização.')
+    if action in ('update_control_status', 'cancel_update', 'start_update'):
         request_file = Path('/etc/alsistemas-vps/update-request.json')
-        backup_dir = Path('/var/backups/alsistemas')
-        # Nunca iniciar outra instalação se a primeira estiver ativa ou agendada.
-        running = subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet',
-                                  'alsistemas-updater.service'], capture_output=True, timeout=10)
-        if running.returncode == 0 or request_file.exists():
-            raise TaskError('Uma atualização já está em andamento.')
-        token = secrets.token_hex(12)
-        request = {'id': token, 'mode': 'github'}
-        staged = None
-        if 'version' in task:
-            version, repo = task['version'], task['repo']
-            if not isinstance(version, str) or not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,9}){2}', version):
-                raise TaskError('Versão de atualização inválida.')
-            if not isinstance(repo, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,38}/[A-Za-z0-9_.-]{1,100}', repo) or '..' in repo or repo.endswith('.git'):
-                raise TaskError('Repositório de atualização inválido.')
-            request.update(version=version, repo=repo)
-        if 'upload' in task:
-            upload = task['upload']
-            expected_hash = task['sha256']
-            if not isinstance(upload, str) or not re.fullmatch(r'upload-[0-9a-f]{24}\.zip', upload):
-                raise TaskError('Nome do upload inválido.')
-            if not isinstance(expected_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_hash):
-                raise TaskError('SHA-256 inválido.')
-            source = DATA / upload
-            if source.is_symlink(): raise TaskError('Upload é link simbólico.')
-            try:
-                candidate = backup_dir / f'upload-{token}.zip'
-                stage_archive(source, candidate, expected_hash=expected_hash, owner=pwd.getpwnam('alsistemas').pw_uid)
-                staged = candidate
-            except (OSError, RuntimeError) as exc:
-                raise TaskError(str(exc)) from exc
-            finally:
-                source.unlink(missing_ok=True)
-            request = {'id': token, 'mode': 'file', 'archive': staged.name, 'sha256': expected_hash}
-        published = False
-        status_file = DATA / 'update-status.json'
         try:
-            request_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            publish_request(request_file, request)
-            published = True
-            temp_status = DATA / f'.update-status-{token}.tmp'
-            data = {'id': token, 'mode': request['mode'], 'stage': 'queued',
-                    'message': 'Atualização autorizada; aguardando o serviço iniciar',
-                    'time': datetime.now(timezone.utc).isoformat()}
-            with os.fdopen(os.open(temp_status, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'w') as out:
-                json.dump(data, out)
-                os.fchown(out.fileno(), pwd.getpwnam('alsistemas').pw_uid, pwd.getpwnam('alsistemas').pw_gid)
-            os.replace(temp_status, status_file)
-            proc = subprocess.run(['/usr/bin/systemctl', 'start', '--no-block',
-                                   'alsistemas-updater.service'], capture_output=True, timeout=12)
-            if proc.returncode != 0: raise TaskError('Não foi possível iniciar o serviço de atualização.')
-        except Exception:
-            if published and remove_own_request(request_file, token):
-                if staged: staged.unlink(missing_ok=True)
-                # Não apaga o histórico anterior se a publicação do status falhou.
-                remove_own_request(status_file, token)
-            elif not published and staged:
-                staged.unlink(missing_ok=True)
-            raise
-        return {'ok': True, 'started': True, 'operationId': token,
-                'message': 'Atualização iniciada. Acompanhe as etapas no painel.'}
+            if action == 'update_control_status':
+                if set(task) != {'action'}: raise TaskError('Consulta inválida.')
+                with control_gate(request_file): return control_status(request_file, DATA)
+            if action == 'cancel_update':
+                if set(task) != {'action','id'} or not isinstance(task['id'],str) or not re.fullmatch('[a-f0-9]{24}', task['id']):
+                    raise TaskError('Operação inválida.')
+                return cancel_update(request_file, DATA, Path('/var/backups/alsistemas'), task['id'])
+            with control_gate(request_file):
+                return start_system_update(task, request_file)
+        except RuntimeError as exc:
+            raise TaskError(str(exc)) from exc
     raise TaskError('Ação não autorizada.')
+
+
+def start_system_update(task, request_file):
+    if set(task) not in ({'action'}, {'action', 'upload', 'sha256'}, {'action', 'version', 'repo'}):
+        raise TaskError('Parâmetros inesperados na atualização.')
+    backup_dir = Path('/var/backups/alsistemas')
+    # Nunca iniciar outra instalação se a primeira estiver ativa ou agendada.
+    info = control_status(request_file, DATA)
+    if not info['idle'] or info['orphan'] or request_file.exists() or request_file.is_symlink():
+        raise TaskError('Uma atualização já está em andamento.')
+    token = secrets.token_hex(12)
+    request = {'id': token, 'mode': 'github'}
+    staged = None
+    if 'version' in task:
+        version, repo = task['version'], task['repo']
+        if not isinstance(version, str) or not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,9}){2}', version):
+            raise TaskError('Versão de atualização inválida.')
+        if not isinstance(repo, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,38}/[A-Za-z0-9_.-]{1,100}', repo) or '..' in repo or repo.endswith('.git'):
+            raise TaskError('Repositório de atualização inválido.')
+        request.update(version=version, repo=repo)
+    if 'upload' in task:
+        upload = task['upload']
+        expected_hash = task['sha256']
+        if not isinstance(upload, str) or not re.fullmatch(r'upload-[0-9a-f]{24}\.zip', upload):
+            raise TaskError('Nome do upload inválido.')
+        if not isinstance(expected_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_hash):
+            raise TaskError('SHA-256 inválido.')
+        source = DATA / upload
+        if source.is_symlink(): raise TaskError('Upload é link simbólico.')
+        try:
+            candidate = backup_dir / f'upload-{token}.zip'
+            stage_archive(source, candidate, expected_hash=expected_hash, owner=pwd.getpwnam('alsistemas').pw_uid)
+            staged = candidate
+        except (OSError, RuntimeError) as exc:
+            raise TaskError(str(exc)) from exc
+        finally:
+            source.unlink(missing_ok=True)
+        request = {'id': token, 'mode': 'file', 'archive': staged.name, 'sha256': expected_hash}
+    published = False
+    status_file = DATA / 'update-status.json'
+    try:
+        request_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        publish_request(request_file, request)
+        published = True
+        temp_status = DATA / f'.update-status-{token}.tmp'
+        data = {'id': token, 'mode': request['mode'], 'stage': 'queued',
+                'message': 'Atualização autorizada; aguardando o serviço iniciar',
+                'time': datetime.now(timezone.utc).isoformat()}
+        with os.fdopen(os.open(temp_status, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'w') as out:
+            json.dump(data, out)
+            os.fchown(out.fileno(), pwd.getpwnam('alsistemas').pw_uid, pwd.getpwnam('alsistemas').pw_gid)
+        os.replace(temp_status, status_file)
+        proc = subprocess.run(['/usr/bin/systemctl', 'start', '--no-block',
+                               'alsistemas-updater.service'], capture_output=True, timeout=12)
+        if proc.returncode != 0: raise TaskError('Não foi possível iniciar o serviço de atualização.')
+    except Exception:
+        if published and remove_own_request(request_file, token):
+            if staged: staged.unlink(missing_ok=True)
+            # Não apaga o histórico anterior se a publicação do status falhou.
+            remove_own_request(status_file, token)
+        elif not published and staged:
+            staged.unlink(missing_ok=True)
+        raise
+    return {'ok': True, 'started': True, 'operationId': token,
+            'message': 'Atualização iniciada. Acompanhe as etapas no painel.'}
 
 
 @contextmanager
@@ -1086,7 +1100,7 @@ def main():
         result = schedule_host_reboot(task)
     elif isinstance(task,dict) and task.get('action') == 'enable_project_tls':
         result = enable_project_tls(task,lambda:task_lock(nonblocking=True))
-    elif isinstance(task,dict) and task.get('action') == 'node_deploy_status':
+    elif isinstance(task,dict) and task.get('action') in ('node_deploy_status','update_control_status','cancel_update'):
         result = execute_task(task)
     else:
         with task_lock(nonblocking=True):

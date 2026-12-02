@@ -26,6 +26,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from update_intake import stage_archive, publish_request, remove_own_request
+try:
+    from update_intake import control_gate, control_status
+except ImportError:
+    # Compatibility if the previous (pre-2.1.6) updater restores its older
+    # update_intake.py after a failed upgrade, but leaves this worker behind.
+    from contextlib import nullcontext
+    control_gate = lambda request: nullcontext()
+    control_status = None
 
 INBOX = Path('/var/lib/alsistemas-inbox')
 BACKUP = Path('/var/backups/alsistemas')
@@ -78,6 +86,9 @@ def reject(path, reason):
 
 
 def busy():
+    if control_status is not None:
+        info = control_status(REQUEST, DATA)
+        return not info['idle'] or info['orphan'] or REQUEST.exists() or REQUEST.is_symlink()
     running = subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', 'alsistemas-updater.service'],
                              capture_output=True, timeout=10)
     return running.returncode == 0 or REQUEST.exists()
@@ -140,12 +151,13 @@ def process():
         if not NAME_RE.fullmatch(entry.name):
             reject(entry, 'nome fora do padrão AL-Sistemas-vX.Y.Z-VPS.zip')
             continue
-        if started or busy():
-            reject(entry, 'já existe uma atualização em andamento')
-            continue
         try:
-            begin_update(entry)
-            started = True
+            with control_gate(REQUEST):
+                if started or busy():
+                    reject(entry, 'já existe uma atualização em andamento')
+                    continue
+                begin_update(entry)
+                started = True
         except Exception as error:
             if entry.exists():
                 reject(entry, 'falha ao preparar: ' + str(error))

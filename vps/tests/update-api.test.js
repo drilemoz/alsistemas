@@ -59,5 +59,12 @@ test('atualização usa sessão, CSRF e repositório, sem senha repetida', async
     const accepted = await call('/api/updates/apply', 'POST', {}, cookie, csrf)
     assert.equal(accepted.code, 202)
     assert.deepEqual(calls, [{ action: 'start_update' }])
+    assert.equal((await call('/api/updates/control')).code,401)
+    assert.equal((await call('/api/updates/control','GET',undefined,cookie)).code,200)
+    const id='a'.repeat(24)
+    assert.equal((await call('/api/updates/cancel','POST',{id},cookie)).code,403)
+    assert.equal((await call('/api/updates/cancel','POST',{id:'../../etc'},cookie,csrf)).code,400)
+    assert.equal((await call('/api/updates/cancel','POST',{id},cookie,csrf)).code,202)
+    assert.deepEqual(calls.slice(1),[{action:'update_control_status'},{action:'cancel_update',id}])
   } finally { await new Promise(resolve => server.close(resolve)); fs.rmSync(dir, { recursive: true, force: true }) }
 })

@@ -1,3 +1,9 @@
+## 2.1.6 — Cancelamento seguro e recuperação da fila de atualização
+
+- Consulta autorizada do estado systemd, processo e fila; recusa concorrente não é falha da instalação.
+- Cancelamento cooperativo antes do backup/instalação; após essa fronteira, aguarda conclusão ou reversão. Solicitação órfã pode ser encerrada quando não há processo, job ou bloqueio de implantação, preservando backups e ZIPs.
+- Veja [ATUALIZACAO-2.1.6.md](vps/docs/ATUALIZACAO-2.1.6.md). A versão antiga precisa ter a fila liberada antes da instalação.
+
 ## 2.1.5 — Acompanhamento de implantação e relatório de erro
 
 - Monitor separado com seis etapas, estado real, horário registrado e progresso; reabertura durante a tarefa e após falha. A área principal mantém o ZIP, resumo e ação principal; DNS, requisitos e ferramentas foram reunidos em uma janela separada.

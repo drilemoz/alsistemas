@@ -40,6 +40,8 @@ class InboxTests(unittest.TestCase):
         self.run_patch.start()
         self.status_patch = patch.object(inbox, 'write_status', lambda token: self.statuses.append(token))
         self.status_patch.start()
+        # Test queue logic independently of root-only gate ownership (CI runs non-root).
+        patch.object(inbox, 'control_gate', lambda request: __import__('contextlib').nullcontext()).start()
 
     def tearDown(self):
         patch.stopall()
@@ -48,8 +50,9 @@ class InboxTests(unittest.TestCase):
     def fake_systemctl(self, active):
         def run(args, *a, **kw):
             self.calls.append(list(args))
-            code = (0 if active else 3) if 'is-active' in args else 0
-            return subprocess.CompletedProcess(args, code)
+            state='activating' if active else 'inactive'
+            pid='123' if active else '0'
+            return subprocess.CompletedProcess(args, 0, stdout=f'LoadState=loaded\nActiveState={state}\nSubState=dead\nJob=0\nMainPID={pid}\nControlPID=0\nResult=success\n')
         return patch.object(inbox.subprocess, 'run', side_effect=run)
 
     def drop(self, name, data=b'PK' + b'x' * 1024):
@@ -88,8 +91,9 @@ class InboxTests(unittest.TestCase):
     def test_failed_start_cleans_request_and_staged_copy(self):
         self.drop('AL-Sistemas-v2.0.23-VPS.zip')
         def run(args, *a, **kw):
-            code = 3 if 'is-active' in args else 1
-            return subprocess.CompletedProcess(args, code)
+            if 'show' in args:
+                return subprocess.CompletedProcess(args,0,stdout='LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=0\nMainPID=0\nControlPID=0\nResult=success\n')
+            return subprocess.CompletedProcess(args,1)
         with patch.object(inbox.subprocess, 'run', side_effect=run):
             inbox.process()
         self.assertFalse((self.paths['etc'] / 'update-request.json').exists())

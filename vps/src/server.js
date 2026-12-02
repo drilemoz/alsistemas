@@ -30,7 +30,7 @@ import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 import { connectivity } from './node_connectivity.js'
 
-const VERSION = '2.1.5'
+const VERSION = '2.1.6'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -558,6 +558,21 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         releaseCache.invalidate()
         audit('update_repo_configured', { ip })
         return json(res, 200, updateInfo(VERSION))
+      }
+      if (path === '/api/updates/control' && req.method === 'GET') {
+        if (!limit(ip,'update-control',180)) return fail(res,429,'Muitas consultas')
+        try { return json(res,200,await taskRunner({action:'update_control_status'})) }
+        catch(error) { return fail(res,503,error.message) }
+      }
+      if (path === '/api/updates/cancel' && req.method === 'POST') {
+        if (!limit(ip,'update-cancel',10)) return fail(res,429,'Muitas tentativas')
+        const input=await body(req)
+        if (Object.keys(input).join(',')!=='id' || typeof input.id!=='string' || !/^[a-f0-9]{24}$/.test(input.id)) return fail(res,400,'Operação inválida')
+        try {
+          const result=await taskRunner({action:'cancel_update',id:input.id})
+          audit('update_cancel_requested',{ip,id:input.id,pending:result.pending})
+          return json(res,202,result)
+        } catch(error) { audit('update_cancel_failed',{ip,id:input.id}); return fail(res,409,error.message) }
       }
       if (path === '/api/updates/apply' && req.method === 'POST') {
         if (!limit(ip, 'update-apply', 5)) return fail(res, 429, 'Muitas tentativas')
