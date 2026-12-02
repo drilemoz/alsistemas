@@ -21,6 +21,7 @@ UNITS = {
     'alsistemas-project-updater.service':'Atualização de projeto',
     'apt-daily.service':'Rotina do APT',
     'apt-daily-upgrade.service':'Atualização automática do APT',
+    'als-node-deploy.service':'Implantação automática Node.js',
 }
 boot_pattern = re.compile(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
 class RebootError(Exception): pass

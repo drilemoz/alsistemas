@@ -75,8 +75,10 @@ def archive_entries(archive, site_type):
 
 def source_entry_policy(parts):
     lower = [x.casefold() for x in parts]
-    if any(x in ('.github','.git','.next','node_modules','.vercel','.cache','coverage') for x in lower) or lower[-1] in ('.gitignore','.env.example','.env.sample'):
+    if any(x in ('.github','.git','.next','node_modules','.vercel','.cache','coverage') for x in lower) or lower[-1] in ('.gitignore','.ds_store','.gitattributes') or re.fullmatch(r'\.env(?:\.[a-z0-9_-]+)?\.(?:example|sample|template)',lower[-1]):
         return 'ignored'
+    if lower[-1] in ('.editorconfig','.eslintrc','.eslintrc.json','.eslintrc.js','.eslintrc.cjs','.eslintignore','.prettierrc','.prettierrc.json','.prettierrc.js','.prettierrc.cjs','.prettierignore') and len(parts)==1:
+        return 'allowed'
     if any(x.startswith('.') or SECRET.search(x) for x in parts):
         return 'blocked'
     return 'allowed'
@@ -124,7 +126,7 @@ def source_profile(archive):
         if (len(raw) > 300 or len(parts) > 18 or any(not re.fullmatch(r'[A-Za-z0-9_.@ ()\[\]-]{1,120}', part, re.ASCII) or part in ('.','..') or part.endswith((' ', '.')) for part in parts)
             or stat.S_IFMT(mode) not in (0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG)
             or info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED)):
-            raise HostingError('ZIP contém entrada insegura: caminho inválido, link, criptografia ou formato não permitido.')
+            raise HostingError('ZIP contém entrada insegura: caminho inválido, link, criptografia ou formato não permitido. Entrada: '+ascii(raw[:180]))
         key = tuple(part.casefold() for part in parts)
         if key in folded: raise HostingError('ZIP contém caminhos duplicados.')
         folded[key] = info.is_dir()
@@ -162,12 +164,12 @@ def source_profile(archive):
     if not locks: warnings.append('Falta lockfile de dependências; gere e inclua package-lock.json para instalação reproduzível com npm ci.')
     if not isinstance(scripts.get('build'),str) or not scripts['build'].strip(): warnings.append('Script build não declarado no package.json.')
     if technology != 'vite' and (not isinstance(scripts.get('start'),str) or not scripts['start'].strip()): warnings.append('Script start não declarado no package.json.')
-    if any(any(part.startswith('.') or SECRET.search(part) for part in parts[len(prefix):]) for parts in files):
-        warnings.append('Há arquivos ocultos ou de configuração; não devem ser enviados ao webroot público.')
     engines = package.get('engines')
     node = engines.get('node') if isinstance(engines,dict) else None
     node = node if isinstance(node,str) and re.fullmatch(r'[0-9xXv.*<>=~^| -]{1,80}',node) else None
-    policies = [source_entry_policy(parts[len(prefix):]) for parts in files]
+    classified = [(source_entry_policy(parts[len(prefix):]),'/'.join(parts[len(prefix):])) for parts in files]
+    policies = [policy for policy,_ in classified]
+    if 'blocked' in policies: warnings.append('Arquivos privados ou incompatíveis foram identificados; não serão extraídos.')
     lock_state = 'missing' if not locks else 'invalid'
     if locks == ['package-lock.json']:
         entry = files[prefix + ('package-lock.json',)]
@@ -177,7 +179,10 @@ def source_profile(archive):
                     lock_state = 'valid' if lock_valid(package,json.loads(stream.read(8*1024*1024+1))) else 'invalid'
             except (ValueError,UnicodeError,RecursionError): pass
     preflight = {'lockState':lock_state,'manifestCompatible':npm_specs_valid(package),
-                 'blockedFiles':policies.count('blocked'),'ignoredFiles':policies.count('ignored')}
+                 'blockedFiles':policies.count('blocked'),'ignoredFiles':policies.count('ignored'),
+                 'blockedNames':[name for policy,name in classified if policy=='blocked'],
+                 'ignoredNames':[name for policy,name in classified if policy=='ignored'],
+                 'sourceFiles':policies.count('allowed')}
     return {'technology':technology,'node':node,'lockfiles':locks,'wrapped':bool(prefix),'warnings':warnings,
             'preflight':preflight,'scripts':{'build':isinstance(scripts.get('build'),str) and bool(scripts['build'].strip()),
                        'start':isinstance(scripts.get('start'),str) and bool(scripts['start'].strip())}}
@@ -219,7 +224,7 @@ def node_candidate(archive, target, temp, uid, sha256):
             skipped += 1
             continue
         if policy == 'blocked':
-            raise HostingError('Remova arquivos ocultos, credenciais e configuração privada do pacote Node.js.')
+            raise HostingError('Arquivo privado ou incompatível no ZIP: '+ '/'.join(parts)+'. Remova da origem e configure os segredos no painel.')
         dest = source.joinpath(*parts)
         dest.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         with archive.open(item) as stream, dest.open('xb') as out:

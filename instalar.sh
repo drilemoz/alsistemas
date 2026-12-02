@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AL Sistemas VPS 2.1.0: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
+# AL Sistemas VPS 2.1.1: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 umask 027
@@ -154,7 +154,7 @@ done
 [[ ! -L /usr/local/libexec/alsistemas-helper ]] || fail 'Helper existente é um link simbólico; operação recusada.'
 install -o root -g root -m 0700 "$BASE/vps/admin/helper.py" /usr/local/libexec/alsistemas-helper
 # Runtime independente e registros de tarefas privados (não instala binários automaticamente).
-for dir in /opt/alsistemas-node /opt/alsistemas-node/runtimes /var/lib/alsistemas-node /var/lib/alsistemas-node-env /var/lib/alsistemas-node-network; do
+for dir in /opt/alsistemas-node /opt/alsistemas-node/runtimes /var/lib/alsistemas-node /var/lib/alsistemas-node-env /var/lib/alsistemas-node-network /var/lib/alsistemas-node-deploy; do
   [[ ! -L "$dir" ]] || fail 'Diretório Node.js é link simbólico.'
   if [[ -e "$dir" ]]; then
     [[ -d "$dir" && "$(stat -c %u "$dir")" == 0 && -z "$(find "$dir" -maxdepth 0 -perm /022 -print)" ]] || fail 'Diretório Node.js não confiável.'
@@ -164,7 +164,7 @@ for dir in /opt/alsistemas-node /opt/alsistemas-node/runtimes /var/lib/alsistema
 done
 chmod 0700 /var/lib/alsistemas-node /var/lib/alsistemas-node-env /var/lib/alsistemas-node-network
 # Rotinas isoladas de manutenção de projetos externos; somente o helper fixo usa sudo.
-for candidate in project_diagnostics.py project_upload_limits.py project_maintenance.py project_updater.py other_project_permissions.py project_explorer.py domain_redirects.py managed_hosting.py node_dependencies.py node_runtime.py node_build.py node_process.py node_proxy.py node_config.py node_connectivity.py node_network.py node_network_cli.py node_deploy_cli.py node_supervisor.py package_policy.py mongo_repo.py admin_services.py host_reboot.py; do
+for candidate in project_diagnostics.py project_upload_limits.py project_maintenance.py project_updater.py other_project_permissions.py project_explorer.py domain_redirects.py managed_hosting.py node_dependencies.py node_runtime.py node_build.py node_process.py node_proxy.py node_config.py node_connectivity.py node_network.py node_network_cli.py node_deploy_cli.py node_deploy_job.py node_supervisor.py package_policy.py mongo_repo.py admin_services.py host_reboot.py; do
   [[ ! -L "/usr/local/libexec/$candidate" ]] || fail 'Script de projeto existente é link simbólico.'
   install -o root -g root -m 0700 "$BASE/vps/admin/$candidate" "/usr/local/libexec/$candidate"
 done
@@ -240,7 +240,7 @@ RestartSec=5
 UMask=0077
 ProtectSystem=strict
 ReadWritePaths=/run/alsistemas-vps /var/lib/alsistemas /var/backups/alsistemas-vps /var/backups/alsistemas /var/www/projetos /etc/nginx/sites-available /etc/nginx/sites-enabled /etc/alsistemas-vps /var/log/nginx -/run/nginx.pid -/etc/letsencrypt -/var/lib/letsencrypt -/var/log/letsencrypt
-ReadWritePaths=/var/lib/alsistemas-node /var/lib/alsistemas-node-env
+ReadWritePaths=/var/lib/alsistemas-node /var/lib/alsistemas-node-env /var/lib/alsistemas-node-deploy
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

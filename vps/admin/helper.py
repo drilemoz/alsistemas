@@ -31,6 +31,7 @@ from node_dependencies import status as node_deps_status, start as node_deps_sta
 from node_runtime import inventory as node_runtime_inventory
 import node_config
 import node_connectivity
+import node_deploy_job
 from node_dependencies import records as node_job_records, unit_status as node_unit_status, JOBS as NODE_JOBS
 from node_build import status as node_build_status, start as node_build_start
 from node_proxy import status as node_proxy_status, control as node_proxy_control, MARKER as NODE_PROXY_MARKER
@@ -696,6 +697,24 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
         return collect_diagnostics(target, runner, task.get('group','all'))
     if action == 'project_upload_limits':
         return upload_limits(task, root, available, enabled, runner, atomic_config)
+    if action in ('node_deploy_start','node_deploy_status'):
+        if set(task) != ({'action','name','sha256'} if action=='node_deploy_start' else {'action','name'}): raise TaskError('Parâmetros de implantação inválidos.')
+        name=valid_name(task.get('name')); ensure_safe_root(root); target=root/name
+        read_hosting(target)
+        if action=='node_deploy_status':
+            state=node_deploy_job.status(name,runner)
+            if state['state'] not in node_deploy_job.ACTIVE:
+                state['candidate']=candidate_status(target)
+                if state['state']=='success':
+                    try:
+                        import node_proxy
+                        _,_,_,_,token,_=node_proxy.config_state(target,available,enabled,nginx_config)
+                        if not token: state.update(state='interrupted',message='A publicação verificada não está mais configurada. Confira ou retome o candidato.')
+                    except (HostingError,OSError,ValueError):
+                        state.update(state='interrupted',message='Não foi possível confirmar a configuração atual do proxy.')
+            return state
+        if (PROJECT_BACKUPS/name/'permissions-original.json').exists(): raise TaskError('Restaure permissões temporárias antes de implantar.')
+        return node_deploy_job.start(target,task['sha256'],runner)
     if action == 'create_project':
         return create_project(task, root, available, enabled, runner)
     if action in ('node_proxy_status','node_proxy_publish','node_proxy_restore'):
@@ -1040,7 +1059,7 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
 
 
 @contextmanager
-def task_lock():
+def task_lock(nonblocking=False):
     # Mutex comum a todas as alterações administrativas que tocam projetos ou Nginx.
     lock_dir = Path('/run/alsistemas-vps')
     if lock_dir.is_symlink() or not lock_dir.is_dir() or lock_dir.stat().st_uid != 0 or (lock_dir.stat().st_mode & 0o077):
@@ -1048,7 +1067,8 @@ def task_lock():
     lock_fd = os.open(lock_dir / 'tasks.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'r+', encoding='utf-8') as lock:
         os.fchmod(lock.fileno(), 0o600)
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try: fcntl.flock(lock.fileno(), fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblocking else 0))
+        except BlockingIOError: raise TaskError('Operação administrativa em andamento. Aguarde ou acompanhe a implantação.') from None
         yield
 
 
@@ -1065,9 +1085,11 @@ def main():
     if isinstance(task,dict) and task.get('action') == 'schedule_host_reboot':
         result = schedule_host_reboot(task)
     elif isinstance(task,dict) and task.get('action') == 'enable_project_tls':
-        result = enable_project_tls(task,task_lock)
+        result = enable_project_tls(task,lambda:task_lock(nonblocking=True))
+    elif isinstance(task,dict) and task.get('action') == 'node_deploy_status':
+        result = execute_task(task)
     else:
-        with task_lock():
+        with task_lock(nonblocking=True):
             result = execute_task(task)
     print(json.dumps(result, ensure_ascii=False))
 

@@ -30,7 +30,7 @@ import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 import { connectivity } from './node_connectivity.js'
 
-const VERSION = '2.1.0'
+const VERSION = '2.1.1'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -182,7 +182,7 @@ function runTask(task) {
     const proc = spawn('/usr/bin/sudo', ['-n', '/usr/local/libexec/alsistemas-helper'], { stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true })
     const killSubprocessGroup = () => { try { process.kill(-proc.pid, 'SIGKILL') } catch { try { proc.kill('SIGKILL') } catch { /* sem permissão para sinalizar */ } } }
     let output = ''; let error = ''; let overflow = false
-    const outputLimit = ['node_dependencies_logs','node_build_logs','node_process_logs'].includes(task.action) ? 131072 : ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
+    const outputLimit = task.action === 'inspect_project_zip' ? 2200000 : ['node_dependencies_logs','node_build_logs','node_process_logs'].includes(task.action) ? 131072 : ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
     let outputBytes = 0, errorBytes = 0
     const deadline = task.action.startsWith('node_proxy_') ? 150000 : task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
@@ -893,11 +893,26 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         const plan = validateHosting(await body(req),panelHost)
         return json(res,201,await hosting.create(plan,ip))
       }
-      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload|inspect|node-environment|node-prepare|node-dependencies|node-runtime|node-dependencies-logs|node-build|node-build-logs|node-process|node-process-logs|node-proxy|node-config|node-connectivity))?$/.exec(path)
+      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload|inspect|node-environment|node-prepare|node-dependencies|node-runtime|node-dependencies-logs|node-build|node-build-logs|node-process|node-process-logs|node-proxy|node-config|node-connectivity|node-deploy))?$/.exec(path)
       if (managedHostingRoute) {
         const [,name,operation] = managedHostingRoute
         if (name.includes('--') || !hosting.eligible(name)) return fail(res,404,'Projeto não disponível para publicação.')
         if (!operation && req.method === 'GET') return json(res,200,hosting.status(name))
+        if (operation === 'node-deploy' && ['GET','POST'].includes(req.method)) {
+          const start=req.method==='POST'
+          if (!limit(ip,start?'hosting-node-deploy-start':'hosting-node-deploy-status',start?6:40)) return fail(res,429,'Muitas consultas de implantação.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Consulta inválida.')
+          const input=start?await body(req):{}
+          if (start && (!input || Object.keys(input).join(',')!=='sha256' || typeof input.sha256!=='string' || !/^[a-f0-9]{64}$/.test(input.sha256))) return fail(res,400,'Candidato inválido.')
+          try {
+            const result=await taskRunner({action:start?'node_deploy_start':'node_deploy_status',name,...(start?{sha256:input.sha256}:{})})
+            if(start) audit('node_deploy_start',{name,ip,success:true})
+            return json(res,start?202:200,result)
+          } catch(error) {
+            if(start) audit('node_deploy_start',{name,ip,success:false})
+            return fail(res,error.status || 422,error.message)
+          }
+        }
         if (operation === 'node-environment' && req.method === 'GET') {
           if (!limit(ip,'hosting-node-environment',30)) return fail(res,429,'Muitas consultas do ambiente Node.js.')
           const params = new URL(req.url,'http://localhost').searchParams

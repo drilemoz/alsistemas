@@ -215,14 +215,21 @@ def candidate_for_deploy(target, saved_plan, profile, bundle, digest):
         return hosting.node_candidate(archive,target,Path(staging),0,digest)
 
 
-def require_job_slots(target):
+def require_job_slots(target,reuse_preview=False):
     """Detect exhausted job history before beginning another partial installation."""
     dependency=deps.status(target)
     reuse_deps=dependency['state']=='installed' and dependency['buildCompatible']
     reuse_build=reuse_deps and build.status(target)['state']=='built'
-    required=1+int(not reuse_deps)+int(not reuse_build)
+    required=int(not reuse_preview)+int(not reuse_deps)+int(not reuse_build)
     if dependency['jobsUsed']+required>dependency['jobsLimit']:
         raise hosting.HostingError(f'Registros Node.js insuficientes para completar a instalação: são necessárias {required} vagas. Solicite manutenção administrativa; não remova registros de aplicações ativas.')
+
+
+def verify_https(domain):
+    for path in ('/','/api/core/v1') if domain==DOMAIN else ('/',):
+        result=checked(['/usr/bin/curl','-q','--noproxy','*','--resolve',domain+':443:127.0.0.1','--fail','--silent','--show-error','--max-time','15','--output','/dev/null','--write-out','%{http_code}','https://'+domain+path],capture_output=True,text=True,timeout=20)
+        if not re.fullmatch(r'[23]\d\d' if path=='/' else r'2\d\d',result.stdout):
+            raise hosting.HostingError('Teste HTTP do Portal não retornou o estado esperado.')
 
 
 def deploy(helper, args):
@@ -237,12 +244,12 @@ def deploy(helper, args):
             else:
                 if not target.is_dir(): raise hosting.HostingError('Projeto não encontrado; prepare o ZIP no painel primeiro.')
                 saved_plan=hosting.candidate_status(target)
+                if getattr(args,'expected',None) and saved_plan.get('sha256')!=args.expected: raise hosting.HostingError('Candidato alterado após a confirmação.')
                 digest=pack_candidate(target,work,original)
         with zipfile.ZipFile(original) as archive:
             profile,entry=package_entry(archive); manifest=archive.read(entry)
             if archive.testzip() is not None: raise hosting.HostingError('ZIP corrompido.')
         major=int(profile['node'][:2])
-        resource_preflight()
         with helper.task_lock():
             helper.ensure_safe_root(helper.PROJECTS)
             if not target.exists() and not target.is_symlink():
@@ -250,9 +257,17 @@ def deploy(helper, args):
             info=hosting.read_hosting(target)
             if info.get('domain')!=domain: raise hosting.HostingError('O domínio cadastrado não corresponde ao solicitado.')
             _,_,_,_,token,_=proxy.config_state(target,helper.SITES_AVAILABLE,helper.SITES_ENABLED,helper.nginx_config)
-            if token: raise hosting.HostingError('Já existe publicação Node.js. Não será sobrescrita.')
+            if token:
+                if getattr(args,'expected',None):
+                    verify_https(domain)
+                    progress('6/6 Publicação existente verificada')
+                    return {'ok':True,'published':True,'domain':domain}
+                raise hosting.HostingError('Já existe publicação Node.js. Não será sobrescrita.')
+            existing_preview=process.status(target)
+            if not (existing_preview['state'] in ('running','transitioning') and not existing_preview['stale']): resource_preflight()
             if (helper.PROJECT_BACKUPS/name/'permissions-original.json').exists(): raise hosting.HostingError('Restaure permissões temporárias antes de implantar.')
             for job in deps.records(deps.JOBS):
+                if job.get('kind')=='preview' and job['project']==name: continue
                 if deps.unit_status(job['id'],kind=job.get('kind','deps'))=='running': raise hosting.HostingError('Outra tarefa Node.js está ativa.')
         progress('1/6 HTTPS: conferindo domínio e certificado...')
         helper.enable_project_tls({'action':'enable_project_tls','name':name,'domain':domain},helper.task_lock)
@@ -273,15 +288,26 @@ def deploy(helper, args):
             plan=candidate_for_deploy(target,saved_plan,profile,bundle,digest)
             if plan['state']!='prepared': raise hosting.HostingError(' '.join(plan['blockers']))
             deps.validate_specs(target/hosting.NODE_CANDIDATE/'source')
-            require_job_slots(target)
+            current=process.status(target)
+            if current['state'] in ('running','transitioning') and current['stale']:
+                checked(['/usr/bin/systemctl','stop',deps.unit_name(current['job'],'preview')+'.service'],capture_output=True,timeout=20)
+            require_job_slots(target,reuse_preview=current['state'] in ('running','transitioning') and not current['stale'])
             if args.external:
                 progress('Preparando rede externa isolada...')
                 if not all(os.access(p,os.X_OK) for p in (network.IP,network.NFT,network.SLIRP)):
                     checked(['/usr/bin/apt-get','update'],timeout=180)
-                    checked(['/usr/bin/apt-get','install','-y','--no-install-recommends','iproute2','nftables','slirp4netns'],timeout=300)
+                    checked(['/usr/bin/apt-get','install','-y','--no-remove','--no-install-recommends','iproute2','nftables','slirp4netns'],timeout=300)
                 net=network.profile(target)
                 if net['mode']=='isolated': network.provision(target)
-                elif not net['ready']: raise hosting.HostingError('Perfil de rede existente inválido; não será substituído.')
+                elif not net['ready']:
+                    # Recreate only a missing namespace/transport after a reboot; never overwrite altered live rules.
+                    ns,_=network.identifiers(target)
+                    if os.path.lexists(network.NETNS/ns): raise hosting.HostingError('Perfil de rede existente inválido; namespace não será substituído.')
+                    network.private_dir(network.BASE); network.private_dir(network.BASE/target.name)
+                    old=json.loads(network.read_file(network.BASE/target.name/'profile.json',4096))
+                    revision=old.get('revision')
+                    if not isinstance(revision,str) or not re.fullmatch(r'[a-f0-9]{24}',revision): raise hosting.HostingError('Perfil persistido de rede inválido.')
+                    network.provision(target,recovery_revision=revision)
             if args.github_owner: config.save(target,'set','GITHUB_OWNER',args.github_owner)
             progress('3/6 Instalando dependências...')
             state=deps.status(target)
@@ -291,10 +317,20 @@ def deploy(helper, args):
             if build.status(target)['state']!='built':
                 task=build.start(target); wait_job(task['job'],'build',930)
             progress('5/6 Iniciando aplicação...')
-            task=process.start(target)
+            current=process.status(target)
+            if current['state'] in ('running','transitioning') and not current['stale']:
+                task={'job':current['job']}
+            else:
+                if current['state'] in ('running','transitioning'): checked(['/usr/bin/systemctl','stop',deps.unit_name(current['job'],'preview')+'.service'],capture_output=True,timeout=20)
+                task=process.start(target)
             # A running systemd unit does not yet mean Next is listening. Retry only
             # the existing reversible publish operation after startup delay.
-            time.sleep(12)
+            for _ in range(15):
+                state=process.process_info(task['job'],subprocess.run)['state']
+                if state=='running':
+                    time.sleep(12); break
+                if state=='failed': break
+                time.sleep(2)
             if process.process_info(task['job'],subprocess.run)['state']!='running': raise hosting.HostingError('Aplicação não permaneceu ativa; consulte os logs no painel.')
             progress('6/6 Publicando e verificando HTTPS...')
             try:
@@ -305,9 +341,8 @@ def deploy(helper, args):
                 subprocess.run(['/usr/bin/systemctl','stop',deps.unit_name(task['job'],'preview')+'.service'],capture_output=True,timeout=20)
                 raise
             try:
-                for path in ('/','/api/core/v1'):
-                    checked(['/usr/bin/curl','-q','--noproxy','*','--resolve',domain+':443:127.0.0.1','--fail','--silent','--show-error','--max-time','15','--output','/dev/null','https://'+domain+path],timeout=20)
-            except (OSError,subprocess.SubprocessError):
+                verify_https(domain)
+            except (OSError,subprocess.SubprocessError,hosting.HostingError):
                 helper.execute_task({'action':'node_proxy_restore','name':name})
                 subprocess.run(['/usr/bin/systemctl','stop',deps.unit_name(task['job'],'preview')+'.service'],capture_output=True,timeout=20)
                 raise hosting.HostingError('Teste HTTPS falhou. Site anterior restaurado.') from None

@@ -1,3 +1,11 @@
+## 2.1.1 — Implantação automática do AL Sistemas Portal pelo painel
+
+- Botão **Corrigir pendências e publicar** no fluxo de hospedagem do domínio `alsistemas.iguatama.online`. Confirmação no pop-up existente, preparação privada e execução assíncrona por unidade systemd dedicada, via helper root-owned e ação de formato fixo. Não amplia o sudoers.
+- Progresso persistente, consulta independente da conexão do navegador e retomada explícita; o instalador reutiliza runtime, candidato com lockfile, dependências e build quando confirmados válidos. Uma implantação por vez. O supervisor existente continua responsável pela recuperação de publicações após reboot.
+- Nomes dos arquivos bloqueados e auxiliares aparecem na análise do ZIP; configurações de estilo reconhecidas são aceitas em área privada, arquivos `.env` reais, `.npmrc`, chaves e entradas perigosas continuam bloqueados. A configuração de segredos permanece no editor de variáveis.
+- Verificação HTTPS local (incluindo API do Portal), restauração da hospedagem anterior em caso de falha, sem sobrescrever uma publicação Node.js existente. Confira também o acesso externo. Proteções de rede e recursos preservadas.
+- Guia e limitações: [HOSPEDAGEM-2.1.1.md](vps/docs/HOSPEDAGEM-2.1.1.md). Não houve implantação real na EC2 durante a validação local.
+
 ## 2.1.0 — Hospedagem: prevenção de falhas e continuidade da instalação
 
 - Análise do ZIP verifica a política do manifesto, lockfile npm v3 e arquivos privados antes da preparação. Metadados conhecidos são ignorados; arquivos privados continuam bloqueados.

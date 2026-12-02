@@ -84,6 +84,8 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
     if(task.action==='node_build_status') return {ok:true,state:'empty',canBuild:true}
     if(task.action==='node_build_start') return {ok:true,state:'queued',published:false}
     if(task.action==='node_build_logs') return {ok:true,state:'available',lines:['build']}
+    if(task.action==='node_deploy_status') return {ok:true,state:'running',step:2}
+    if(task.action==='node_deploy_start') return {ok:true,state:'queued',step:0}
     if(task.action==='node_candidate_status') return {ok:true,state:'empty'}
     if(task.action==='prepare_node_zip'){
       const payload=fs.readFileSync(path.join(dir,task.upload))
@@ -149,6 +151,17 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
     assert.equal((await call('/api/projects/ficticio/hosting/node-prepare')).status,404)
     assert.equal((await call(prepare)).body.state,'empty')
     assert.equal((await call(prepare,'POST',Buffer.alloc(50))).body.state,'blocked')
+    const auto='/api/projects/uaicortes/hosting/node-deploy', digest='a'.repeat(64)
+    assert.equal((await call(auto,'GET',undefined,false)).status,401)
+    assert.equal((await call(auto,'POST',{sha256:digest},true,false)).status,403)
+    assert.equal((await call('/api/projects/ficticio/hosting/node-deploy')).status,404)
+    assert.equal((await call(auto+'?command=exec')).status,400)
+    assert.equal((await call(auto,'POST',{sha256:digest,command:'exec'})).status,400)
+    assert.equal((await call(auto,'POST',{sha256:'../file'})).status,400)
+    assert.equal((await call(auto)).body.state,'running')
+    assert.deepEqual(actions.at(-1),{action:'node_deploy_status',name:'uaicortes'})
+    assert.equal((await call(auto,'POST',{sha256:digest})).status,202)
+    assert.deepEqual(actions.at(-1),{action:'node_deploy_start',name:'uaicortes',sha256:digest})
     const deps='/api/projects/uaicortes/hosting/node-dependencies'
     assert.equal((await call(deps,'GET',undefined,false)).status,401)
     assert.equal((await call(deps,'POST',{},true,false)).status,403)
