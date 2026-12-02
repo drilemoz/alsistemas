@@ -27,12 +27,15 @@ test('dados da VPS usam diálogo próprio e publicação usa etapas dentro do me
   assert.match(html, /data-open-panel="overview-details" aria-haspopup="dialog"/)
   assert.match(html, /<dialog id="overview-details"[^>]*aria-labelledby="overview-details-title"/)
   const dialog = html.match(/<dialog[^>]*id="project-dialog"[^>]*>[\s\S]*?<\/dialog>/)[0]
-  for (const id of ['hosting-domain-open','hosting-domain-details','hosting-detail-back','hosting-zip-help','hosting-upload-progress','hosting-open-site']) {
+  for (const id of ['hosting-domain-details','hosting-detail-back','hosting-zip-help','hosting-upload-progress','hosting-open-site']) {
     assert.ok(dialog.includes(`id="${id}"`), id)
   }
   assert.doesNotMatch(dialog, /<dialog[\s\S]*<dialog/)
-  assert.equal([...dialog.matchAll(/<details[^>]*>/g)].length, 1)
-  assert.match(dialog, /<details id="hosting-checklist-details" hidden>/)
+  assert.equal([...dialog.matchAll(/<details[^>]*>/g)].length, 0)
+  const tools = html.match(/<dialog[^>]*id="hosting-tool-dialog"[^>]*>[\s\S]*?<\/dialog>/)[0]
+  assert.match(tools, /<details id="hosting-checklist-details" hidden>/)
+  assert.match(tools, /id="hosting-domain-open"/)
+  assert.doesNotMatch(dialog, /id="hosting-domain-open"/)
   assert.match(hosting, /hpBackToPublish/)
   assert.match(hosting, /!hpInPublication\(\)/)
   assert.match(hosting, /hpPublishScroll/)

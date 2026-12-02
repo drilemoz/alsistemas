@@ -1,3 +1,10 @@
+## 2.1.5 — Acompanhamento de implantação e relatório de erro
+
+- Monitor separado com seis etapas, estado real, horário registrado e progresso; reabertura durante a tarefa e após falha. A área principal mantém o ZIP, resumo e ação principal; DNS, requisitos e ferramentas foram reunidos em uma janela separada.
+- Falhas de dependências, compilação e inicialização registram a identidade da tarefa. A versão também reconhece registros legados com identificador systemd. O relatório TXT associa o journal à tarefa atual e inclui apenas códigos e mensagens reconhecidas, não logs brutos nem valores de variáveis.
+- O erro anterior na EC2 ocorreu na etapa 3/6, mas a causa exata ainda depende do journal real. Não há confirmação de instalação em produção.
+- Consulte [HOSPEDAGEM-2.1.5.md](vps/docs/HOSPEDAGEM-2.1.5.md).
+
 ## 2.1.4 — Implantação Node.js por projeto
 
 - Corrige falha real do npm: configurações global e de usuário não podem apontar ambas para `/dev/null`. A correção abrange lockfile, npm ci, build e start. Teste real local com npm 10.9.2 e Node 22.16.0, sem rede; a versão npm 11 da EC2 não foi testada.

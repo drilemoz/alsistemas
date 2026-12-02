@@ -79,7 +79,7 @@ def start(target, expected, runner=subprocess.run, base=BASE):
     if plan.get('sha256')!=expected or plan.get('technology') not in cli.SUPPORTED or plan.get('runtimeMajor') not in (22,24) or not (plan.get('state')=='prepared' or plan.get('state')=='blocked' and plan.get('lockfiles')==[] and len(plan.get('blockers',[]))==1 and plan['blockers'][0].startswith('Falta package-lock.json')): raise hosting.HostingError('Prepare um candidato Node.js compatível; apenas a ausência do lockfile pode ser corrigida automaticamente.')
     if unit_state(runner): raise hosting.HostingError('Já existe uma implantação automática em andamento na VPS.')
     name=target.name; token=secrets.token_hex(12)
-    data={'ok':True,'state':'queued','step':0,'message':'Implantação solicitada.','id':token,'domain':domain,'sha256':expected,'boot':boot_id(),'updated':time.time()}
+    data={'ok':True,'state':'queued','step':0,'message':'Implantação solicitada.','id':token,'domain':domain,'sha256':expected,'boot':boot_id(),'updated':time.time(),'started':time.time(),'stageStarted':{}}
     write(name,data,base)
     try:
         result=runner(['/usr/bin/systemd-run','--no-block','--collect','--unit='+UNIT,'--property=Type=exec','--property=UMask=0077','--property=RuntimeMaxSec=3600','--property=StandardOutput=null','--property=StandardError=null','/usr/bin/python3','/usr/local/libexec/node_deploy_job.py',name,token],capture_output=True,text=True,timeout=12)
@@ -100,11 +100,11 @@ def worker(name, token):
     def report(message):
         match=re.match(r'^([1-6])/6 ',message)
         if match:
-            step=int(match[1]); update(step=step,message=STAGES[step-1])
+            step=int(match[1]); stages=dict(data.get('stageStarted',{})); stages.setdefault(str(step),time.time()); update(step=step,message=STAGES[step-1],stageStarted=stages)
         elif message.startswith(('Runtime:', 'Lockfile:')): update(message=message)
         elif message.startswith('Preparando rede'): update(message='Preparando conectividade externa isolada')
     cli.progress=report
-    update(state='running',message='Validando candidato e recursos')
+    update(state='running',message='Validando candidato e recursos',started=data.get('started',time.time()))
     args=SimpleNamespace(domain=data.get('domain',cli.DOMAIN),project=name,zip=None,external=True,github_owner=None,save_locked=None,expected=data['sha256'])
     try:
         cli.deploy(helper,args)
@@ -119,7 +119,10 @@ def worker(name, token):
         else:
             message=str(error)[:400] if isinstance(error,(hosting.HostingError,helper.TaskError)) else f'{operation}: falha interna ({type(error).__name__}).'
         update_label=operation
-        update(state='failed',message=message,hint=hint,operation=update_label); return 1
+        task={}
+        if isinstance(error,cli.DeploymentTaskFailure) and error.task_kind in ('deps','build','preview') and re.fullmatch(r'[a-f0-9]{24}',error.task_id):
+            task={'taskId':error.task_id,'taskKind':error.task_kind}
+        update(state='failed',message=message,hint=hint,operation=update_label,**task); return 1
     update(state='success',step=6,message='HTTPS local confirmado. Confira também o acesso externo.')
     return 0
 

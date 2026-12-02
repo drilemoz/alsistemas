@@ -137,6 +137,57 @@ def start(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
     return {'ok':True,'state':'queued','job':token,'published':False}
 
 
+# Only fixed diagnostic messages and allowlisted error identifiers are included in
+# downloadable reports. Journal output can contain arbitrary package/app text.
+DIAGNOSTIC_CODES = {
+    'EUSAGE':'npm recusou a instalação: confira a consistência entre manifesto e lockfile.',
+    'ERESOLVE':'Conflito na árvore de dependências.', 'ETARGET':'Versão de dependência não encontrada no registro.',
+    'EBADENGINE':'Versão do Node.js ou npm incompatível.', 'EINTEGRITY':'Integridade de pacote inválida.',
+    'ELOCKVERIFY':'Falha na validação do lockfile.', 'EAI_AGAIN':'Falha temporária de resolução DNS.',
+    'ENOTFOUND':'Nome de servidor não resolvido.', 'ECONNREFUSED':'Conexão recusada.',
+    'ECONNRESET':'Conexão interrompida.', 'ETIMEDOUT':'Tempo limite de rede excedido.',
+    'ENETUNREACH':'Rede inacessível.', 'EHOSTUNREACH':'Host inacessível.',
+    'EACCES':'Permissão negada.', 'EPERM':'Operação não permitida.', 'ENOSPC':'Espaço ou inodes insuficientes.',
+    'ENOMEM':'Memória insuficiente.', 'E404':'Pacote ou recurso não encontrado.',
+    'E401':'Autenticação exigida ou inválida.', 'E403':'Acesso recusado pelo registro.',
+    'E429':'Limite de requisições do registro.', 'E500':'Erro interno do registro.',
+    'E502':'Falha no gateway do registro.', 'E503':'Registro indisponível.',
+    'CERT_HAS_EXPIRED':'Certificado expirado.', 'SELF_SIGNED_CERT_IN_CHAIN':'Certificado não confiável.',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE':'Não foi possível validar o certificado.',
+    'ERR_MODULE_NOT_FOUND':'Módulo não encontrado.', 'MODULE_NOT_FOUND':'Módulo não encontrado.',
+    'ERR_INVALID_ARG_VALUE':'Argumento inválido.', 'ELIFECYCLE':'Script npm terminou com erro.',
+    'EJSONPARSE':'JSON inválido.', 'ENOENT':'Arquivo ou diretório não encontrado.',
+}
+
+
+def journal_diagnostic(content):
+    # Do not copy arbitrary lines, URLs, paths, package arguments or env values.
+    found=[]
+    def add(code, message):
+        if not any(item['code']==code for item in found): found.append({'code':code,'message':message})
+    for code, message in DIAGNOSTIC_CODES.items():
+        if re.search(r'(?<![A-Za-z0-9_])'+re.escape(code)+r'(?![A-Za-z0-9_])',content): add(code,message)
+    for pattern,code,message in (
+        (r'double.loading config','NPM_CONFIG_DUPLICATE','npm detectou carregamento duplicado de configuração.'),
+        (r'out of memory|oom.kill|oom killer|heap limit|allocation failed','OOM','Journal indica falha de memória.'),
+        (r'no space left on device','DISK_FULL','Journal indica falta de espaço.'),
+        (r'permission denied','PERMISSION','Journal indica permissão negada.'),
+        (r'package.json and package-lock.json.{0,80}in sync|can only install packages when.{0,100}in sync','LOCK_MISMATCH','npm exige manifesto e lockfile sincronizados.'),
+        (r'failed to set up mount namespacing|failed at step NAMESPACE','SYSTEMD_NAMESPACE','Falha na preparação do isolamento do systemd.'),
+        (r'failed at step EXEC','SYSTEMD_EXEC','Systemd não conseguiu executar o processo.'),
+        (r'failed at step USER','SYSTEMD_USER','Systemd não conseguiu preparar o usuário isolado.'),
+        (r'failed at step CHDIR','SYSTEMD_CHDIR','Systemd não conseguiu acessar o diretório de trabalho.'),
+        (r'timed out|timeout','TIMEOUT','Journal contém indicação de tempo limite.'),
+        (r'error:.*(?:missing required environment|environment variable.*(?:missing|required))','ENV_REQUIRED','Journal indica variável de ambiente ausente.'),
+    ):
+        if re.search(pattern,content,re.I): add(code,message)
+    for code in re.findall(r'\bstatus=(\d{1,3})(?:/[A-Z_]+)?\b',content):
+        if int(code)<=255: add('EXIT_'+code,'Código de saída registrado pelo systemd: '+code+'.')
+    for result in re.findall(r"(?:Failed with result ['\"]|Result=)(exit-code|signal|timeout|oom-kill|resources|start-limit-hit|core-dump|protocol|watchdog)\b",content):
+        add('SYSTEMD_'+result.upper().replace('-','_'),'Resultado registrado pelo systemd: '+result+'.')
+    return found[:32]
+
+
 def logs(target,runner=subprocess.run,base=JOBS,kind='deps'):
     """Only the latest job for the current private candidate, never a caller-supplied unit."""
     plan=candidate_status(target)
@@ -149,4 +200,4 @@ def logs(target,runner=subprocess.run,base=JOBS,kind='deps'):
     content=re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',result.stdout)
     content=''.join(c for c in content if c in '\n\t' or (ord(c)>=32 and ord(c)!=127 and not 128<=ord(c)<=159))
     lines=[line[:400] for line in content.splitlines()[-40:]]
-    return {'ok':True,'state':'available' if lines else 'empty','lines':lines,'job':latest['id']}
+    return {'ok':True,'state':'available' if lines else 'empty','lines':lines,'job':latest['id'],'diagnostic':journal_diagnostic(content)}

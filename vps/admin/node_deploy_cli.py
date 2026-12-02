@@ -224,14 +224,23 @@ def add_lock(original, output, entry, lock):
     return hashlib.sha256(output.read_bytes()).hexdigest()
 
 
+class DeploymentTaskFailure(hosting.HostingError):
+    def __init__(self, token, kind, timed_out=False):
+        self.task_id=token
+        self.task_kind=kind
+        self.timed_out=timed_out
+        labels={'deps':'Instalação das dependências','build':'Compilação','preview':'Inicialização da aplicação'}
+        super().__init__(labels.get(kind,'Tarefa')+(' não terminou no prazo.' if timed_out else ' falhou.'))
+
+
 def wait_job(token, kind, timeout, sleep=time.sleep):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         state=deps.unit_status(token,kind=kind)
         if state=='installed': return
-        if state=='failed': raise hosting.HostingError(f'Tarefa {kind} falhou. Consulte journalctl -u {deps.unit_name(token,kind)}.service')
+        if state=='failed': raise DeploymentTaskFailure(token,kind)
         sleep(2)
-    raise hosting.HostingError(f'Tarefa {kind} não concluída. Consulte journalctl -u {deps.unit_name(token,kind)}.service')
+    raise DeploymentTaskFailure(token,kind,True)
 
 
 def resolve_project(helper, requested, domain):
@@ -403,7 +412,7 @@ def deploy(helper, args):
                     time.sleep(12); break
                 if state=='failed': break
                 time.sleep(2)
-            if process.process_info(task['job'],subprocess.run)['state']!='running': raise hosting.HostingError('Aplicação não permaneceu ativa; consulte os logs no painel.')
+            if process.process_info(task['job'],subprocess.run)['state']!='running': raise DeploymentTaskFailure(task['job'],'preview')
             progress('6/6 Publicando e verificando HTTPS...')
             try:
                 result=helper.execute_task({'action':'node_proxy_publish','name':name})
