@@ -1179,3 +1179,23 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .hosting-guide-row[data-state=ok] .hosting-guide-state{color:var(--success)}
 .hosting-guide-row[data-state=blocked] .hosting-guide-state{color:var(--danger)}
 .hosting-guide-row[data-state=working] .hosting-guide-state{color:var(--accent)}
+
+/* 2.0.98: compact hosting overview and standard technical popups */
+.hosting-tool-menu{display:grid;gap:.45rem}
+.hosting-tool-menu>h3,.hosting-tool-menu>p{margin:0}
+.hosting-tool-link{display:flex;align-items:center;justify-content:space-between;gap:.4rem;width:100%;min-height:42px;min-width:0;text-align:left;white-space:normal;font-size:.86rem;line-height:1.25}
+.hosting-tool-link .icon{flex:0 0 16px;width:16px;height:16px}
+.hosting-tool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.36rem;padding-top:.35rem}
+.hosting-tool-dialog .popup-scroll{padding:0 .08rem .2rem}
+.hosting-tool-content{display:grid;gap:.55rem;min-width:0}
+.hosting-tool-content>p,.hosting-tool-content .hosting-actions,.hosting-tool-content .hosting-feedback{margin:0}
+.hosting-tool-content>button{width:100%;white-space:normal}
+.hosting-tool-content .hosting-actions{display:flex;flex-wrap:wrap;gap:.4rem}
+.hosting-tool-content .hosting-actions>button{flex:1 1 100px;min-width:0;white-space:normal}
+.hosting-tool-content .hosting-review-row{grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);gap:.55rem;overflow-wrap:anywhere}
+.hosting-tool-content pre{max-width:100%;max-height:45dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.hosting-tool-log{border:1px solid var(--border);border-radius:.65rem;padding:.65rem;display:grid;gap:.4rem;min-width:0}
+.hosting-tool-log h3{font-size:.9rem;margin:0}
+.hosting-tool-log button{width:100%}
+#hosting-node-prepare{width:100%;margin-top:.4rem;white-space:normal}
+@media(max-width:360px){.hosting-tool-grid{grid-template-columns:1fr}}

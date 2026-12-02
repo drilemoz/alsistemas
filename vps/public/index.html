@@ -306,78 +306,15 @@
       <input type="file" id="hosting-file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
       <button type="button" id="hosting-open-upload" class="outline hosting-file-picker"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"></use></svg><span>Adicionar ZIP</span></button>
       <button type="button" class="outline" id="hosting-inspect-zip" hidden>Analisar ZIP</button>
+      <button type="button" class="outline" id="hosting-node-prepare" hidden>Preparar código Node.js</button>
       <p class="small muted" id="hosting-file-note">Até 32 MiB.</p>
     </div>
   </section>
-  <section class="hosting-files" aria-labelledby="hosting-guide-title">
-    <div class="context-heading"><h3 id="hosting-guide-title">Assistente de implantação Node.js</h3><span class="small muted">Passo a passo</span></div>
-    <p class="small muted">Consulte o estado atual e encontre a próxima etapa. Nenhuma instalação ou publicação será executada automaticamente.</p>
-    <div class="hosting-upload-controls">
-      <button type="button" class="outline" id="hosting-guide-refresh">Verificar prontidão</button>
-      <button type="button" class="outline" id="hosting-guide-next" hidden>Ir para próxima etapa</button>
-    </div>
-    <div id="hosting-guide-result" role="status" aria-live="polite" hidden></div>
-  </section>
-  <section class="hosting-files" aria-labelledby="hosting-node-title">
-    <div class="context-heading"><h3 id="hosting-node-title">Ambiente Node.js</h3><span class="small muted">Preparação</span></div>
-    <p class="small muted">Confira versões, memória e armazenamento antes de preparar um projeto Node.js.</p>
-    <button type="button" class="outline" id="hosting-node-check">Verificar ambiente</button>
-    <div id="hosting-node-result" role="status" hidden></div>
-    <button type="button" class="outline" id="hosting-node-prepare" hidden>Preparar código Node.js</button>
-    <button type="button" class="outline" id="hosting-node-candidate">Consultar preparação</button>
-    <div id="hosting-node-candidate-result" role="status" hidden></div>
-    <button type="button" class="outline" id="hosting-node-runtime-check">Runtimes independentes</button>
-    <div id="hosting-node-runtime-result" role="status" hidden></div>
-    <button type="button" class="outline" id="hosting-node-deps-check">Consultar dependências</button>
-    <button type="button" class="outline" id="hosting-node-deps-start" hidden>Instalar dependências (npm ci)</button>
-    <div id="hosting-node-deps-result" role="status" hidden></div>
-    <button type="button" class="outline" id="hosting-node-logs-check">Logs de instalação</button>
-    <div id="hosting-node-logs-result" role="status" hidden></div>
-    <div class="context-heading"><h3>Conectividade externa</h3></div>
-    <p class="small muted">Diagnóstico a partir do painel: DNS, TLS e resposta do protocolo MongoDB Atlas; TLS do GitHub. Não utiliza senhas nem libera a rede da aplicação.</p>
-    <button type="button" class="outline" id="hosting-node-connectivity-check">Testar conectividade</button>
-    <div id="hosting-node-connectivity-result" role="status" hidden></div>
-    <div class="context-heading"><h3>Variáveis de ambiente</h3></div>
-    <p class="small muted">Valores não são exibidos novamente. NEXT_PUBLIC_ e VITE_ são públicos no build: nunca use senhas nesses nomes. Restaure e pare a prévia antes de alterar.</p>
-    <button type="button" class="outline" id="hosting-node-config-check">Consultar variáveis</button>
-    <div id="hosting-node-config-result" role="status" hidden></div>
-    <div id="hosting-node-config-editor" hidden>
-      <label for="hosting-node-config-key">Nome</label>
-      <input id="hosting-node-config-key" type="text" maxlength="64" placeholder="MONGODB_URI ou APP_…" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <label for="hosting-node-config-value">Novo valor (não será recuperável pelo painel)</label>
-      <input id="hosting-node-config-value" type="password" maxlength="1536" autocomplete="new-password" spellcheck="false">
-      <div class="hosting-actions">
-        <button type="button" class="outline" id="hosting-node-config-save">Salvar variável</button>
-        <button type="button" class="outline" id="hosting-node-config-remove">Remover pelo nome</button>
-      </div>
-      <p class="small muted">Rede externa da aplicação desativada. A prévia com variáveis não registra stdout/stderr.</p>
-    </div>
-    <div class="context-heading"><h3>Compilação privada</h3></div>
-    <p class="small muted">Next.js e Vite. Conclua as dependências antes de compilar. O build não tem acesso à rede externa e não publica o site.</p>
-    <button type="button" class="outline" id="hosting-node-build-check">Consultar compilação</button>
-    <button type="button" class="outline" id="hosting-node-build-start" hidden>Compilar projeto</button>
-    <div id="hosting-node-build-result" role="status" hidden></div>
-    <button type="button" class="outline" id="hosting-node-build-logs">Logs de compilação</button>
-    <div id="hosting-node-build-log-result" role="status" hidden></div>
-    <div class="context-heading"><h3>Execução privada</h3></div>
-    <p class="small muted">Inicie uma prévia após compilar. Por padrão, sem internet. A saída IPv4 controlada pode ser provisionada pelo administrador; consulte o processo. A porta é interna à rede privada e a publicação pelo domínio é separada.</p>
-    <div class="hosting-actions">
-      <button type="button" class="outline" id="hosting-node-process-check">Consultar processo</button>
-      <button type="button" class="outline" id="hosting-node-process-start" hidden>Iniciar</button>
-      <button type="button" class="outline" id="hosting-node-process-stop" hidden>Parar</button>
-      <button type="button" class="outline" id="hosting-node-process-restart" hidden>Reiniciar</button>
-    </div>
-    <div id="hosting-node-process-result" role="status" hidden></div>
-    <button type="button" class="outline" id="hosting-node-process-logs">Logs de execução</button>
-    <div id="hosting-node-process-log-result" role="status" hidden></div>
-    <div class="context-heading"><h3>Publicação HTTPS</h3></div>
-    <p class="small muted">Next.js com prévia ativa e HTTPS já configurado. Novas publicações podem ser recuperadas pelo supervisor. Restaure antes de alterar o candidato; rede externa requer provisionamento administrativo.</p>
-    <div class="hosting-actions">
-      <button type="button" class="outline" id="hosting-node-proxy-check">Consultar publicação</button>
-      <button type="button" class="outline" id="hosting-node-proxy-publish" hidden>Publicar prévia</button>
-      <button type="button" class="outline" id="hosting-node-proxy-restore" hidden>Restaurar site</button>
-    </div>
-    <div id="hosting-node-proxy-result" role="status" hidden></div>
+  <section class="hosting-files hosting-tool-menu" aria-label="Implantação Node.js">
+    <h3>Implantação Node.js</h3>
+    <p class="small muted">Prepare o ZIP e acompanhe a próxima etapa.</p>
+    <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="guide" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Assistente de implantação</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+    <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="menu" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Ferramentas e configurações</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
   </section>
   <button type="button" class="outline hosting-domain-link" id="hosting-domain-open" aria-controls="hosting-domain-details" hidden><span>DNS e HTTPS</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
 </section>
@@ -401,6 +338,98 @@
   <button type="button" id="hosting-upload-submit" hidden>Publicar ZIP</button>
   <a class="button-link" id="hosting-open-site" target="_blank" rel="noopener noreferrer" hidden>Ver site</a>
 </div>
+</div></dialog>
+<dialog id="hosting-tool-dialog" class="panel-popup hosting-dialog hosting-tool-dialog" data-panel-popup aria-labelledby="hosting-tool-title"><div class="dialog-body">
+<header class="modal-heading"><div><p class="eyebrow">HOSPEDAGEM · NODE.JS</p><h2 id="hosting-tool-title" tabindex="-1"></h2><p id="hosting-tool-project" class="small muted popup-zone break-text"></p></div><button type="button" class="outline icon-button modal-x" data-close="hosting-tool-dialog" aria-label="Fechar"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
+<div class="popup-scroll" id="hosting-tool-scroll">
+<section class="hosting-tool-content" data-hosting-tool="menu" data-title="Ferramentas e configurações" hidden><p class="small muted">Selecione a ferramenta que deseja consultar.</p><div class="hosting-tool-grid">
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="environment" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Ambiente Node.js</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="dependencies" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Código e dependências</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="config" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Variáveis de ambiente</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="connectivity" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Conectividade externa</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="build" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Compilação privada</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="process" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Execução privada</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="proxy" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Publicação HTTPS</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+<button type="button" class="outline hosting-tool-link" data-hosting-tool-open="logs" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span>Logs do projeto</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+    </div></section>
+<section class="hosting-tool-content" data-hosting-tool="guide" data-title="Assistente de implantação" hidden>
+<p class="small muted">Consulte o estado atual e encontre a próxima etapa. Nenhuma instalação ou publicação será executada automaticamente.</p>
+    <p class="small muted">Para o Portal, após preparar o ZIP, utilize o instalador administrativo via SSH: <code>sudo python3 /usr/local/libexec/node_deploy_cli.py --external</code>.</p>
+    <div class="hosting-upload-controls">
+      <button type="button" class="outline" id="hosting-guide-refresh">Verificar prontidão</button>
+      <button type="button" class="outline" id="hosting-guide-next" hidden>Ir para próxima etapa</button>
+    </div>
+    <div id="hosting-guide-result" role="status" aria-live="polite" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="environment" data-title="Ambiente Node.js" hidden>
+<p class="small muted">Confira versões, memória e armazenamento antes de preparar um projeto Node.js.</p>
+    <button type="button" class="outline" id="hosting-node-check">Verificar ambiente</button>
+    <div id="hosting-node-result" role="status" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="dependencies" data-title="Código e dependências" hidden>
+<button type="button" class="outline" id="hosting-node-candidate">Consultar preparação</button>
+    <div id="hosting-node-candidate-result" role="status" hidden></div>
+    <button type="button" class="outline" id="hosting-node-runtime-check">Runtimes independentes</button>
+    <div id="hosting-node-runtime-result" role="status" hidden></div>
+    <button type="button" class="outline" id="hosting-node-deps-check">Consultar dependências</button>
+    <button type="button" class="outline" id="hosting-node-deps-start" hidden>Instalar dependências (npm ci)</button>
+    <div id="hosting-node-deps-result" role="status" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="config" data-title="Variáveis de ambiente" hidden>
+<p class="small muted">Valores não são exibidos novamente. NEXT_PUBLIC_ e VITE_ são públicos no build: nunca use senhas nesses nomes. Restaure e pare a prévia antes de alterar.</p>
+    <button type="button" class="outline" id="hosting-node-config-check">Consultar variáveis</button>
+    <div id="hosting-node-config-result" role="status" hidden></div>
+    <div id="hosting-node-config-editor" hidden>
+      <label for="hosting-node-config-key">Nome</label>
+      <input id="hosting-node-config-key" type="text" maxlength="64" placeholder="MONGODB_URI ou APP_…" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label for="hosting-node-config-value">Novo valor (não será recuperável pelo painel)</label>
+      <input id="hosting-node-config-value" type="password" maxlength="1536" autocomplete="new-password" spellcheck="false">
+      <div class="hosting-actions">
+        <button type="button" class="outline" id="hosting-node-config-save">Salvar variável</button>
+        <button type="button" class="outline" id="hosting-node-config-remove">Remover pelo nome</button>
+      </div>
+      <p class="small muted">Rede externa da aplicação desativada. A prévia com variáveis não registra stdout/stderr.</p>
+    </div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="connectivity" data-title="Conectividade externa" hidden>
+<p class="small muted">Diagnóstico a partir do painel: DNS, TLS e resposta do protocolo MongoDB Atlas; TLS do GitHub. Não utiliza senhas nem libera a rede da aplicação.</p>
+    <button type="button" class="outline" id="hosting-node-connectivity-check">Testar conectividade</button>
+    <div id="hosting-node-connectivity-result" role="status" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="build" data-title="Compilação privada" hidden>
+<p class="small muted">Next.js e Vite. Conclua as dependências antes de compilar. O build não tem acesso à rede externa e não publica o site.</p>
+    <button type="button" class="outline" id="hosting-node-build-check">Consultar compilação</button>
+    <button type="button" class="outline" id="hosting-node-build-start" hidden>Compilar projeto</button>
+    <div id="hosting-node-build-result" role="status" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="process" data-title="Execução privada" hidden>
+<p class="small muted">Inicie uma prévia após compilar. Por padrão, sem internet. A saída IPv4 controlada pode ser provisionada pelo administrador; consulte o processo. A porta é interna à rede privada e a publicação pelo domínio é separada.</p>
+    <div class="hosting-actions">
+      <button type="button" class="outline" id="hosting-node-process-check">Consultar processo</button>
+      <button type="button" class="outline" id="hosting-node-process-start" hidden>Iniciar</button>
+      <button type="button" class="outline" id="hosting-node-process-stop" hidden>Parar</button>
+      <button type="button" class="outline" id="hosting-node-process-restart" hidden>Reiniciar</button>
+    </div>
+    <div id="hosting-node-process-result" role="status" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="proxy" data-title="Publicação HTTPS" hidden>
+<p class="small muted">Next.js com prévia ativa e HTTPS já configurado. Novas publicações podem ser recuperadas pelo supervisor. Restaure antes de alterar o candidato; rede externa requer provisionamento administrativo.</p>
+    <div class="hosting-actions">
+      <button type="button" class="outline" id="hosting-node-proxy-check">Consultar publicação</button>
+      <button type="button" class="outline" id="hosting-node-proxy-publish" hidden>Publicar prévia</button>
+      <button type="button" class="outline" id="hosting-node-proxy-restore" hidden>Restaurar site</button>
+    </div>
+    <div id="hosting-node-proxy-result" role="status" hidden></div>
+</section>
+<section class="hosting-tool-content" data-hosting-tool="logs" data-title="Logs do projeto" hidden>
+<section class="hosting-tool-log"><h3>Instalação</h3><button type="button" class="outline" id="hosting-node-logs-check">Logs de instalação</button>
+    <div id="hosting-node-logs-result" role="status" hidden></div></section>
+<section class="hosting-tool-log"><h3>Compilação</h3><button type="button" class="outline" id="hosting-node-build-logs">Logs de compilação</button>
+    <div id="hosting-node-build-log-result" role="status" hidden></div></section>
+<section class="hosting-tool-log"><h3>Execução</h3><button type="button" class="outline" id="hosting-node-process-logs">Logs de execução</button>
+    <div id="hosting-node-process-log-result" role="status" hidden></div></section>
+</section>
+</div><div class="dialog-actions"><button type="button" class="outline" data-close="hosting-tool-dialog">Voltar</button></div>
 </div></dialog>
 <section class="tab-page hidden" id="page-services">
 <div class="heading"><div><p class="eyebrow">ADMINISTRAÇÃO</p><h1>Serviços</h1><p class="muted">Inventário do systemd. Controles nos serviços suportados.</p></div>

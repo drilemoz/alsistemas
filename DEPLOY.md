@@ -1,3 +1,8 @@
+## 2.0.98 — Hospedagem: interface compacta
+
+- ZIP e preparação em destaque; assistente e ferramentas técnicas em pop-up padrão com retorno à hospedagem.
+- Diagnósticos, variáveis, dependências, build, processo, logs e publicação separados por seção. Sem mudanças no backend ou nas permissões; implantação administrativa permanece conforme [guia 2.0.96](vps/docs/HOSPEDAGEM-2.0.96.md).
+
 ## 2.0.97 — Correção da validação no GitHub Actions
 
 - Corrige o teste de detecção do domínio do instalador direto em execução sem root, reproduzindo a propriedade dos arquivos temporários do runner.

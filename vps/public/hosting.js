@@ -135,7 +135,31 @@ function hpFeedback(id, title = '', style = '', detail = '') {
   target.append(node('strong',title,'break-text'))
   if (detail) target.append(node('small',detail,'break-text'))
 }
+// Reuse the site's standard modal shell; only one technical section is visible.
+const hpToolDialog = $('hosting-tool-dialog')
+const hpToolSections = new Map([...hpToolDialog.querySelectorAll('[data-hosting-tool]')].map(section=>[section.dataset.hostingTool,section]))
+function hpOpenTool(key) {
+  if (!hpDialog.open || hpView !== 'publish' || hpUploading || hpNodeBusy || !hpToolSections.has(key)) return false
+  const active = hpToolSections.get(key)
+  if (key !== 'config') hpClearToolSecret()
+  for (const section of hpToolSections.values()) section.hidden = section !== active
+  $('hosting-tool-title').textContent = active.dataset.title
+  $('hosting-tool-project').textContent = hpProject?.displayName || hpName
+  if (!hpToolDialog.open) hpToolDialog.showModal()
+  $('hosting-tool-scroll').scrollTop = 0
+  $('hosting-tool-title').focus({preventScroll:true})
+  return true
+}
+for (const button of document.querySelectorAll('[data-hosting-tool-open]')) {
+  button.addEventListener('click',()=>hpOpenTool(button.dataset.hostingToolOpen))
+}
+// Clear unsaved credentials synchronously when leaving a tool; never move them to the overview.
+function hpClearToolSecret() { $('hosting-node-config-value').value = '' }
+hpToolDialog.addEventListener('close',()=>{ if(!hpToolDialog.open) hpClearToolSecret() })
+hpToolDialog.addEventListener('cancel',hpClearToolSecret)
+for (const button of hpToolDialog.querySelectorAll('[data-close]')) button.addEventListener('click',hpClearToolSecret)
 function hpSetView(view) {
+  if (view !== 'publish' && hpToolDialog.open) { hpClearToolSecret(); hpToolDialog.close() }
   const detail = view === 'dns' || view === 'zip-help'
   hpView = view
   $('hosting-domain-details').hidden = view !== 'dns'
@@ -175,6 +199,7 @@ $('hosting-detail-back').addEventListener('click', hpBackToPublish)
 function hpControls() {
   const busy = hpCreating || hpUploading
   if ((hpNodeBusy && !hpGuideActive) || hpUploading) hpGuideInvalidate()
+  for (const button of document.querySelectorAll('[data-hosting-tool-open]')) button.disabled=hpNodeBusy||hpUploading
   $('hosting-guide-refresh').disabled=hpNodeBusy||hpUploading
   $('hosting-guide-next').disabled=hpNodeBusy||hpUploading
   hpDialog.querySelector('.modal-x').disabled = busy
@@ -226,6 +251,8 @@ hpDialog.addEventListener('cancel',event => {
 })
 hpDialog.addEventListener('close',() => {
   if (hpDialog.open) return
+  if (hpToolDialog.open) hpToolDialog.close()
+  hpClearToolSecret()
   hpWizard++
   hpRequest++
   hpZoneRequest++
@@ -356,6 +383,8 @@ async function hpRefresh() {
   }
 }
 function openManagedHosting(project) {
+  if (hpToolDialog.open) hpToolDialog.close()
+  hpClearToolSecret()
   hpWizard++
   hpRequest++
   clearTimeout(hpTimer)
@@ -567,6 +596,9 @@ $('hosting-guide-next').addEventListener('click',()=>{
   if(!hpGuideNext||hpNodeBusy||hpUploading||hpView!=='publish') return
   const target=$(hpGuideNext)
   if(!target||target.hidden||target.disabled) { hpGuideInvalidate(); return }
+  const section=target.closest('[data-hosting-tool]')
+  if(section) { if(!hpOpenTool(section.dataset.hostingTool)) return }
+  else if(hpToolDialog.open) { hpClearToolSecret(); hpToolDialog.close() }
   target.scrollIntoView({block:'center'}); target.focus({preventScroll:true})
 })
 
@@ -674,7 +706,7 @@ $('hosting-inspect-zip').addEventListener('click',async () => {
     hpInspection = result
     const label = ({nextjs:'Next.js',vite:'Vite',nodejs:'Node.js',static:'HTML estático',php:'PHP',unknown:'Formato incompatível'})[result.technology] || 'ZIP'
     const details = [result.node ? 'Node solicitado: ' + result.node + '.' : '', result.wrapped ? 'Pasta envolvente reconhecida.' : '', result.lockfiles?.length ? 'Lockfile: ' + result.lockfiles.join(', ') + '.' : '', ...(result.warnings || []), result.publishable ? hpFileCount(result.files) + '. Pronto para publicar.' : 'Nenhum arquivo do site foi alterado.'].filter(Boolean).join(' ')
-    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : 'Publicação indisponível'),result.publishable ? 'success' : 'failed',details)
+    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : ['nextjs','vite','nodejs'].includes(result.technology) ? 'Requer preparação Node.js' : 'Publicação indisponível'),result.publishable ? 'success' : ['nextjs','vite','nodejs'].includes(result.technology) ? 'working' : 'failed',details)
   } catch (error) {
     if (valid()) hpFeedback('hosting-upload-result','Não foi possível analisar','failed',error.message)
   } finally {
@@ -702,7 +734,7 @@ $('hosting-node-prepare').addEventListener('click',async()=>{
   hpFeedback('hosting-upload-result','Enviando candidato Node.js…','working')
   try {
     const result=await hpUpload(name,file,progress,valid,false,true)
-    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada','success','A publicação atual não foi alterada.') }
+    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada',result.state==='prepared'?'success':'working', [ ...(result.blockers||[]), 'A publicação atual não foi alterada. Consulte o assistente ou use o instalador administrativo.' ].join(' ')) }
   } catch(error) { if(valid()) hpFeedback('hosting-upload-result','Não foi possível preparar','failed',error.message) }
   finally { if(valid()) { progress.hidden=true; hpUploading=false; hpControls() } }
 })
