@@ -29,7 +29,7 @@ import { createTlsInventory } from './tls_inventory.js'
 import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 
-const VERSION = '2.0.85'
+const VERSION = '2.0.89'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -181,7 +181,7 @@ function runTask(task) {
     const proc = spawn('/usr/bin/sudo', ['-n', '/usr/local/libexec/alsistemas-helper'], { stdio: ['pipe', 'pipe', 'pipe'], shell: false, detached: true })
     const killSubprocessGroup = () => { try { process.kill(-proc.pid, 'SIGKILL') } catch { try { proc.kill('SIGKILL') } catch { /* sem permissão para sinalizar */ } } }
     let output = ''; let error = ''; let overflow = false
-    const outputLimit = ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
+    const outputLimit = ['node_dependencies_logs','node_build_logs','node_process_logs'].includes(task.action) ? 131072 : ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
     let outputBytes = 0, errorBytes = 0
     const deadline = task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
@@ -892,7 +892,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         const plan = validateHosting(await body(req),panelHost)
         return json(res,201,await hosting.create(plan,ip))
       }
-      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload|inspect|node-environment|node-prepare))?$/.exec(path)
+      const managedHostingRoute = /^\/api\/projects\/([a-z][a-z0-9-]{1,39})\/hosting(?:\/(dns|retry|upload|inspect|node-environment|node-prepare|node-dependencies|node-runtime|node-dependencies-logs|node-build|node-build-logs|node-process|node-process-logs))?$/.exec(path)
       if (managedHostingRoute) {
         const [,name,operation] = managedHostingRoute
         if (name.includes('--') || !hosting.eligible(name)) return fail(res,404,'Projeto não disponível para publicação.')
@@ -912,6 +912,60 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           if (!limit(ip,'hosting-retry',12)) return fail(res,429,'Muitas tentativas de publicação.')
           if (Object.keys(await body(req)).length) return fail(res,400,'Parâmetros inválidos.')
           return json(res,202,hosting.retry(name))
+        }
+        if (['node-runtime','node-dependencies-logs','node-build-logs'].includes(operation) && req.method === 'GET') {
+          if (!limit(ip,'hosting-'+operation,20)) return fail(res,429,'Muitas consultas Node.js.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Consulta inválida.')
+          try { return json(res,200,await taskRunner({action:operation==='node-runtime'?'node_runtime_inventory':operation==='node-build-logs'?'node_build_logs':'node_dependencies_logs',name})) }
+          catch(error) { return fail(res,error.status || 422,error.message) }
+        }
+        if (operation === 'node-dependencies' && ['GET','POST'].includes(req.method)) {
+          if (!limit(ip,'hosting-node-dependencies',req.method==='POST'?6:30)) return fail(res,429,'Muitas consultas ou instalações Node.js.')
+          if (new URL(req.url,'http://localhost').search || (req.method==='POST' && Object.keys(await body(req)).length)) return fail(res,400,'Parâmetros inválidos.')
+          const start=req.method==='POST'
+          try {
+            const result=await taskRunner({action:start?'node_dependencies_start':'node_dependencies_status',name})
+            if(start) audit('node_dependencies_start',{name,ip,success:true})
+            return json(res,start?202:200,result)
+          } catch(error) {
+            if(start) audit('node_dependencies_start',{name,ip,success:false})
+            return fail(res,error.status || 422,error.message)
+          }
+        }
+        if (operation === 'node-build' && ['GET','POST'].includes(req.method)) {
+          if (!limit(ip,'hosting-node-build',req.method==='POST'?6:30)) return fail(res,429,'Muitas consultas ou compilações Node.js.')
+          if (new URL(req.url,'http://localhost').search || (req.method==='POST' && Object.keys(await body(req)).length)) return fail(res,400,'Parâmetros inválidos.')
+          const start=req.method==='POST'
+          try {
+            const result=await taskRunner({action:start?'node_build_start':'node_build_status',name})
+            if(start) audit('node_build_start',{name,ip,success:true})
+            return json(res,start?202:200,result)
+          } catch(error) {
+            if(start) audit('node_build_start',{name,ip,success:false})
+            return fail(res,error.status || 422,error.message)
+          }
+        }
+        if (operation === 'node-process-logs' && req.method === 'GET') {
+          if (!limit(ip,'hosting-node-process-logs',20)) return fail(res,429,'Muitas consultas de logs.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Consulta inválida.')
+          try { return json(res,200,await taskRunner({action:'node_process_logs',name})) }
+          catch(error) { return fail(res,error.status || 422,error.message) }
+        }
+        if (operation === 'node-process' && ['GET','POST'].includes(req.method)) {
+          const mutate=req.method==='POST'
+          if (!limit(ip,'hosting-node-process',mutate?8:30)) return fail(res,429,'Muitas operações de prévia.')
+          if (new URL(req.url,'http://localhost').search) return fail(res,400,'Parâmetros inválidos.')
+          const input=mutate?await body(req):{}
+          if (mutate && (Object.keys(input).join(',')!=='operation' || !['start','stop','restart'].includes(input.operation))) return fail(res,400,'Operação inválida.')
+          const action=mutate?'node_process_'+input.operation:'node_process_status'
+          try {
+            const result=await taskRunner({action,name})
+            if(mutate) audit(action,{name,ip,success:true})
+            return json(res,mutate?202:200,result)
+          } catch(error) {
+            if(mutate) audit(action,{name,ip,success:false})
+            return fail(res,error.status || 422,error.message)
+          }
         }
         if (operation === 'node-prepare' && req.method === 'GET') {
           if (!limit(ip,'hosting-node-candidate',30)) return fail(res,429,'Muitas consultas do projeto Node.js.')

@@ -27,6 +27,10 @@ from other_project_permissions import ProfileError, handle_permissions, configur
 from project_explorer import browse_project, update_mode
 from domain_redirects import RedirectError, execute_redirect
 from managed_hosting import HostingError, deploy, read_hosting, candidate_status
+from node_dependencies import status as node_deps_status, start as node_deps_start, logs as node_deps_logs
+from node_runtime import inventory as node_runtime_inventory
+from node_build import status as node_build_status, start as node_build_start
+from node_process import status as node_process_status, control as node_process_control, logs as node_process_logs
 from package_policy import ALLOWED as APPROVED_PACKAGES, package_status, package_gate, read_job, write_job
 from host_reboot import RebootError, schedule as schedule_host_reboot
 from project_diagnostics import collect as collect_diagnostics, repair_timer, repair_project, GROUPS, database_inventory
@@ -690,6 +694,37 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
         return upload_limits(task, root, available, enabled, runner, atomic_config)
     if action == 'create_project':
         return create_project(task, root, available, enabled, runner)
+    if action in ('node_runtime_inventory','node_dependencies_logs','node_build_logs'):
+        if set(task) != {'action','name'}: raise TaskError('Parâmetros inválidos.')
+        name = valid_name(task.get('name'))
+        ensure_safe_root(root)
+        if action in ('node_dependencies_logs','node_build_logs'): return node_deps_logs(root / name,runner,kind='build' if action=='node_build_logs' else 'deps')
+        read_hosting(root / name)
+        return node_runtime_inventory()
+    if action in ('node_dependencies_status','node_dependencies_start'):
+        if set(task) != {'action','name'}: raise TaskError('Parâmetros inválidos.')
+        name = valid_name(task.get('name'))
+        ensure_safe_root(root)
+        if action == 'node_dependencies_start' and (PROJECT_BACKUPS / name / 'permissions-original.json').exists():
+            raise TaskError('Restaure a escrita temporária antes de instalar dependências.')
+        return (node_deps_start if action == 'node_dependencies_start' else node_deps_status)(root / name,runner)
+    if action in ('node_build_status','node_build_start'):
+        if set(task) != {'action','name'}: raise TaskError('Parâmetros inválidos.')
+        name = valid_name(task.get('name'))
+        ensure_safe_root(root)
+        if action == 'node_build_start' and (PROJECT_BACKUPS / name / 'permissions-original.json').exists():
+            raise TaskError('Restaure a escrita temporária antes de compilar.')
+        return (node_build_start if action == 'node_build_start' else node_build_status)(root / name,runner)
+    if action in ('node_process_status','node_process_logs','node_process_start','node_process_stop','node_process_restart'):
+        if set(task) != {'action','name'}: raise TaskError('Parâmetros inválidos.')
+        name = valid_name(task.get('name'))
+        ensure_safe_root(root)
+        target = root / name
+        if action == 'node_process_status': return node_process_status(target,runner)
+        if action == 'node_process_logs': return node_process_logs(target,runner)
+        if action != 'node_process_stop' and (PROJECT_BACKUPS / name / 'permissions-original.json').exists():
+            raise TaskError('Restaure a escrita temporária antes de executar a prévia.')
+        return node_process_control(target,action.removeprefix('node_process_'),runner)
     if action == 'node_candidate_status':
         if set(task) != {'action','name'}: raise TaskError('Consulta inválida.')
         name = valid_name(task.get('name'))

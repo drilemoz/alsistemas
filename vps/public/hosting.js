@@ -187,6 +187,11 @@ function hpControls() {
   $('hosting-node-prepare').hidden = hpView !== 'publish' || !hpFile || !['nextjs','vite','nodejs'].includes(hpInspection?.technology) || hpInspection?.publishable !== false
   $('hosting-node-prepare').disabled = hpUploading || hpNodeBusy
   $('hosting-node-candidate').disabled = hpUploading || hpNodeBusy
+  $('hosting-node-runtime-check').disabled = hpUploading || hpNodeBusy
+  $('hosting-node-logs-check').disabled = hpUploading || hpNodeBusy
+  $('hosting-node-deps-check').disabled = hpUploading || hpNodeBusy
+  $('hosting-node-deps-start').disabled = hpUploading || hpNodeBusy
+  for(const id of ['hosting-node-build-check','hosting-node-build-start','hosting-node-build-logs','hosting-node-process-check','hosting-node-process-start','hosting-node-process-stop','hosting-node-process-restart','hosting-node-process-logs']) $(id).disabled=hpUploading || hpNodeBusy
   $('hosting-node-check').disabled = hpUploading || hpNodeBusy
   $('hosting-node-check').textContent = hpNodeBusy ? 'Verificando…' : 'Verificar ambiente'
   submit.textContent = hpUploading ? 'Publicando…' : 'Publicar ZIP'
@@ -464,6 +469,14 @@ $('hosting-clear-file').addEventListener('click',() => {
 function hpResetNode() {
   hpNodeRequest++
   hpNodeBusy = false
+  $('hosting-node-build-start').hidden=true
+  for(const id of ['start','stop','restart']) $('hosting-node-process-'+id).hidden=true
+  for(const id of ['hosting-node-process-result','hosting-node-process-log-result']) { $(id).hidden=true; $(id).replaceChildren() }
+  for(const id of ['hosting-node-build-result','hosting-node-build-log-result']) { $(id).hidden=true; $(id).replaceChildren() }
+  $('hosting-node-deps-start').hidden = true
+  $('hosting-node-deps-result').hidden = true
+  $('hosting-node-deps-result').replaceChildren()
+  for(const id of ['hosting-node-runtime-result','hosting-node-logs-result']) { $(id).hidden=true; $(id).replaceChildren() }
   const candidate = $('hosting-node-candidate-result')
   candidate.hidden = true
   candidate.replaceChildren()
@@ -566,7 +579,7 @@ function hpPaintCandidate(result) {
   details.append(node('strong',result.state === 'prepared' ? 'Código preparado (sem instalação)' : 'Código guardado · pendências'))
   details.append(node('small','Node: '+(result.runtimeMajor || result.node || 'Não definido')+' · '+result.files+' arquivos · '+result.skipped+' ignorados.','break-text'))
   for (const reason of result.blockers || []) details.append(node('small',reason,'break-text'))
-  details.append(node('small','Nenhuma dependência instalada. Site público preservado.','break-text'))
+  details.append(node('small','Consulte dependências para verificar a instalação. Site público preservado.','break-text'))
   target.replaceChildren(details)
 }
 $('hosting-node-prepare').addEventListener('click',async()=>{
@@ -577,7 +590,7 @@ $('hosting-node-prepare').addEventListener('click',async()=>{
   hpFeedback('hosting-upload-result','Enviando candidato Node.js…','working')
   try {
     const result=await hpUpload(name,file,progress,valid,false,true)
-    if (valid()) { hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada','success','A publicação atual não foi alterada.') }
+    if (valid()) { $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpFeedback('hosting-upload-result','Código guardado em área privada','success','A publicação atual não foi alterada.') }
   } catch(error) { if(valid()) hpFeedback('hosting-upload-result','Não foi possível preparar','failed',error.message) }
   finally { if(valid()) { progress.hidden=true; hpUploading=false; hpControls() } }
 })
@@ -590,6 +603,124 @@ $('hosting-node-candidate').addEventListener('click',async()=>{
   catch(error) { if(valid()) { const target=$('hosting-node-candidate-result'); target.hidden=false; target.replaceChildren(node('p',error.message,'small break-text')) } }
   finally { if(valid()) { hpNodeBusy=false; hpControls() } }
 })
+
+async function hpDependencies(start=false) {
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  if(start && $('hosting-node-deps-start').hidden) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open
+  const target=$('hosting-node-deps-result')
+  hpNodeBusy=true; hpControls(); $('hosting-node-deps-start').hidden=true
+  target.hidden=false; target.replaceChildren(node('p',start?'Solicitando instalação…':'Consultando dependências…','small muted'))
+  try {
+    const result=await api(hpApi(name,'/node-dependencies'),start?'POST':'GET',start?{}:undefined,{timeoutMs:50000})
+    if(!valid()) return
+    const labels={empty:'Sem instalação',queued:'Instalação solicitada',running:'Instalando dependências',installed:'Dependências instaladas (sem scripts)',failed:'Instalação falhou',unknown:'Estado não confirmado'}
+    const detail=node('div','','hosting-feedback'); detail.dataset.state=result.state==='installed'?'success':result.state==='failed'?'failed':'working'
+    detail.append(node('strong',labels[result.state] || 'Estado indisponível'))
+    if(result.runtimeMajor) detail.append(node('small','Node '+result.runtimeMajor+' · '+(result.runtimeReady?'Runtime localizado':'Runtime ausente'),'break-text'))
+    for(const reason of result.reasons || []) detail.append(node('small',reason,'break-text'))
+    detail.append(node('small','Sem publicação. Consulte novamente para acompanhar.','break-text'))
+    target.replaceChildren(detail); $('hosting-node-deps-start').hidden=!result.canInstall
+  } catch(error) { if(valid()) target.replaceChildren(node('p',error.message,'small break-text')) }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+}
+async function hpNodeDetails(logs=false) {
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open
+  const target=$(logs?'hosting-node-logs-result':'hosting-node-runtime-result')
+  hpNodeBusy=true; hpControls(); target.hidden=false; target.replaceChildren(node('p','Consultando…','small muted'))
+  try {
+    const result=await api(hpApi(name,logs?'/node-dependencies-logs':'/node-runtime'),'GET',undefined,{timeoutMs:15000})
+    if(!valid()) return
+    const detail=node('div','','hosting-feedback')
+    if(logs) {
+      detail.append(node('strong','Últimas mensagens da instalação'))
+      if(result.lines?.length) { const pre=node('pre',result.lines.join('\n'),'small break-text'); pre.style.whiteSpace='pre-wrap'; pre.style.overflowWrap='anywhere'; pre.style.maxHeight='240px'; pre.style.overflowY='auto'; detail.append(pre) }
+      else detail.append(node('small',result.state==='unavailable'?'Journal indisponível.':'Nenhuma mensagem disponível para o candidato atual.','break-text'))
+    } else {
+      detail.append(node('strong','Runtimes separados do painel'))
+      for(const item of result.runtimes || []) detail.append(node('small','Node '+item.major+' · '+(item.ready?(item.version || 'Localizado')+(item.verifiedImport?' · importação assinada':' · origem não registrada'):'Não instalado'),'break-text'))
+      detail.append(node('small','Importação administrativa de pacote oficial assinado. Consulte HOSPEDAGEM-2.0.87.md.','break-text'))
+    }
+    target.replaceChildren(detail)
+  } catch(error) { if(valid()) target.replaceChildren(node('p',error.message,'small break-text')) }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+}
+async function hpBuild(mode='status') {
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  const start=mode==='start', logs=mode==='logs'
+  if(start && $('hosting-node-build-start').hidden) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open
+  const target=$(logs?'hosting-node-build-log-result':'hosting-node-build-result')
+  hpNodeBusy=true; hpControls(); if(!logs) $('hosting-node-build-start').hidden=true
+  target.hidden=false; target.replaceChildren(node('p',start?'Solicitando compilação…':'Consultando…','small muted'))
+  try {
+    const result=await api(hpApi(name,logs?'/node-build-logs':'/node-build'),start?'POST':'GET',start?{}:undefined,{timeoutMs:50000})
+    if(!valid()) return
+    const detail=node('div','','hosting-feedback')
+    if(logs) {
+      detail.append(node('strong','Últimas mensagens da compilação'))
+      if(result.lines?.length) { const pre=node('pre',result.lines.join('\n'),'small break-text'); pre.style.whiteSpace='pre-wrap'; pre.style.overflowWrap='anywhere'; pre.style.maxHeight='240px'; pre.style.overflowY='auto'; detail.append(pre) }
+      else detail.append(node('small',result.state==='unavailable'?'Journal indisponível.':'Nenhuma mensagem disponível.','break-text'))
+    } else {
+      const labels={empty:'Sem compilação',queued:'Compilação solicitada',running:'Compilando',built:'Compilação concluída',failed:'Compilação falhou',unknown:'Estado não confirmado'}
+      detail.dataset.state=result.state==='built'?'success':result.state==='failed'?'failed':'working'
+      detail.append(node('strong',labels[result.state]||'Estado indisponível'))
+      for(const reason of result.reasons||[]) detail.append(node('small',reason,'break-text'))
+      detail.append(node('small','Nenhuma publicação. Consulte novamente para acompanhar.','break-text'))
+      $('hosting-node-build-start').hidden=!result.canBuild
+    }
+    target.replaceChildren(detail)
+  } catch(error) { if(valid()) target.replaceChildren(node('p',error.message,'small break-text')) }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+}
+async function hpProcess(mode='status') {
+  if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
+  const logs=mode==='logs', mutate=['start','stop','restart'].includes(mode)
+  if(mutate && $('hosting-node-process-'+mode).hidden) return
+  const session=hpWizard, request=++hpNodeRequest, name=hpName
+  const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open && hpView==='publish'
+  const target=$(logs?'hosting-node-process-log-result':'hosting-node-process-result')
+  hpNodeBusy=true; hpControls()
+  if(!logs) for(const id of ['start','stop','restart']) $('hosting-node-process-'+id).hidden=true
+  target.hidden=false; target.replaceChildren(node('p','Consultando execução…','small muted'))
+  try {
+    const result=await api(hpApi(name,logs?'/node-process-logs':'/node-process'),mutate?'POST':'GET',mutate?{operation:mode}:undefined,{timeoutMs:50000})
+    if(!valid()) return
+    const detail=node('div','','hosting-feedback')
+    if(logs) {
+      detail.append(node('strong','Últimas mensagens da execução'))
+      if(result.lines?.length) { const pre=node('pre',result.lines.join('\n'),'small break-text'); pre.style.whiteSpace='pre-wrap'; pre.style.overflowWrap='anywhere'; pre.style.maxHeight='240px'; pre.style.overflowY='auto'; detail.append(pre) }
+      else detail.append(node('small',result.state==='unavailable'?'Journal indisponível.':'Nenhuma mensagem disponível.','break-text'))
+    } else {
+      const labels={empty:'Sem prévia',transitioning:'Operação solicitada / em transição',running:'Processo ativo',stopped:'Processo parado',failed:'Falha na execução',unknown:'Estado não confirmado'}
+      detail.dataset.state=result.state==='running'?'success':result.state==='failed'?'failed':'working'
+      detail.append(node('strong',labels[result.state]||'Estado indisponível'))
+      if(result.port!=null) detail.append(node('small','Porta privada: '+result.port,'break-text'))
+      if(result.pid>0) detail.append(node('small','PID principal: '+result.pid,'break-text'))
+      if(result.memoryBytes!=null) detail.append(node('small','RAM do serviço: '+(result.memoryBytes/1048576).toFixed(1)+' MiB','break-text'))
+      if(result.cpuUsageNs!=null) detail.append(node('small','Tempo de CPU acumulado: '+(result.cpuUsageNs/1e9).toFixed(1)+' s','break-text'))
+      if(result.tasks!=null) detail.append(node('small','Tarefas: '+result.tasks,'break-text'))
+      if(result.stale) detail.append(node('small','Prévia de compilação anterior; pare antes de iniciar outra.','break-text'))
+      for(const reason of result.reasons||[]) detail.append(node('small',reason,'break-text'))
+      detail.append(node('small','Sem publicação. Consulte novamente; o teste HTTP inicial aparece nos logs.','break-text'))
+      for(const [id,key] of [['start','canStart'],['stop','canStop'],['restart','canRestart']]) $('hosting-node-process-'+id).hidden=!result[key]
+    }
+    target.replaceChildren(detail)
+  } catch(error) { if(valid()) target.replaceChildren(node('p',error.message,'small break-text')) }
+  finally { if(valid()) { hpNodeBusy=false; hpControls() } }
+}
+for(const [id,mode] of [['check','status'],['start','start'],['stop','stop'],['restart','restart'],['logs','logs']]) $('hosting-node-process-'+id).addEventListener('click',()=>hpProcess(mode))
+$('hosting-node-build-check').addEventListener('click',()=>hpBuild())
+$('hosting-node-build-start').addEventListener('click',()=>hpBuild('start'))
+$('hosting-node-build-logs').addEventListener('click',()=>hpBuild('logs'))
+$('hosting-node-runtime-check').addEventListener('click',()=>hpNodeDetails())
+$('hosting-node-logs-check').addEventListener('click',()=>hpNodeDetails(true))
+$('hosting-node-deps-check').addEventListener('click',()=>hpDependencies())
+$('hosting-node-deps-start').addEventListener('click',()=>hpDependencies(true))
 
 $('hosting-upload-submit').addEventListener('click',async () => {
   if (hpUploading || !hpFile || hpInspection?.publishable === false || hpView !== 'publish' || !hpDialog.open) return

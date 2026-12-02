@@ -317,12 +317,37 @@
     <button type="button" class="outline" id="hosting-node-prepare" hidden>Preparar código Node.js</button>
     <button type="button" class="outline" id="hosting-node-candidate">Consultar preparação</button>
     <div id="hosting-node-candidate-result" role="status" hidden></div>
-    <p class="small muted">A publicação Node.js ainda está em desenvolvimento. A preparação guarda um candidato privado, sem instalar dependências nem alterar o site.</p>
+    <button type="button" class="outline" id="hosting-node-runtime-check">Runtimes independentes</button>
+    <div id="hosting-node-runtime-result" role="status" hidden></div>
+    <button type="button" class="outline" id="hosting-node-deps-check">Consultar dependências</button>
+    <button type="button" class="outline" id="hosting-node-deps-start" hidden>Instalar dependências (npm ci)</button>
+    <div id="hosting-node-deps-result" role="status" hidden></div>
+    <button type="button" class="outline" id="hosting-node-logs-check">Logs de instalação</button>
+    <div id="hosting-node-logs-result" role="status" hidden></div>
+    <div class="context-heading"><h3>Compilação privada</h3></div>
+    <p class="small muted">Next.js e Vite. Conclua as dependências antes de compilar. O build não tem acesso à rede externa e não publica o site.</p>
+    <button type="button" class="outline" id="hosting-node-build-check">Consultar compilação</button>
+    <button type="button" class="outline" id="hosting-node-build-start" hidden>Compilar projeto</button>
+    <div id="hosting-node-build-result" role="status" hidden></div>
+    <button type="button" class="outline" id="hosting-node-build-logs">Logs de compilação</button>
+    <div id="hosting-node-build-log-result" role="status" hidden></div>
+    <div class="context-heading"><h3>Execução privada</h3></div>
+    <p class="small muted">Inicie uma prévia isolada após compilar. A porta é interna à rede privada; ainda não há acesso pelo domínio.</p>
+    <div class="hosting-actions">
+      <button type="button" class="outline" id="hosting-node-process-check">Consultar processo</button>
+      <button type="button" class="outline" id="hosting-node-process-start" hidden>Iniciar</button>
+      <button type="button" class="outline" id="hosting-node-process-stop" hidden>Parar</button>
+      <button type="button" class="outline" id="hosting-node-process-restart" hidden>Reiniciar</button>
+    </div>
+    <div id="hosting-node-process-result" role="status" hidden></div>
+    <button type="button" class="outline" id="hosting-node-process-logs">Logs de execução</button>
+    <div id="hosting-node-process-log-result" role="status" hidden></div>
+    <p class="small muted">A publicação Node.js ainda está em desenvolvimento. A instalação isolada usa um runtime provisionado pelo administrador e não altera o site.</p>
   </section>
   <button type="button" class="outline hosting-domain-link" id="hosting-domain-open" aria-controls="hosting-domain-details" hidden><span>DNS e HTTPS</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
 </section>
 <section id="hosting-zip-help" hidden>
-  <div class="context-help-copy"><p>Inclua <code>index.html</code> ou, em um projeto PHP, <code>index.php</code>. O arquivo de entrada deve ficar na raiz do ZIP ou dentro de <code>public/</code>.</p><p>Compacte os arquivos publicados sem pasta extra. Use Analisar ZIP para reconhecer código-fonte Node.js, Next.js e Vite e verificar pendências, sem publicar. O suporte à execução Node.js ainda não está disponível. Limite de 32 MiB por envio.</p></div>
+  <div class="context-help-copy"><p>Inclua <code>index.html</code> ou, em um projeto PHP, <code>index.php</code>. O arquivo de entrada deve ficar na raiz do ZIP ou dentro de <code>public/</code>.</p><p>Compacte os arquivos publicados sem pasta extra. Use Analisar ZIP para reconhecer código-fonte Node.js, Next.js e Vite e verificar pendências, sem publicar. A prévia Node.js é privada; a publicação pelo domínio ainda não está disponível. Limite de 32 MiB por envio.</p></div>
 </section>
 <section class="hosting-domain-body" id="hosting-domain-details" aria-labelledby="project-title" hidden>
       <div id="hosting-domain-feedback-slot"></div>

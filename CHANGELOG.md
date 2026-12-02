@@ -1,3 +1,27 @@
+## 2.0.89 — Hospedagem inteligente: execução privada Node.js
+
+- Prévia Next.js/Vite vinculada à compilação atual, com início, parada, reinício, porta lógica privada, métricas systemd e logs. Uma prévia ou tarefa de instalação/build por VPS; sem publicação e sem acesso externo.
+- Processo transitório, não restaurado após reiniciar a VPS; teste HTTP inicial no namespace privado. Consulte [Hospedagem inteligente 2.0.89](vps/docs/HOSPEDAGEM-2.0.89.md).
+
+## 2.0.88 — Hospedagem inteligente: compilação privada de Next.js e Vite
+
+- Central de compilação explícita, consulta e logs do candidato, com execução isolada e sem rede externa, limites de recursos e verificação preliminar de artefatos. Não publica o site.
+- Dependências vinculadas ao hash do candidato e ao usuário dinâmico da instalação; instalações anteriores à 2.0.88 devem ser repetidas uma vez. Uma tarefa de instalação ou build simultânea na VPS.
+- Sem proxy, variáveis de ambiente, execução persistente ou limpeza automática nesta fase. Consulte [Hospedagem inteligente 2.0.88](vps/docs/HOSPEDAGEM-2.0.88.md).
+
+## 2.0.87 — Hospedagem inteligente: importação verificada de runtime e logs
+
+- Importador administrativo local Node 22/24 com manifesto assinado GPG, SHA-256, arquitetura e extração limitada; sem substituir runtime existente ou executar binários como root. O administrador fornece a chave de confiança e arquivos oficiais.
+- Inventário de runtimes e logs da última instalação do candidato atual na janela de hospedagem; consultas autenticadas, restritas e limitadas.
+- Sem download automático, compilação ou publicação nesta fase. Preserva HTML/PHP e workflow único. Consulte [Hospedagem inteligente 2.0.87](vps/docs/HOSPEDAGEM-2.0.87.md).
+
+## 2.0.86 — Hospedagem inteligente: executor isolado de dependências
+
+- Consulta e solicitação de `npm ci --ignore-scripts` em unidade systemd transitória com usuário dinâmico, runtime Node.js 22/24 independente provisionado pelo administrador e limites preventivos de recursos.
+- Instala apenas manifestos privados, sem scripts de ciclo de vida, sem alterar o Node do painel ou publicar o site. Uma instalação simultânea; registros associados ao hash do candidato.
+- Runtime não baixado automaticamente; exige distribuição confiável instalada separadamente. Sem build, logs detalhados, limpeza automática ou publicação Node.js nesta fase.
+- Consulte [Hospedagem inteligente 2.0.86](vps/docs/HOSPEDAGEM-2.0.86.md).
+
 ## 2.0.85 — Hospedagem inteligente: preparação privada de projetos Node.js
 
 - Novo fluxo **Preparar código Node.js** após análise do ZIP, com consulta persistente do candidato por projeto. Área privada fora de `public/`, permissões restritas, substituição atômica e preservação do site ativo.

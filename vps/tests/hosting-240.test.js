@@ -77,6 +77,13 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
       assert.equal(createHash('sha256').update(payload).digest('hex'),task.sha256)
       return {ok:true,publishable:false,technology:'nextjs',warnings:[]}
     }
+    if(task.action==='node_runtime_inventory') return {ok:true,runtimes:[{major:22,ready:true}]}
+    if(task.action==='node_dependencies_logs') return {ok:true,state:'available',lines:['message']}
+    if(task.action==='node_dependencies_status') return {ok:true,state:'empty',canInstall:true}
+    if(task.action==='node_dependencies_start') return {ok:true,state:'queued',published:false}
+    if(task.action==='node_build_status') return {ok:true,state:'empty',canBuild:true}
+    if(task.action==='node_build_start') return {ok:true,state:'queued',published:false}
+    if(task.action==='node_build_logs') return {ok:true,state:'available',lines:['build']}
     if(task.action==='node_candidate_status') return {ok:true,state:'empty'}
     if(task.action==='prepare_node_zip'){
       const payload=fs.readFileSync(path.join(dir,task.upload))
@@ -142,6 +149,45 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
     assert.equal((await call('/api/projects/ficticio/hosting/node-prepare')).status,404)
     assert.equal((await call(prepare)).body.state,'empty')
     assert.equal((await call(prepare,'POST',Buffer.alloc(50))).body.state,'blocked')
+    const deps='/api/projects/uaicortes/hosting/node-dependencies'
+    assert.equal((await call(deps,'GET',undefined,false)).status,401)
+    assert.equal((await call(deps,'POST',{},true,false)).status,403)
+    assert.equal((await call(deps,'POST',{command:'npm install'})).status,400)
+    assert.equal((await call(deps+'?extra=1')).status,400)
+    assert.equal((await call(deps)).body.canInstall,true)
+    assert.equal((await call(deps,'POST',{})).status,202)
+    assert.deepEqual(actions.at(-1),{action:'node_dependencies_start',name:'uaicortes'})
+    const build='/api/projects/uaicortes/hosting/node-build'
+    assert.equal((await call(build,'GET',undefined,false)).status,401)
+    assert.equal((await call(build,'POST',{},true,false)).status,403)
+    assert.equal((await call(build,'POST',{command:'other'})).status,400)
+    assert.equal((await call(build+'?extra=1')).status,400)
+    assert.equal((await call(build)).body.canBuild,true)
+    assert.equal((await call(build,'POST',{})).status,202)
+    assert.deepEqual(actions.at(-1),{action:'node_build_start',name:'uaicortes'})
+    for(const [route,action] of [['node-runtime','node_runtime_inventory'],['node-dependencies-logs','node_dependencies_logs'],['node-build-logs','node_build_logs']]) {
+      const url='/api/projects/uaicortes/hosting/'+route
+      assert.equal((await call(url,'GET',undefined,false)).status,401)
+      assert.equal((await call('/api/projects/ficticio/hosting/'+route)).status,404)
+      assert.equal((await call(url+'?unit=other')).status,400)
+      assert.equal((await call(url,'POST',{})).status,405)
+      assert.equal((await call(url)).status,200)
+      assert.deepEqual(actions.at(-1),{action,name:'uaicortes'})
+    }
+    const processUrl='/api/projects/uaicortes/hosting/node-process'
+    assert.equal((await call(processUrl,'GET',undefined,false)).status,401)
+    assert.equal((await call(processUrl,'POST',{operation:'start'},true,false)).status,403)
+    assert.equal((await call(processUrl+'?port=42')).status,400)
+    assert.equal((await call(processUrl,'POST',{operation:'start',port:42})).status,400)
+    assert.equal((await call(processUrl,'POST',{operation:'exec'})).status,400)
+    assert.equal((await call(processUrl)).status,200)
+    assert.deepEqual(actions.at(-1),{action:'node_process_status',name:'uaicortes'})
+    for(const operation of ['start','stop','restart']) {
+      assert.equal((await call(processUrl,'POST',{operation})).status,202)
+      assert.deepEqual(actions.at(-1),{action:'node_process_'+operation,name:'uaicortes'})
+    }
+    assert.equal((await call(processUrl+'-logs')).status,200)
+    assert.deepEqual(actions.at(-1),{action:'node_process_logs',name:'uaicortes'})
     assert.equal(projects[0].release,undefined)
     assert.equal((await call('/api/projects/uaicortes/hosting/upload','POST',Buffer.alloc(50))).status,200)
     assert.equal((await call('/api/projects/uaicortes/hosting')).body.release.files,2)

@@ -28,3 +28,22 @@ test('diagnóstico Node.js integra a janela de hospedagem e invalida resultados 
 test('preparação Node.js permanece separada da publicação',()=>{
   assert.match(panel,/id="hosting-node-prepare"/); assert.match(panel,/id="hosting-node-candidate"/); assert.match(ui,/prepare \? '\/node-prepare'/); assert.match(ui,/Código guardado em área privada/);
 })
+
+test('dependências Node.js são uma ação separada da publicação',()=>{
+  assert.match(panel,/id="hosting-node-deps-check"/); assert.match(panel,/id="hosting-node-deps-start" hidden/); assert.match(ui,/hpApi\(name,'\/node-dependencies'\)/); assert.match(ui,/result.canInstall/);
+})
+
+test('runtimes e logs têm consulta separada e renderização textual',()=>{
+  assert.match(panel,/id="hosting-node-runtime-check"/); assert.match(panel,/id="hosting-node-logs-check"/);
+  assert.match(ui,/logs\?'\/node-dependencies-logs':'\/node-runtime'/);
+  assert.match(ui,/node\('pre',result.lines.join/);
+})
+
+test('compilação é explícita, privada e logs são textuais',()=>{
+  assert.match(panel,/id="hosting-node-build-start" hidden/); assert.match(panel,/id="hosting-node-build-logs"/); assert.match(ui,/logs\?'\/node-build-logs':'\/node-build'/); assert.match(ui,/result.canBuild/);
+})
+
+test('prévia privada tem controles explícitos e métricas textuais',()=>{
+  for(const id of ['start','stop','restart','logs','check']) assert.match(panel,new RegExp('id="hosting-node-process-'+id+'"'))
+  assert.match(ui,/logs\?'\/node-process-logs':'\/node-process'/); assert.match(ui,/operation:mode/); assert.match(ui,/result.cpuUsageNs/); assert.match(panel,/porta é interna à rede privada/)
+})
