@@ -162,7 +162,7 @@ def source_profile(archive):
     locks = [name for name in ('package-lock.json','npm-shrinkwrap.json','pnpm-lock.yaml','yarn.lock') if has(name)]
     warnings = ['Código Node.js requer preparação privada; a publicação direta de HTML/PHP não se aplica. Nenhum código foi executado.']
     if not locks: warnings.append('Falta lockfile de dependências; gere e inclua package-lock.json para instalação reproduzível com npm ci.')
-    if not isinstance(scripts.get('build'),str) or not scripts['build'].strip(): warnings.append('Script build não declarado no package.json.')
+    if technology != 'nodejs' and (not isinstance(scripts.get('build'),str) or not scripts['build'].strip()): warnings.append('Script build não declarado no package.json.')
     if technology != 'vite' and (not isinstance(scripts.get('start'),str) or not scripts['start'].strip()): warnings.append('Script start não declarado no package.json.')
     engines = package.get('engines')
     node = engines.get('node') if isinstance(engines,dict) else None
@@ -242,7 +242,7 @@ def node_candidate(archive, target, temp, uid, sha256):
     if not profile['preflight']['manifestCompatible']:
         blockers.append('Manifesto incompatível: use somente dependências do registro npm, sem workspaces ou overrides.')
     if profile['preflight']['lockState'] == 'missing':
-        blockers.append('Falta package-lock.json. Para Next.js, o instalador administrativo pode gerá-lo.')
+        blockers.append('Falta package-lock.json. O instalador administrativo pode gerá-lo.')
     elif profile['preflight']['lockState'] != 'valid':
         blockers.append('Lockfile incompatível: use package-lock.json versão 3, íntegro e coerente com o manifesto, do registro npm.')
     if any('Script build' in w or 'Script start' in w for w in profile['warnings']):

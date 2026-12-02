@@ -521,7 +521,7 @@ function hpDeploymentSteps(data, selection) {
   if (missing) add('ZIP selecionado',selection.unsupported?'blocked':'pending',selection.unsupported?'ZIP incompatível. Revise os avisos da análise e substitua o arquivo.':selection.inspected?'Prepare o código deste ZIP; o candidato anterior pode ser diferente.':'Analise o ZIP selecionado antes de preparar.',selection.unsupported?'hosting-open-upload':'hosting-'+(selection.inspected?'node-prepare':'inspect-zip'))
   else if (!c) add('Código-fonte','unknown','Não foi possível consultar o candidato.','hosting-node-candidate')
   else if(c.state==='prepared') add('Código-fonte','ok',(c.technology||'Node.js')+' · Node '+c.runtimeMajor,'hosting-node-candidate')
-  else if(c.state==='blocked') add('Código-fonte','blocked',(c.blockers?.join(' ') || 'Revise o ZIP na origem.')+(!c.lockfiles?.includes('package-lock.json')?' Para Next.js, use o instalador administrativo após preparar o código. Alternativa: gere na origem (npm install --package-lock-only --ignore-scripts).':''),c.technology==='nextjs'&&!c.lockfiles?.length?'hosting-node-candidate':'hosting-open-upload')
+  else if(c.state==='blocked') add('Código-fonte','blocked',(c.blockers?.join(' ') || 'Revise o ZIP na origem.')+(!c.lockfiles?.includes('package-lock.json')?' Para Node.js, use o instalador administrativo após preparar o código. Alternativa: gere na origem (npm install --package-lock-only --ignore-scripts).':''),['nextjs','nodejs'].includes(c.technology)&&!c.lockfiles?.length?'hosting-node-candidate':'hosting-open-upload')
   else add('Código-fonte','pending','Adicione e analise um ZIP de código-fonte.','hosting-open-upload')
   if(e) {
     const ram=e.memory?.availableMiB, disk=e.storage?.freeMiB
@@ -563,22 +563,22 @@ function hpZipChecks(result,data={},status={}) {
     const pre=result.preflight
     const lockState=data.selectedPrepared&&data.candidate?.state==='prepared'?'valid':pre?.lockState||(!result.lockfiles?.length?'missing':'unknown')
     add('package.json','ok','Manifesto encontrado e lido.','hosting-node-candidate')
-    add('Versão Node solicitada',major?'ok':result.node?'review':'blocked',result.node||'engines.node não declarado.','hosting-open-upload','No projeto de origem, confira a versão Node suportada. O instalador direto aceita Next.js com engines.node 22.x ou 24.x.')
-    add('package-lock.json',lockState==='valid'?'ok':lockState==='unknown'?'unknown':'blocked',lockState==='valid'?'Versão 3 e política npm verificadas.':lockState==='unknown'?'Encontrado, mas validade não confirmada.':lockState==='invalid'?'Lockfile inválido, divergente ou incompatível com npm ci.':'Não encontrado no ZIP.','hosting-node-prepare',lockState==='missing'&&result.technology==='nextjs'?'Use Corrigir pendências e publicar: o instalador administrativo gera o lockfile no servidor. Alternativamente, na origem confiável, execute npm install --package-lock-only --ignore-scripts, revise o arquivo e reenvie o ZIP.':'Na origem confiável, gere e revise um package-lock.json compatível com npm ci e reenvie o ZIP. Não misture gerenciadores.')
+    add('Versão Node solicitada',major?'ok':result.node?'review':'blocked',result.node||'engines.node não declarado.','hosting-open-upload','No projeto de origem, confira a versão Node suportada. O instalador direto aceita Node.js com engines.node 22.x ou 24.x.')
+    add('package-lock.json',lockState==='valid'?'ok':lockState==='unknown'?'unknown':'blocked',lockState==='valid'?'Versão 3 e política npm verificadas.':lockState==='unknown'?'Encontrado, mas validade não confirmada.':lockState==='invalid'?'Lockfile inválido, divergente ou incompatível com npm ci.':'Não encontrado no ZIP.','hosting-node-prepare',lockState==='missing'&&['nextjs','nodejs'].includes(result.technology)?'Use Corrigir pendências e publicar: o instalador administrativo gera o lockfile no servidor. Alternativamente, na origem confiável, execute npm install --package-lock-only --ignore-scripts, revise o arquivo e reenvie o ZIP.':'Na origem confiável, gere e revise um package-lock.json compatível com npm ci e reenvie o ZIP. Não misture gerenciadores.')
     add('Dependências do manifesto',pre?.manifestCompatible===true?'ok':pre?.manifestCompatible===false?'blocked':'unknown',pre?.manifestCompatible===true?'Versões do registro npm verificadas.':pre?.manifestCompatible===false?'Dependências externas, workspaces ou overrides incompatíveis.':'Política npm ainda não verificada.','hosting-open-upload','Revise package.json na origem. Use dependências do registro npm e remova apenas configurações incompatíveis; não desative a proteção.')
     add('Arquivos privados',!Number.isInteger(pre?.blockedFiles)?'unknown':pre.blockedFiles?'blocked':'ok',!Number.isInteger(pre?.blockedFiles)?'Ainda não verificados.':pre.blockedFiles?pre.blockedFiles+' arquivo(s) impedem a preparação: '+(pre.blockedNames||[]).join(', '):(pre.ignoredFiles||0)+' arquivo(s) auxiliares serão ignorados.','hosting-open-upload','Não envie .env real, .npmrc, chaves ou certificados. Cadastre valores nas variáveis de ambiente do painel. Auxiliares ignorados: '+((pre?.ignoredNames||[]).join(', ')||'nenhum')+'.')
-    if(result.technology!=='nextjs') add('Publicação por domínio','blocked','O fluxo direto HTTPS atual suporta Next.js.','hosting-open-upload','Vite pode ser compilado e publicado como ZIP estático com index.html. Outros runtimes ainda não têm publicação automática pelo domínio.')
-    for(const key of result.technology==='vite'?['build']:['build','start']) {
+    if(result.technology==='vite') add('Publicação por domínio','blocked','Vite usa o fluxo de artefato estático.','hosting-open-upload','Compile e publique o ZIP estático com index.html. A prévia Vite não é um servidor de produção.')
+    for(const key of result.technology==='vite'?['build']:result.technology==='nodejs'?['start']:['build','start']) {
       const exists=result.scripts?.[key]
       add('Script '+key,exists===true?'ok':exists===false?'blocked':'unknown',exists===true?'Declarado no manifesto.':exists===false?'Não declarado ou vazio.':'Não informado pela API.','hosting-open-upload','Revise scripts.'+key+' no package.json da origem; use o comando apropriado ao framework, depois reenvie o ZIP.')
     }
     const runtime=data.runtime?.runtimes?.find(r=>String(r.major)===major)
-    add('Runtime independente',runtime?.ready===true?'ok':runtime?.ready===false?'blocked':'unknown',runtime?.ready?'Node '+major+' localizado (inclui npm).':runtime?.ready===false?'Node '+major+' independente não instalado.':'Ainda não confirmado.','hosting-node-runtime-check','Use Publicar Portal: o instalador administrativo provisiona o Node solicitado sem substituir o Node do painel. Se a chave confiável NodeSource faltar, a etapa mostrará o motivo.')
+    add('Runtime independente',runtime?.ready===true?'ok':runtime?.ready===false?'blocked':'unknown',runtime?.ready?'Node '+major+' localizado (inclui npm).':runtime?.ready===false?'Node '+major+' independente não instalado.':'Ainda não confirmado.','hosting-node-runtime-check','Use Publicar aplicação: o instalador administrativo provisiona o Node solicitado sem substituir o Node do painel. Se a chave confiável NodeSource faltar, a etapa mostrará o motivo.')
     const ram=data.environment?.memory?.availableMiB,disk=data.environment?.storage?.freeMiB
     add('RAM disponível',!Number.isFinite(ram)?'unknown':ram>=1024?'ok':'blocked',Number.isFinite(ram)?ram+' MiB livres (referência: 1024 MiB).':'Não consultada.','hosting-node-check','Libere memória de tarefas não essenciais antes de compilar. Não interrompa o Nginx, MariaDB ou o portal de notícias. O executor revalida os recursos.')
     add('Espaço livre',!Number.isFinite(disk)?'unknown':disk>=3072?'ok':'blocked',Number.isFinite(disk)?disk+' MiB livres (referência: 3072 MiB).':'Não consultado.','hosting-node-check','Confira o armazenamento e remova apenas arquivos ou backups que já não sejam necessários.')
     const c=data.candidate,prepared=data.selectedPrepared===true&&['prepared','blocked'].includes(c?.state)
-    add('Código em área privada',prepared?'ok':'pending',prepared?'ZIP guardado fora de public/.':'Prepare este ZIP antes de instalar.','hosting-node-prepare','Publicar Portal prepara o ZIP automaticamente, antes de instalar dependências. A preparação avulsa apenas guarda o código.')
+    add('Código em área privada',prepared?'ok':'pending',prepared?'ZIP guardado fora de public/.':'Prepare este ZIP antes de instalar.','hosting-node-prepare','Publicar aplicação prepara o ZIP automaticamente, antes de instalar dependências. A preparação avulsa apenas guarda o código.')
   }
   if(status?.plan?.domain) {
     add('DNS',status.dns?.state==='confirmed'?'ok':status.dns?.state?'blocked':'unknown',status.dns?.state==='confirmed'?'Confirmado.':'Confira o registro A do domínio.','hosting-domain-open')
@@ -591,7 +591,7 @@ function hpDirectCommand(name,domain) {
   return 'sudo python3 /usr/local/libexec/node_deploy_cli.py --project '+name+' --domain '+domain+' --external'
 }
 function hpDirectEligible(result) {
-  return result?.technology==='nextjs' && /^(22|24)(?:\.[xX*])?$/.test(result.node||'') && result.scripts?.build===true && result.scripts?.start===true && result.preflight?.manifestCompatible===true && result.preflight?.blockedFiles===0 && ['valid','missing'].includes(result.preflight?.lockState)
+  return ['nextjs','nodejs'].includes(result?.technology) && /^(22|24)(?:\.[xX*])?$/.test(result.node||'') && (result.technology==='nodejs'||result.scripts?.build===true) && result.scripts?.start===true && result.preflight?.manifestCompatible===true && result.preflight?.blockedFiles===0 && ['valid','missing'].includes(result.preflight?.lockState)
 }
 // END ZIP checklist model
 function hpCheckList(rows,fromGuide=false) {
@@ -686,7 +686,7 @@ async function hpGuideRefresh() {
     await query('candidate','/node-prepare','código-fonte')
     if(selection?.prepared && (!hpGuidePreparedHash||data.candidate?.sha256!==hpGuidePreparedHash)) selection.prepared=false
     await query('environment','/node-environment'+(hpInspection?.node?'?node='+encodeURIComponent(hpInspection.node):''),'recursos da VPS')
-    if(isNode||data.candidate?.technology==='nextjs') await query('runtime','/node-runtime','runtime independente')
+    if(isNode||['nextjs','nodejs'].includes(data.candidate?.technology)) await query('runtime','/node-runtime','runtime independente')
     if(data.candidate?.state==='prepared'&&(!selection||selection.prepared)) {
       for(const [key,path,label] of [['dependencies','/node-dependencies','dependências'],['config','/node-config','variáveis'],['build','/node-build','compilação'],['process','/node-process','processo e rede'],['proxy','/node-proxy','publicação']]) await query(key,path,label)
       const previous=data.candidate.sha256
@@ -822,7 +822,7 @@ async function hpInspectZip() {
     hpInspection = result
     const label = ({nextjs:'Next.js',vite:'Vite',nodejs:'Node.js',static:'HTML estático',php:'PHP',unknown:'Formato incompatível'})[result.technology] || 'ZIP'
     const isNode=['nextjs','vite','nodejs'].includes(result.technology)&&!result.publishable
-    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : isNode ? 'Código reconhecido' : 'ZIP incompatível'),result.publishable||isNode?'success':'failed',result.publishable?'Pronto para publicação HTML/PHP.':isNode?(hpAutoEligible()?'ZIP reconhecido. Use Publicar Portal para resolver as pendências automaticamente.':(result.preflight?.blockedNames?.length?'ZIP bloqueado: '+result.preflight.blockedNames.join(', '):'Confira o diagnóstico para identificar o bloqueio.')):'Revise a lista de verificações.')
+    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : isNode ? 'Código reconhecido' : 'ZIP incompatível'),result.publishable||isNode?'success':'failed',result.publishable?'Pronto para publicação HTML/PHP.':isNode?(hpAutoEligible()?'ZIP reconhecido. Use Publicar aplicação para resolver as pendências automaticamente.':(result.preflight?.blockedNames?.length?'ZIP bloqueado: '+result.preflight.blockedNames.join(', '):'Confira o diagnóstico para identificar o bloqueio.')):'Revise a lista de verificações.')
     hpChecklistData={}
     hpPaintChecklist()
     $('hosting-file-note').textContent=result.publishable?'A publicação substituirá public/ e guardará a versão anterior.':isNode?'O código Node.js será preparado fora da pasta pública.':'Troque o ZIP após corrigir as pendências.' 
@@ -856,7 +856,7 @@ $('hosting-node-prepare').addEventListener('click',async()=>{
   hpFeedback('hosting-upload-result','Enviando candidato Node.js…','working')
   try {
     const result=await hpUpload(name,file,progress,valid,false,true)
-    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpChecklistData={...hpChecklistData,candidate:result,selectedPrepared:true}; hpPaintChecklist(); hpFeedback('hosting-upload-result','Código guardado em área privada','success','O site atual não foi alterado. Use Publicar Portal quando disponível.') }
+    if (valid()) { hpGuidePreparedFile=file; hpGuidePreparedHash=result.sha256; $('hosting-node-deps-start').hidden=true; $('hosting-node-deps-result').hidden=true; hpPaintCandidate(result); hpChecklistData={...hpChecklistData,candidate:result,selectedPrepared:true}; hpPaintChecklist(); hpFeedback('hosting-upload-result','Código guardado em área privada','success','O site atual não foi alterado. Use Publicar aplicação quando disponível.') }
   } catch(error) { if(valid()) hpFeedback('hosting-upload-result','Não foi possível preparar','failed',error.message) }
   finally { if(valid()) { progress.hidden=true; hpUploading=false; hpControls() } }
   if(valid() && hpGuidePreparedFile===file) { hpAutoCandidate=hpChecklistData?.candidate; hpAutoPaint(); void hpGuideRefresh() }
@@ -1046,7 +1046,7 @@ async function hpProxy(mode='status') {
   if(hpUploading || hpNodeBusy || hpView!=='publish' || !hpDialog.open) return
   const mutate=mode!=='status'
   if(mutate && $('hosting-node-proxy-'+mode).hidden) return
-  if(mode==='publish' && !window.confirm('Publicar o candidato Next.js? O supervisor tenta recuperar publicações novas; caso não consiga, restaura o site original.')) return
+  if(mode==='publish' && !window.confirm('Publicar o candidato Node.js? O supervisor tenta recuperar publicações novas; caso não consiga, restaura o site original.')) return
   const session=hpWizard, request=++hpNodeRequest, name=hpName
   const valid=()=>session===hpWizard && request===hpNodeRequest && hpDialog.open && hpView==='publish'
   const target=$('hosting-node-proxy-result')
@@ -1120,18 +1120,18 @@ $('hosting-upload-submit').addEventListener('click',async () => {
 
 // Persistent server-side deployment; browser polling never owns the task.
 function hpAutoRunning() { return ['queued','running'].includes(hpAutoState?.state) }
-function hpAutoDomain() { return (hpStatus?.plan?.domain||hpProject?.hostingDomain||hpProject?.domain)==='alsistemas.iguatama.online' }
+function hpAutoDomain() { const d=hpStatus?.plan?.domain||hpProject?.hostingDomain||hpProject?.domain; return typeof d==='string'&&/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d)&&! /\.(local|localhost|internal|home|test|invalid|onion)$/.test(d) ? d : null }
 function hpAutoEligible() {
   if(!hpAutoDomain()) return false
   if(hpFile) return hpDirectEligible(hpInspection)
   const c=hpAutoCandidate
-  return c?.technology==='nextjs'&&[22,24].includes(c.runtimeMajor)&&(c.state==='prepared'||c.state==='blocked'&&c.lockfiles?.length===0&&c.blockers?.length===1)
+  return ['nextjs','nodejs'].includes(c?.technology)&&[22,24].includes(c.runtimeMajor)&&(c.state==='prepared'||c.state==='blocked'&&c.lockfiles?.length===0&&c.blockers?.length===1&&c.blockers[0].startsWith('Falta package-lock.json'))
 }
 function hpAutoPaint() {
   const button=$('hosting-auto-start'), out=$('hosting-auto-status'), state=hpAutoState
-  button.hidden=!(hpAutoEligible()||hpAutoRunning()||hpFile&&hpInspection?.technology==='nextjs'&&hpAutoDomain())||state?.state==='success'&&!hpFile
+  button.hidden=!(hpAutoEligible()||hpAutoRunning()||hpFile&&['nextjs','nodejs'].includes(hpInspection?.technology)&&hpAutoDomain())||state?.state==='success'&&!hpFile
   button.disabled=!hpAutoEligible()||hpAutoRunning()||hpAutoSubmitting||hpNodeBusy||hpUploading
-  button.textContent=hpAutoRunning()?'Implantação em andamento':(['failed','interrupted'].includes(state?.state)?'Retomar implantação':!hpAutoEligible()?'ZIP precisa de correção':hpNodeBusy?'Verificando ambiente…':hpAutoSubmitting?'Enviando ZIP…':'Publicar Portal')
+  button.textContent=hpAutoRunning()?'Implantação em andamento':(['failed','interrupted'].includes(state?.state)?'Retomar implantação':!hpAutoEligible()?'ZIP precisa de correção':hpNodeBusy?'Verificando ambiente…':hpAutoSubmitting?'Enviando ZIP…':'Publicar aplicação')
   out.hidden=!state||state.state==='empty'
   if(!out.hidden) {
     out.dataset.state=state.state==='success'?'success':['failed','interrupted'].includes(state.state)?'failed':'working'
@@ -1140,7 +1140,7 @@ function hpAutoPaint() {
     if(state.hint) out.append(node('small',state.hint,'break-text'))
     if(Number.isFinite(state.updated)) out.append(node('small','Registro: '+new Date(state.updated*1000).toLocaleString('pt-BR'),'muted'))
     if(hpAutoRunning()) { const bar=node('progress'); bar.max=6; if(state.step>0) bar.value=state.step-1; out.append(bar) }
-    if(state.state==='success') {const link=node('a','Abrir Portal','button-link');link.href='https://alsistemas.iguatama.online';link.target='_blank';link.rel='noopener noreferrer';out.append(link)}
+    if(state.state==='success') {const link=node('a','Abrir aplicação','button-link');link.href='https://'+hpAutoDomain();link.target='_blank';link.rel='noopener noreferrer';out.append(link)}
   }
   if(hpAutoCorrection&&!hpAutoAwaitConfirm&&hpToolDialog.open&&hpAutoRunning()) {
     $('hosting-correction-content').replaceChildren(node('strong','Implantação no servidor'),node('p',`${state.step||0}/6 · ${state.message}`,'break-text'),node('small','Pode fechar esta janela; a tarefa continua.','muted'))
@@ -1154,7 +1154,7 @@ async function hpAutoPoll() {
   clearTimeout(hpAutoTimer)
   if(!hpDialog.open||!hpInPublication()) return
   const session=hpWizard, name=hpName, valid=()=>session===hpWizard&&hpDialog.open&&hpInPublication()
-  if((hpStatus?.plan?.domain||hpProject?.hostingDomain||hpProject?.domain)!=='alsistemas.iguatama.online') { if(!hpStatus) hpAutoTimer=setTimeout(hpAutoPoll,4000); return }
+  if(!hpAutoDomain()) { if(!hpStatus) hpAutoTimer=setTimeout(hpAutoPoll,4000); return }
   try {
     const was=hpAutoRunning(), state=await api(hpApi(name,'/node-deploy'),'GET',undefined,{timeoutMs:15000})
     if(!valid()||hpAutoSubmitting) return
@@ -1167,8 +1167,8 @@ async function hpAutoPoll() {
 function hpAutoConfirm() {
   if(!hpAutoEligible()||hpAutoRunning()||hpAutoSubmitting||!hpOpenTool('correction')) return
   hpAutoCorrection=true; hpAutoAwaitConfirm=true; hpCorrectionFromGuide=false; hpCorrectionTarget=null
-  $('hosting-tool-title').textContent='Publicar Portal'
-  $('hosting-correction-content').replaceChildren(node('p','O painel resolve automaticamente as pendências do ZIP, Node.js, dependências, compilação e HTTPS. Não é necessário preparar o código separadamente.','break-text'),node('p','Se o Portal exigir credenciais, cadastre-as em Configurações e logs antes de publicar. A aplicação terá acesso externo controlado.','small'),node('p','Apenas confirme ZIP de origem confiável. Os scripts de aplicação não rodam como root.','small'))
+  $('hosting-tool-title').textContent='Publicar aplicação'
+  $('hosting-correction-content').replaceChildren(node('p','O painel resolve automaticamente as pendências do ZIP, Node.js, dependências, compilação e HTTPS. Não é necessário preparar o código separadamente.','break-text'),node('p','Se a aplicação exigir credenciais, cadastre-as em Configurações e logs antes de publicar. A aplicação terá acesso externo controlado.','small'),node('p','Apenas confirme ZIP de origem confiável. Os scripts de aplicação não rodam como root.','small'))
   const action=$('hosting-correction-action'); action.hidden=false;action.disabled=false;action.textContent='Confirmar implantação'
 }
 async function hpAutoStart() {

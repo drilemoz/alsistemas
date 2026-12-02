@@ -1,4 +1,4 @@
-"""Opt-in HTTPS exposure of a current isolated Next.js preview; reversible Nginx switch."""
+"""Opt-in HTTPS exposure of a current isolated Node.js preview; reversible Nginx switch."""
 import os
 import re
 import stat
@@ -157,7 +157,7 @@ def status(target,available,enabled,nginx_config,runner=subprocess.run):
         return {'ok':True,'domain':domain,'httpsConfigured':True,'published':True,'recoveryRegistered':registered,'supervisorActive':supervisor,'processState':state,'canPublish':False,'canRestore':True,'reasons':reasons}
     if not tls: reasons.append('Ative HTTPS no assistente antes de publicar.')
     plan=candidate_status(target)
-    if plan.get('technology')!='nextjs': reasons.append('A exposição por domínio nesta versão é exclusiva de Next.js.')
+    if plan.get('technology') not in ('nextjs','nodejs'): reasons.append('A publicação dinâmica aceita Next.js e Node.js. Vite deve ser publicado como artefato estático.')
     p=process_status(target,runner)
     if p['state']!='running' or p.get('stale') or not p.get('canRestart'): reasons.append('Inicie a prévia da compilação atual.')
     if not Path(PROXY).is_file(): reasons.append('systemd-socket-proxyd indisponível.')

@@ -1,3 +1,12 @@
+## 2.1.4 — Implantação Node.js por projeto
+
+- Corrige falha real do npm: configurações global e de usuário não podem apontar ambas para `/dev/null`. A correção abrange lockfile, npm ci, build e start. Teste real local com npm 10.9.2 e Node 22.16.0, sem rede; a versão npm 11 da EC2 não foi testada.
+
+- Publicação automática em domínios públicos gerenciados, não apenas no domínio do Portal. Estado da tarefa associa domínio e candidato.
+- Next.js e Node.js convencional com start e build opcional; Vite continua no fluxo de artefato estático. Runtime compartilhado, dependências isoladas.
+- Proxy e recuperação aceitam Node.js convencional; não confirma uma publicação de outra revisão como sucesso. Limites de uma aplicação ativa e uma implantação simultânea mantidos para a VPS atual.
+- Consulte [HOSPEDAGEM-2.1.4.md](vps/docs/HOSPEDAGEM-2.1.4.md) para requisitos e limites. Sem homologação na EC2.
+
 ## 2.1.3 — Correção de falhas no instalador do Portal
 
 - ZIP Portal 0.1.8 validado localmente: Next.js, Node 22, lockfile ausente, nenhum arquivo privado bloqueado.

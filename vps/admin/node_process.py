@@ -20,6 +20,7 @@ cd "$STATE_DIRECTORY/build-$2"
 case "$3" in
  nextjs) test -s .next/BUILD_ID; als_node "$1" node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port "$4" & ;;
  vite) test -s dist/index.html; als_node "$1" node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port "$4" --strictPort & ;;
+ nodejs) export PORT="$4" HOST=127.0.0.1 HOSTNAME=127.0.0.1; als_node "$1" "$1/lib/node_modules/npm/bin/npm-cli.js" --ignore-scripts --userconfig=/dev/null --globalconfig=/dev/alsistemas-npm-globalconfig run start & ;;
  *) exit 1 ;;
 esac
 pid=$!
@@ -72,7 +73,7 @@ def status(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
     except (HostingError,subprocess.TimeoutExpired):
         dep,build=None,None
         reasons.append('Não foi possível confirmar a compilação; a prévia existente ainda pode ser parada.')
-    if plan.get('state')!='prepared' or plan.get('technology') not in ('nextjs','vite'): reasons.append('Prepare um candidato Next.js ou Vite.')
+    if plan.get('state')!='prepared' or plan.get('technology') not in ('nextjs','vite','nodejs'): reasons.append('Prepare um candidato Node.js compatível.')
     if not build: reasons.append('Conclua a instalação e a compilação do candidato atual.')
     ready=bool(runtime_path(plan.get('runtimeMajor'),runtimes))
     if not ready: reasons.append('Runtime independente indisponível.')
@@ -137,7 +138,7 @@ def recovery_context(target, token, runner=subprocess.run, base=JOBS, runtimes=R
     job=next((j for j in jobs if j['id']==token and j.get('kind')=='preview' and j['project']==target.name),None)
     if not job or job.get('recoveryVersion')!=1: raise HostingError('Publicação anterior à recuperação automática.')
     plan=candidate_status(target)
-    if plan.get('state')!='prepared' or plan.get('blockers') or plan.get('technology')!='nextjs' or job.get('technology')!='nextjs' or job.get('runtimeMajor')!=plan.get('runtimeMajor') or job.get('sha256')!=plan.get('sha256'):
+    if plan.get('state')!='prepared' or plan.get('blockers') or plan.get('technology') not in ('nextjs','nodejs') or job.get('technology')!=plan.get('technology') or job.get('runtimeMajor')!=plan.get('runtimeMajor') or job.get('sha256')!=plan.get('sha256'):
         raise HostingError('Candidato publicado não corresponde ao registro de recuperação.')
     dep=next((j for j in jobs if j['id']==job.get('dependencyJob') and j.get('kind')=='deps'),None)
     build=next((j for j in jobs if j['id']==job.get('buildJob') and j.get('kind')=='build'),None)

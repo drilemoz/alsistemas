@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import managed_hosting as hosting
 import node_deploy_cli as cli
+from domain_redirects import host_ok
 
 BASE = Path('/var/lib/alsistemas-node-deploy')
 UNIT = 'als-node-deploy.service'
@@ -73,11 +74,12 @@ def status(name, runner=subprocess.run, base=BASE):
 def start(target, expected, runner=subprocess.run, base=BASE):
     if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise hosting.HostingError('Identidade do candidato inválida.')
     info=hosting.read_hosting(target); plan=hosting.candidate_status(target)
-    if info.get('domain')!=cli.DOMAIN: raise hosting.HostingError('A implantação automática desta versão está restrita ao domínio do AL Sistemas Portal.')
-    if plan.get('sha256')!=expected or plan.get('technology')!='nextjs' or plan.get('runtimeMajor') not in (22,24) or not (plan.get('state')=='prepared' or plan.get('state')=='blocked' and plan.get('lockfiles')==[] and len(plan.get('blockers',[]))==1): raise hosting.HostingError('Prepare um candidato Next.js válido; apenas a ausência do lockfile pode ser corrigida automaticamente.')
+    domain=info.get('domain')
+    if not host_ok(domain): raise hosting.HostingError('Configure um domínio público válido no projeto.')
+    if plan.get('sha256')!=expected or plan.get('technology') not in cli.SUPPORTED or plan.get('runtimeMajor') not in (22,24) or not (plan.get('state')=='prepared' or plan.get('state')=='blocked' and plan.get('lockfiles')==[] and len(plan.get('blockers',[]))==1 and plan['blockers'][0].startswith('Falta package-lock.json')): raise hosting.HostingError('Prepare um candidato Node.js compatível; apenas a ausência do lockfile pode ser corrigida automaticamente.')
     if unit_state(runner): raise hosting.HostingError('Já existe uma implantação automática em andamento na VPS.')
     name=target.name; token=secrets.token_hex(12)
-    data={'ok':True,'state':'queued','step':0,'message':'Implantação solicitada.','id':token,'sha256':expected,'boot':boot_id(),'updated':time.time()}
+    data={'ok':True,'state':'queued','step':0,'message':'Implantação solicitada.','id':token,'domain':domain,'sha256':expected,'boot':boot_id(),'updated':time.time()}
     write(name,data,base)
     try:
         result=runner(['/usr/bin/systemd-run','--no-block','--collect','--unit='+UNIT,'--property=Type=exec','--property=UMask=0077','--property=RuntimeMaxSec=3600','--property=StandardOutput=null','--property=StandardError=null','/usr/bin/python3','/usr/local/libexec/node_deploy_job.py',name,token],capture_output=True,text=True,timeout=12)
@@ -103,7 +105,7 @@ def worker(name, token):
         elif message.startswith('Preparando rede'): update(message='Preparando conectividade externa isolada')
     cli.progress=report
     update(state='running',message='Validando candidato e recursos')
-    args=SimpleNamespace(domain=cli.DOMAIN,project=name,zip=None,external=True,github_owner=None,save_locked=None,expected=data['sha256'])
+    args=SimpleNamespace(domain=data.get('domain',cli.DOMAIN),project=name,zip=None,external=True,github_owner=None,save_locked=None,expected=data['sha256'])
     try:
         cli.deploy(helper,args)
     except Exception as error:
@@ -118,7 +120,7 @@ def worker(name, token):
             message=str(error)[:400] if isinstance(error,(hosting.HostingError,helper.TaskError)) else f'{operation}: falha interna ({type(error).__name__}).'
         update_label=operation
         update(state='failed',message=message,hint=hint,operation=update_label); return 1
-    update(state='success',step=6,message='HTTPS local e API do Portal confirmados. Confira também o acesso externo.')
+    update(state='success',step=6,message='HTTPS local confirmado. Confira também o acesso externo.')
     return 0
 
 if __name__=='__main__':

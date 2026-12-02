@@ -27,12 +27,18 @@ cd "$work"
 case "$4" in
   nextjs) rm -rf -- .next ;;
   vite) rm -rf -- dist ;;
+  nodejs) : ;;
   *) exit 1 ;;
 esac
-als_node "$1" "$1/lib/node_modules/npm/bin/npm-cli.js" --ignore-scripts --userconfig=/dev/null --globalconfig=/dev/null run build
+if [ "$4" = nodejs ]; then
+  als_node "$1" "$1/lib/node_modules/npm/bin/npm-cli.js" --ignore-scripts --userconfig=/dev/null --globalconfig=/dev/alsistemas-npm-globalconfig run build --if-present
+else
+  als_node "$1" "$1/lib/node_modules/npm/bin/npm-cli.js" --ignore-scripts --userconfig=/dev/null --globalconfig=/dev/alsistemas-npm-globalconfig run build
+fi
 case "$4" in
   nextjs) test -s .next/BUILD_ID && test ! -L .next && test ! -L .next/BUILD_ID ;;
   vite) test -s dist/index.html && test ! -L dist && test ! -L dist/index.html ;;
+  nodejs) test -s package.json && test ! -L package.json ;;
 esac
 printf '%s\\n' 'Compilação concluída; artefato esperado localizado. Nenhum site foi publicado.'
 '''
@@ -51,7 +57,7 @@ def status(target,runner=subprocess.run,base=JOBS,runtimes=RUNTIMES):
     if state=='installed': state='built'
     reasons=list(plan.get('blockers',[]))
     if plan.get('state')!='prepared': reasons.append('Prepare um candidato sem pendências.')
-    if plan.get('technology') not in ('nextjs','vite'): reasons.append('Nesta etapa, a compilação suporta Next.js e Vite.')
+    if plan.get('technology') not in ('nextjs','vite','nodejs'): reasons.append('Tecnologia de compilação não suportada.')
     if not dep or unit_status(dep['id'],runner)!='installed': reasons.append('Conclua a instalação de dependências primeiro.')
     elif dep.get('isolationVersion')!=2: reasons.append('Reinstale as dependências com a versão 2.0.88 ou posterior.')
     if not runtime_path(plan.get('runtimeMajor'),runtimes): reasons.append('Runtime independente indisponível.')

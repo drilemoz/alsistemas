@@ -22,7 +22,7 @@ class AutoDeployment(unittest.TestCase):
             calls=[]
             def runner(args,**kwargs): calls.append(args); return self.fake(args,**kwargs)
             state=job.start(self.target,'a'*64,runner,self.base)
-        self.assertEqual(state['state'],'queued');self.assertEqual(job.read('portal',self.base),state)
+        self.assertEqual(state['domain'],cli.DOMAIN); self.assertEqual(state['state'],'queued');self.assertEqual(job.read('portal',self.base),state)
         self.assertEqual((self.base/'portal.json').stat().st_mode&0o777,0o600)
         launch=calls[-1]; self.assertEqual(launch[-4:],['/usr/bin/python3','/usr/local/libexec/node_deploy_job.py','portal',state['id']]);self.assertIn('--no-block',launch)
         self.assertNotIn('a'*64,launch)
@@ -30,7 +30,7 @@ class AutoDeployment(unittest.TestCase):
             self.assertEqual(job.status('portal',self.fake,self.base)['state'],'interrupted')
         self.assertEqual(job.read('portal',self.base)['state'],'queued')
     def test_reject_domain_hash_lock_and_concurrent(self):
-        cases=[('other.example.org',self.plan,'a'*64), (cli.DOMAIN,self.plan,'b'*64),(cli.DOMAIN,{**self.plan,'blockers':['lock','scripts']},'a'*64),(cli.DOMAIN,self.plan,';id')]
+        cases=[('not-a-domain',self.plan,'a'*64), (cli.DOMAIN,self.plan,'b'*64),(cli.DOMAIN,{**self.plan,'blockers':['lock','scripts']},'a'*64),(cli.DOMAIN,self.plan,';id')]
         for domain,plan,digest in cases:
             with patch.object(hosting,'read_hosting',return_value={'domain':domain}),patch.object(hosting,'candidate_status',return_value=plan):
                 with self.assertRaises(hosting.HostingError):job.start(self.target,digest,self.fake,self.base)
@@ -38,18 +38,18 @@ class AutoDeployment(unittest.TestCase):
             with self.assertRaises(hosting.HostingError):job.start(self.target,'a'*64,self.fake,self.base)
     def test_worker_records_failure_without_subprocess_secrets(self):
         import subprocess
-        initial={'ok':True,'state':'queued','step':0,'id':'b'*24,'sha256':'a'*64,'boot':job.boot_id()}
+        initial={'ok':True,'state':'queued','step':0,'id':'b'*24,'sha256':'a'*64,'boot':job.boot_id(),'domain':'apps.example.org'}
         helper=SimpleNamespace(valid_name=lambda n:n,TaskError=type('TaskError',(Exception,),{}))
         writes=[]
         def run(helper,args):
-            self.assertEqual(args.expected,'a'*64);self.assertTrue(args.external);self.assertIsNone(args.zip)
+            self.assertEqual(args.domain,'apps.example.org'); self.assertEqual(args.expected,'a'*64);self.assertTrue(args.external);self.assertIsNone(args.zip)
             cli.progress('4/6 Compilando...')
             raise subprocess.CalledProcessError(1,['command','secret-value'],stderr='secret-value')
         with patch.object(cli,'load_helper',return_value=helper),patch.object(job,'read',return_value=initial),patch.object(job,'write',side_effect=lambda n,d:writes.append(dict(d))),patch.object(cli,'deploy',side_effect=run),patch.object(cli,'progress'):
             self.assertEqual(job.worker('portal','b'*24),1)
         self.assertEqual(writes[-1]['state'],'failed');self.assertEqual(writes[-1]['step'],4);self.assertNotIn('secret-value',str(writes))
     def test_worker_success(self):
-        initial={'ok':True,'state':'queued','step':0,'id':'b'*24,'sha256':'a'*64,'boot':job.boot_id()}
+        initial={'ok':True,'state':'queued','step':0,'id':'b'*24,'sha256':'a'*64,'boot':job.boot_id(),'domain':'apps.example.org'}
         helper=SimpleNamespace(valid_name=lambda n:n,TaskError=type('TaskError',(Exception,),{}))
         writes=[]
         with patch.object(cli,'load_helper',return_value=helper),patch.object(job,'read',return_value=initial),patch.object(job,'write',side_effect=lambda n,d:writes.append(dict(d))),patch.object(cli,'deploy',return_value={'ok':True}),patch.object(cli,'progress'):

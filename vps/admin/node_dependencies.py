@@ -20,7 +20,7 @@ cd "$STATE_DIRECTORY"
 export HOME="$STATE_DIRECTORY"
 export PATH="$1/bin:/usr/bin:/bin"
 "$1/bin/node" -e 'if (process.versions.node.split(".")[0] !== process.argv[1]) process.exit(1)' "$2"
-exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" LC_ALL=C "$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" ci --ignore-scripts --no-audit --no-fund --no-progress --include=dev --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/null --cache="$STATE_DIRECTORY/cache" --fetch-retries=1
+exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" LC_ALL=C "$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" ci --ignore-scripts --no-audit --no-fund --no-progress --include=dev --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/alsistemas-npm-globalconfig --cache="$STATE_DIRECTORY/cache" --fetch-retries=1
 '''
 
 def runtime_path(major, base=RUNTIMES):

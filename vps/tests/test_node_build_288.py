@@ -26,7 +26,8 @@ class Build(unittest.TestCase):
         p=folder/'job.json';p.write_text(json.dumps(record));p.chmod(0o600)
     def test_build_requires_current_install_and_supported_technology(self):
         self.assertTrue(build.status(self.target,base=self.jobs)['canBuild'])
-        self.plan['technology']='nodejs'; self.assertFalse(build.status(self.target,base=self.jobs)['canBuild'])
+        self.plan['technology']='nodejs'; self.assertTrue(build.status(self.target,base=self.jobs)['canBuild'])
+        self.plan['technology']='unknown'; self.assertFalse(build.status(self.target,base=self.jobs)['canBuild'])
         self.plan['technology']='nextjs'; self.record.pop('isolationVersion'); self.write_record(self.jobs/self.token,self.record)
         self.assertIn('Reinstale', ' '.join(build.status(self.target,base=self.jobs)['reasons']))
         self.record['isolationVersion']=2; self.write_record(self.jobs/self.token,self.record)

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""One administrator command: deploy a trusted Next.js ZIP using the existing hosting pipeline."""
+"""One administrator command: deploy a trusted Node.js ZIP using the existing hosting pipeline."""
 import argparse
 import hashlib
 import importlib.machinery
@@ -24,7 +24,8 @@ import node_proxy as proxy
 import node_network as network
 import node_config as config
 
-DOMAIN = 'alsistemas.iguatama.online'
+DOMAIN = 'alsistemas.iguatama.online'  # legacy CLI default and Portal-specific health check
+SUPPORTED = ('nextjs','nodejs')
 LOCK_LIMIT = 8 * 1024**2
 
 
@@ -113,13 +114,13 @@ def validate_manifest(package):
 
 def package_entry(archive):
     profile = hosting.source_profile(archive)
-    if not profile or profile['technology'] != 'nextjs' or not re.fullmatch(r'(22|24)(?:\.[xX*])?', profile.get('node') or ''):
-        raise hosting.HostingError('O ZIP deve conter Next.js e engines.node 22.x ou 24.x.')
+    if not profile or profile['technology'] not in SUPPORTED or not re.fullmatch(r'(22|24)(?:\.[xX*])?', profile.get('node') or ''):
+        raise hosting.HostingError('O ZIP deve conter Next.js ou Node.js com engines.node 22.x ou 24.x. Vite tem fluxo de compilação separado.')
     names = [i.filename for i in archive.infolist() if not i.is_dir() and i.filename.endswith('package.json') and len(i.filename.split('/')) == (2 if profile['wrapped'] else 1)]
     if len(names) != 1: raise hosting.HostingError('Manifesto principal ambíguo.')
     package = json.loads(archive.read(names[0])); validate_manifest(package)
-    if not isinstance(package.get('scripts'), dict) or not all(isinstance(package['scripts'].get(k), str) and package['scripts'][k].strip() for k in ('build','start')):
-        raise hosting.HostingError('Scripts build/start ausentes.')
+    if not isinstance(package.get('scripts'), dict) or not all(isinstance(package['scripts'].get(k), str) and package['scripts'][k].strip() for k in (('build','start') if profile['technology']=='nextjs' else ('start',))):
+        raise hosting.HostingError('Scripts exigidos ausentes: start (e build para Next.js).')
     if profile['lockfiles'] not in ([], ['package-lock.json']): raise hosting.HostingError('Somente package-lock.json é aceito.')
     if profile['preflight']['blockedFiles']: raise hosting.HostingError('Remova arquivos privados do ZIP antes de instalar; configure segredos no painel.')
     if profile['preflight']['lockState']=='invalid': raise hosting.HostingError('Lockfile inválido: gere e revise package-lock.json versão 3 na origem.')
@@ -188,7 +189,8 @@ def _generate_lock(manifest, runtime, input_dir):
     input_dir.chmod(0o755)
     (input_dir/'package.json').write_bytes(manifest); (input_dir/'package.json').chmod(0o644)
     token='als-node-lock-'+secrets.token_hex(12)
-    command='set -eu; cd "$STATE_DIRECTORY"; cp /mnt/package.json .; export HOME="$STATE_DIRECTORY" PATH="$1/bin:/usr/bin:/bin"; exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" LC_ALL=C "$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund --no-progress --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/null --cache="$STATE_DIRECTORY/cache" --fetch-retries=1'
+    # npm rejects identical user/global config paths, even when both are /dev/null.
+    command='set -eu; cd "$STATE_DIRECTORY"; cp /mnt/package.json .; export HOME="$STATE_DIRECTORY" PATH="$1/bin:/usr/bin:/bin"; exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" LC_ALL=C "$1/bin/node" "$1/lib/node_modules/npm/bin/npm-cli.js" install --package-lock-only --lockfile-version=3 --ignore-scripts --no-audit --no-fund --no-progress --registry=https://registry.npmjs.org/ --userconfig=/dev/null --globalconfig=/dev/alsistemas-npm-globalconfig --cache="$STATE_DIRECTORY/cache" --fetch-retries=1'
     props=['Type=oneshot','DynamicUser=yes','NoNewPrivileges=yes','PrivateTmp=yes','PrivateDevices=yes','ProtectSystem=strict','ProtectHome=yes','RestrictNamespaces=yes','CapabilityBoundingSet=','MemoryMax=512M','MemorySwapMax=256M','CPUQuota=75%','TasksMax=64','TimeoutStartSec=600','StateDirectory='+token,'StateDirectoryMode=0700','UMask=0077','BindReadOnlyPaths='+str(input_dir)+':/mnt','InaccessiblePaths=-/var/www -/var/lib/alsistemas -/var/backups -/etc/alsistemas-vps -/var/lib/alsistemas-node-env -/etc/letsencrypt -/run/alsistemas-vps -/run/dbus -/run/mysqld -/run/php -/run/docker.sock','IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128']
     args=['/usr/bin/systemd-run','--wait','--pipe','--expand-environment=no','--unit='+token,*['--property='+p for p in props],'/bin/sh','-c',command,'als-lock',str(runtime)]
     try:
@@ -241,12 +243,14 @@ def resolve_project(helper, requested, domain):
         except (helper.TaskError,hosting.HostingError,OSError,ValueError): continue
         if info.get('domain')==domain: matches.append(target.name)
     if len(matches)>1: raise hosting.HostingError('Domínio associado a mais de um projeto; informe --project.')
-    return matches[0] if matches else 'portal'
+    if matches: return matches[0]
+    if domain==DOMAIN: return 'portal'
+    raise hosting.HostingError('Domínio não cadastrado; informe --project explicitamente.')
 
 
 def pack_candidate(target,work,output):
     plan=hosting.candidate_status(target)
-    if plan.get('technology')!='nextjs' or plan.get('state') not in ('blocked','prepared'):
+    if plan.get('technology') not in SUPPORTED or plan.get('state') not in ('blocked','prepared'):
         raise hosting.HostingError('Envie o ZIP e use Preparar código Node.js no painel, ou informe o caminho do ZIP.')
     source=work/'private-source'; build.snapshot_source(target/hosting.NODE_CANDIDATE/'source',source)
     with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -290,7 +294,7 @@ def verify_https(domain):
     for path in ('/','/api/core/v1') if domain==DOMAIN else ('/',):
         result=checked(['/usr/bin/curl','-q','--noproxy','*','--resolve',domain+':443:127.0.0.1','--fail','--silent','--show-error','--max-time','15','--output','/dev/null','--write-out','%{http_code}','https://'+domain+path],capture_output=True,text=True,timeout=20)
         if not re.fullmatch(r'[23]\d\d' if path=='/' else r'2\d\d',result.stdout):
-            raise hosting.HostingError('Teste HTTP do Portal não retornou o estado esperado.')
+            raise hosting.HostingError('Teste HTTP não retornou o estado esperado.')
 
 
 def deploy(helper, args):
@@ -314,12 +318,15 @@ def deploy(helper, args):
         with helper.task_lock():
             helper.ensure_safe_root(helper.PROJECTS)
             if not target.exists() and not target.is_symlink():
-                helper.execute_task({'action':'create_project','name':name,'type':'static','domain':domain,'displayName':'AL Sistemas Portal'})
+                helper.execute_task({'action':'create_project','name':name,'type':'static','domain':domain,'displayName':'AL Sistemas Portal' if domain==DOMAIN else name})
             info=hosting.read_hosting(target)
             if info.get('domain')!=domain: raise hosting.HostingError('O domínio cadastrado não corresponde ao solicitado.')
             _,_,_,_,token,_=proxy.config_state(target,helper.SITES_AVAILABLE,helper.SITES_ENABLED,helper.nginx_config)
             if token:
                 if getattr(args,'expected',None):
+                    published = next((j for j in deps.records(deps.JOBS) if j.get('kind')=='preview' and j.get('id')==token and j.get('project')==name),None)
+                    if not published or published.get('sha256')!=saved_plan.get('sha256'):
+                        raise hosting.HostingError('Existe outra revisão publicada. Ela foi preservada; restaure a hospedagem anterior antes de substituir.')
                     verify_https(domain)
                     progress('6/6 Publicação existente verificada')
                     return {'ok':True,'published':True,'domain':domain}
@@ -329,7 +336,9 @@ def deploy(helper, args):
             if (helper.PROJECT_BACKUPS/name/'permissions-original.json').exists(): raise hosting.HostingError('Restaure permissões temporárias antes de implantar.')
             for job in deps.records(deps.JOBS):
                 if job.get('kind')=='preview' and job['project']==name: continue
-                if deps.unit_status(job['id'],kind=job.get('kind','deps'))=='running': raise hosting.HostingError('Outra tarefa Node.js está ativa.')
+                if deps.unit_status(job['id'],kind=job.get('kind','deps'))=='running':
+                    if job.get('kind')=='preview': raise hosting.HostingError('Outra aplicação Node.js está ativa. O limite atual é uma aplicação por VPS; a publicação existente foi preservada.')
+                    raise hosting.HostingError('Outra instalação ou compilação Node.js está ativa. Aguarde a conclusão.')
         progress('1/6 HTTPS: conferindo domínio e certificado...')
         helper.enable_project_tls({'action':'enable_project_tls','name':name,'domain':domain},helper.task_lock)
         with helper.task_lock():

@@ -43,3 +43,13 @@ test('publicação automática aparece antes do diagnóstico opcional, com corre
  assert.match(ui,/hpAutoConfirm\(\); return/)
  assert.match(ui,/target\.click\(\)/)
 })
+
+test('Node.js genérico aceita start sem build; Vite segue fluxo estático',()=>{
+ const z={...zip,technology:'nodejs',scripts:{build:false,start:true},preflight:{lockState:'missing',manifestCompatible:true,blockedFiles:0}}
+ assert.equal(ctx.hpDirectEligible(z),true)
+ assert.equal(ctx.hpDirectEligible({...z,scripts:{start:false}}),false)
+ assert.equal(ctx.hpDirectEligible({...z,technology:'vite'}),false)
+ assert.equal(get(checks(z),'Script start').state,'ok')
+ assert.equal(get(checks(z),'Script build'),undefined)
+ assert.doesNotMatch(ui,/link\.href='https:\/\/alsistemas\.iguatama\.online'/)
+})
