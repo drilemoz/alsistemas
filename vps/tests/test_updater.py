@@ -107,7 +107,7 @@ class UpdaterTests(unittest.TestCase):
                 real_run = subprocess.run
                 with patch.multiple(u, DATA=data_dir, BACKUP=backups, TARGET=current, HELPER=helper, UNIT=unit, SUDOERS=sudoers), \
                      patch.object(u, 'fetch', fake_fetch), patch.object(u, 'status', lambda name, message, **kwargs: events.append(name)), \
-                     patch.object(u, 'run_installer', fake_installer), patch.object(u, 'health', lambda: True), patch.object(u, 'wait_healthy', lambda version, timeout=65: True), patch.object(u.os, 'geteuid', lambda: 0), \
+                     patch.object(u, 'run_installer', fake_installer), patch.object(u, 'health', lambda: True), patch.object(u.panel_guard, 'preflight', return_value={}), patch.object(u, 'wait_healthy', lambda version, timeout=65: True), patch.object(u.os, 'geteuid', lambda: 0), \
                      patch.object(u.subprocess, 'run', wraps=subprocess.run) as mocked_run:
                     # Evita iniciar ou reiniciar serviços reais no teste de rollback.
                     actual_run = real_run

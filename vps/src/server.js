@@ -33,7 +33,7 @@ import { connectivity } from './node_connectivity.js'
 import { listProjects as listDevelopmentProjects, getProject as getDevelopmentProject, saveProject as saveDevelopmentProject, removeProject as removeDevelopmentProject, lookupCatalogRelease } from './catalog/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.1'
+const VERSION = '3.0.2'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'

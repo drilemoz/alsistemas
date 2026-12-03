@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from update_intake import safe_release_url, remove_own_request, deployment_lock, checkpoint, control_gate, write_control, UpdateCancelled
 from update_history import record_safely
+import panel_guard
 import secrets
 
 DATA = Path('/var/lib/alsistemas')
@@ -145,12 +146,12 @@ def health(expected=None):
 
 
 def wait_healthy(version, timeout=65):
-    # Após systemctl restart, o socket pode reaparecer antes de a nova versão subir.
-    limit = time.monotonic() + timeout
-    while time.monotonic() < limit:
-        if health(version): return True
-        time.sleep(2)
-    return False
+    # Exigir serviço ativo e versão real, não somente socket ou PID existente.
+    try:
+        panel_guard.wait_ready(version, timeout=timeout)
+        return True
+    except panel_guard.GuardError:
+        return False
 
 
 def health_diagnostics(expected):
@@ -173,6 +174,7 @@ def health_diagnostics(expected):
         result['service'] = (probe.stdout or '').strip()[:30] or 'indisponível'
     except (OSError, subprocess.TimeoutExpired):
         result['service'] = 'indisponível'
+    result['systemd'] = panel_guard.diagnostic()
     return result
 
 
@@ -213,6 +215,7 @@ def run_installer(root):
         error = RuntimeError('Instalador falhou: ' + stderr_tail[-350:])
         error.returncode = proc.returncode
         error.stderr_tail = stderr_tail
+        error.systemd_failure = '219/CGROUP' in stderr_tail or '"ExecMainStatus": "219"' in stderr_tail
         raise error
 
 
@@ -369,6 +372,8 @@ def apply(request=None):
                 return
             if not health():
                 raise RuntimeError('Painel não respondeu à verificação inicial')
+            # Antes de backup e troca do núcleo, validar criação real de cgroup.
+            panel_guard.preflight()
             if request and request.get('id'): checkpoint(REQUEST, request['id'], commit=True)
             progress('backup', 'Criando cópia de segurança antes da instalação', target=installed, archive=archive_name, candidateVersion=installed, installedBefore=current)
             ensure_capacity(expanded_bytes)
@@ -385,6 +390,7 @@ def apply(request=None):
                                  (Path('/usr/local/libexec/update_intake.py'), 'update-intake'),
                                  (Path('/usr/local/libexec/update_cli.py'), 'update-cli'),
                                  (Path('/usr/local/libexec/update_history.py'), 'update-history'),
+                                 (Path('/usr/local/libexec/panel_guard.py'), 'panel-guard'),
                                  (Path('/usr/local/libexec/alsistemas-inbox'), 'inbox')):
                 if source.is_file(): shutil.copy2(source, snapshot / name)
             backup_state = 'ready'
@@ -411,6 +417,7 @@ def apply(request=None):
                                    (Path('/usr/local/libexec/update_intake.py'), 'update-intake'),
                                    (Path('/usr/local/libexec/update_cli.py'), 'update-cli'),
                                  (Path('/usr/local/libexec/update_history.py'), 'update-history'),
+                                 (Path('/usr/local/libexec/panel_guard.py'), 'panel-guard'),
                                  (Path('/usr/local/libexec/alsistemas-inbox'), 'inbox')):
                     if (snapshot / name).is_file():
                         try:
@@ -419,11 +426,17 @@ def apply(request=None):
                             rollback_errors.append(name + ': ' + str(restore_error))
                 try:
                     subprocess.run(['/usr/bin/systemctl', 'daemon-reload'], timeout=15, check=True)
+                    subprocess.run(['/usr/bin/systemctl', 'reset-failed', 'alsistemas-vps'], timeout=15, check=True)
                     subprocess.run(['/usr/bin/systemctl', 'restart', 'alsistemas-vps'], timeout=30, check=True)
                     if not wait_healthy(current, timeout=30):
                         rollback_errors.append('versão anterior não respondeu à verificação de saúde')
+                        panel_guard.stop_failed()
                 except Exception as restore_error:
                     rollback_errors.append('serviço: ' + str(restore_error))
+                    try:
+                        panel_guard.stop_failed()
+                    except Exception as stop_error:
+                        rollback_errors.append('parada do serviço: ' + str(stop_error))
                 if rollback_errors:
                     recovery = 'unconfirmed'
                     raise RuntimeError('Falha na instalação (' + str(err) + '); reversão não confirmada: ' + '; '.join(rollback_errors)) from err
@@ -460,6 +473,10 @@ def apply(request=None):
             diagnostics['installerExitCode'] = cause.returncode
         if hasattr(cause, 'stderr_tail'):
             diagnostics['installerStderrTail'] = cause.stderr_tail
+        if getattr(cause, 'systemd_failure', False):
+            diagnostics['installerCgroupFailure219'] = True
+        if isinstance(cause, panel_guard.GuardError):
+            diagnostics['systemdPreflight'] = cause.details
         diagnostics['healthDiagnostics'] = health_diagnostics(installed or current)
         status('failed', str(err)[:350], **diagnostics)
         raise

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AL Sistemas 3.0.1: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
+# AL Sistemas 3.0.2: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 umask 027
@@ -65,6 +65,10 @@ if [[ -d /var/www/projetos/iguatamaonline || -d /var/www/iguatama-teste ]]; then
   ((EXISTING)) || fail 'Sites preexistentes detectados. Faça backup e use --allow-existing-host após revisão das alterações previstas com --plan.'
   log 'Hospedagem existente detectada: nenhum dos dois sites protegidos será alterado.'
 fi
+GUARD="$BASE/vps/admin/panel_guard.py"
+[[ -f "$GUARD" && ! -L "$GUARD" ]] || fail 'Diagnóstico de inicialização ausente no pacote.'
+log 'Verificando se o Systemd consegue iniciar serviços em system.slice.'
+python3 "$GUARD" preflight || fail 'Pré-verificação Systemd/cgroup falhou; nenhum núcleo foi substituído. Consulte o diagnóstico acima.'
 log 'Instalando somente componentes necessários.'
 if (( CORE_UPGRADE )); then
   command -v nginx >/dev/null && command -v python3 >/dev/null && command -v sudo >/dev/null && [[ -x /usr/bin/node ]] || fail 'Dependências do painel ausentes; use instalação completa.'
@@ -124,16 +128,39 @@ install -d -m 0755 /opt/alsistemas-vps /usr/local/libexec
 # Copie e valide todos os arquivos ANTES de substituir `current`.
 STAGED_CORE="$(python3 "$BASE/vps/admin/core_switch.py" stage "$BASE/vps" /opt/alsistemas-vps "$BASE/tutorial-instalacao.html")" || fail 'Falha ao preparar núcleo em pasta separada.'
 PREVIOUS_CORE=''
+PREVIOUS_UNIT=''
+PREVIOUS_VERSION=''
+UNIT_CHANGED=0
 CORE_ACTIVATED=0
+PANEL_UNIT=/etc/systemd/system/alsistemas-vps.service
 core_restore_on_error() {
   rc=$?
   trap - EXIT
-  if (( rc != 0 && CORE_ACTIVATED )); then
+  if (( rc != 0 && (CORE_ACTIVATED || UNIT_CHANGED) )); then
     log 'Falha de instalação: tentando restaurar a pasta anterior de forma controlada.'
-    if [[ -n "$PREVIOUS_CORE" && "$PREVIOUS_CORE" != '-' && -d "$PREVIOUS_CORE" ]]; then
-      python3 "$BASE/vps/admin/core_switch.py" restore /opt/alsistemas-vps/current "$PREVIOUS_CORE" || log 'ALERTA: restauração automática falhou; cópia anterior mantida.'
-      systemctl daemon-reload || true
-      systemctl restart alsistemas-vps || true
+    python3 "$GUARD" diagnostic || true
+    local restored=1
+    if (( CORE_ACTIVATED )); then
+      if [[ -n "$PREVIOUS_CORE" && "$PREVIOUS_CORE" != '-' && -d "$PREVIOUS_CORE" ]]; then
+        python3 "$BASE/vps/admin/core_switch.py" restore /opt/alsistemas-vps/current "$PREVIOUS_CORE" || restored=0
+      else
+        restored=0
+      fi
+    fi
+    if [[ -n "$PREVIOUS_UNIT" && -f "$PREVIOUS_UNIT" ]]; then
+      cp -p "$PREVIOUS_UNIT" "$PANEL_UNIT" || restored=0
+    else
+      restored=0
+    fi
+    if (( restored )) && [[ -n "$PREVIOUS_VERSION" ]] &&
+       systemctl daemon-reload && systemctl reset-failed alsistemas-vps &&
+       systemctl restart alsistemas-vps && python3 "$GUARD" ready "$PREVIOUS_VERSION"; then
+      log "Recuperação confirmada pela API de saúde: versão $PREVIOUS_VERSION."
+    else
+      log 'ALERTA: recuperação NÃO confirmada; backups preservados. Consulte journalctl -u alsistemas-vps -n 30 --no-pager.'
+      python3 "$GUARD" diagnostic || true
+      # Unidades antigas não possuíam limite explícito de reinicialização.
+      systemctl stop alsistemas-vps || log 'ALERTA: não foi possível parar o serviço em falha.'
     fi
   fi
   exit "$rc"
@@ -141,13 +168,14 @@ core_restore_on_error() {
 trap core_restore_on_error EXIT
 # Backup de código de versões anteriores fora do diretório da versão ativa.
 if [[ -f /opt/alsistemas-vps/current/src/server.js ]]; then
+  PREVIOUS_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' /opt/alsistemas-vps/current/package.json)"
   backup="/var/backups/alsistemas/code-$(date -u +%Y%m%dT%H%M%SZ)-$$.tar.gz"
   tar -czf "$backup" -C /opt/alsistemas-vps/current .
   chmod 0600 "$backup"
   log "Backup do núcleo anterior: $backup"
 fi
 # Dependência comum deve estar instalada antes dos executores que a importam.
-for candidate in update_intake.py update_cli.py update_history.py institutional_portal.py; do
+for candidate in update_intake.py update_cli.py update_history.py institutional_portal.py panel_guard.py; do
   [[ ! -L "/usr/local/libexec/$candidate" ]] || fail 'Adaptador existente é link simbólico.'
   install -o root -g root -m 0700 "$BASE/vps/admin/$candidate" "/usr/local/libexec/$candidate"
 done
@@ -203,7 +231,8 @@ if [[ -e /etc/systemd/system/alsistemas-vps.service ]]; then
     ORIGIN="$previous_origin"
   fi
   install -d -m 0700 /var/backups/alsistemas
-  cp -p /etc/systemd/system/alsistemas-vps.service "/var/backups/alsistemas/systemd-$(date -u +%Y%m%dT%H%M%SZ).service"
+  PREVIOUS_UNIT="/var/backups/alsistemas/systemd-$(date -u +%Y%m%dT%H%M%SZ)-$$.service"
+  cp -p "$PANEL_UNIT" "$PREVIOUS_UNIT"
 fi
 # /run é volátil. Tmpfiles cria o diretório antes de o systemd montar
 # ReadWritePaths; um ExecStartPre na própria unit chegaria tarde demais.
@@ -221,11 +250,14 @@ install -o root -g root -m 0644 "$RUNTIME_SOURCE" "$RUNTIME_RULE"
 systemd-tmpfiles --create "$RUNTIME_RULE" || fail 'Não foi possível preparar o diretório de runtime do painel.'
 [[ ! -L /run/alsistemas-vps && -d /run/alsistemas-vps && "$(stat -c '%u:%g:%a' /run/alsistemas-vps)" == '0:0:700' ]] || fail 'O runtime do painel não ficou protegido (root:root, 0700).'
 
+UNIT_CHANGED=1
 cat > /etc/systemd/system/alsistemas-vps.service <<'EOF' 
 [Unit]
 Description=AL Sistemas VPS (painel local)
 Wants=systemd-tmpfiles-setup.service
 After=network.target nginx.service systemd-tmpfiles-setup.service
+StartLimitIntervalSec=90
+StartLimitBurst=3
 [Service]
 Type=simple
 User=alsistemas
@@ -450,10 +482,13 @@ for unit in alsistemas-terminal.socket alsistemas-terminal@.service alsistemas-n
 done
 systemctl daemon-reload
 systemctl enable --now alsistemas-terminal.socket || log 'Aviso: terminal indisponível; diagnóstico e painel permanecem ativos.'
-systemctl enable --now alsistemas-vps
-systemctl restart alsistemas-vps
+systemctl enable alsistemas-vps
+if systemctl is-failed --quiet alsistemas-vps; then systemctl reset-failed alsistemas-vps; fi
+systemctl restart alsistemas-vps || { python3 "$GUARD" diagnostic || true; fail 'Falha ao iniciar o serviço AL Sistemas.'; }
+EXPECTED_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' /opt/alsistemas-vps/current/package.json)"
+python3 "$GUARD" ready "$EXPECTED_VERSION" || fail 'Serviço AL Sistemas não iniciou corretamente; consulte o diagnóstico Systemd acima.' 
 systemctl enable --now alsistemas-inbox.path || log 'Aviso: caixa de entrada não ativada; o painel e o atualizar-vps.sh seguem disponíveis.'
-systemctl is-active --quiet alsistemas-vps || fail 'Serviço al-sistemas não iniciou; consulte journalctl -u alsistemas-vps.'
+systemctl is-active --quiet alsistemas-vps || fail 'Serviço AL Sistemas não está ativo.'
 ACME_DIR='/var/lib/letsencrypt/alsistemas-webroot'
 install -d -o root -g root -m 0755 "$ACME_DIR/.well-known/acme-challenge"
 if [[ -n "$DOMAIN" ]]; then
@@ -616,24 +651,7 @@ if ((UFW)); then
 fi
 # Não considerar a instalação concluída só porque systemd respondeu active.
 # A API deve responder com a versão efetivamente instalada.
-EXPECTED_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' /opt/alsistemas-vps/current/package.json)"
-if ! python3 - "$EXPECTED_VERSION" <<'HEALTH'
-import json, sys, time, urllib.request
-expected = sys.argv[1]
-for i in range(35):
-    try:
-        with urllib.request.urlopen('http://127.0.0.1:8181/api/health', timeout=2) as response:
-            state = json.load(response)
-            if state.get('ok') is True and state.get('version') == expected:
-                sys.exit(0)
-    except Exception:
-        pass
-    time.sleep(1)
-sys.exit(1)
-HEALTH
-then
-  fail 'A nova versão não respondeu ao teste de saúde; restauração do núcleo anterior acionada.'
-fi
+python3 "$GUARD" ready "$EXPECTED_VERSION" || fail 'A nova versão não respondeu ao teste de saúde; restauração do núcleo anterior acionada.'
 systemctl enable --now alsistemas-node-supervisor.timer || log 'Aviso: supervisor Node.js indisponível; restauração automática não habilitada.'
 log 'Verificações finais:'
 /usr/bin/node --version

@@ -1,3 +1,9 @@
+## 3.0.2 — AL Sistemas: atualização e recuperação do Systemd
+
+- Sondagem real de serviço transitório em `system.slice` antes de alterar o núcleo; bloqueio seguro se falhar.
+- Diagnóstico específico do erro 219/CGROUP, limite de três partidas em 90 segundos, conferência da versão via API e restauração da unit anterior em caso de falha.
+- Nenhum reboot, ajuste de cgroup, alteração MariaDB ou vhost externo automático. Consulte [RECUPERACAO-3.0.2.md](vps/docs/RECUPERACAO-3.0.2.md).
+
 ## 3.0.1 — AL Sistemas: central privada de desenvolvimento
 
 - Cadastro, edição, remoção local e filtro de projetos GitHub; identificador Android e versão local declarada.

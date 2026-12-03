@@ -18,8 +18,8 @@ spec.loader.exec_module(u)
 
 class UpdateFileTests(unittest.TestCase):
     def test_local_zip_success_and_bad_sha256(self):
-        for valid in (True, False):
-            with self.subTest(valid=valid), tempfile.TemporaryDirectory() as tmp:
+        for valid, preflight_ok in ((True, True), (False, True), (True, False)):
+            with self.subTest(valid=valid, preflight_ok=preflight_ok), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 data, backup, target = (root / x for x in ('data', 'backup', 'current'))
                 for f in (data, backup, target): f.mkdir()
@@ -46,8 +46,13 @@ class UpdateFileTests(unittest.TestCase):
                                     SUDOERS=sudoers), patch.object(u, 'trusted_local_archive', lambda _: True), \
                      patch.object(u, 'checkpoint'), patch.object(u, 'status', lambda stage, msg, **kw: events.append(stage)), \
                      patch.object(u.os, 'geteuid', lambda: 0), patch.object(u, 'health', lambda: True), \
-                     patch.object(u, 'wait_healthy', lambda _: True), patch.object(u, 'run_installer', installer):
-                    if valid:
+                     patch.object(u.panel_guard, 'preflight', return_value={}, side_effect=None if preflight_ok else u.panel_guard.GuardError('CGROUP', {'probeExitCode': 219})), patch.object(u, 'wait_healthy', lambda _: True), patch.object(u, 'run_installer', installer):
+                    if valid and not preflight_ok:
+                        with self.assertRaisesRegex(u.panel_guard.GuardError, 'CGROUP'): u.apply(request)
+                        self.assertEqual(json.loads((target / 'package.json').read_text())['version'], '2.0.16')
+                        self.assertNotIn('backup', events)
+                        self.assertNotIn('installing', events)
+                    elif valid:
                         u.apply(request)
                         self.assertEqual(json.loads((target / 'package.json').read_text())['version'], '2.0.17')
                         self.assertIn('completed', events)
