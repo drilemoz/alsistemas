@@ -28,7 +28,7 @@ test('status com erro ou driver ausente não deixa Testar e salvar desabilitado'
  f.setApi(async url=>url.endsWith('/status')?{driver:false,configured:false}:{busy:false,activeState:'inactive'});await f.refresh();assert.equal(f.$('vault-save-connection').disabled,false);assert.equal(f.$('vault-driver-box').hidden,false);assert.match(f.$('vault-connection-status').textContent,/Driver MongoDB/)
 })
 test('falha de teste preserva senha, sucesso limpa senha; verificação não altera os campos',async()=>{
- const f=fixture();const password=f.form.elements.namedItem('password');password.value='fake-secret';f.setApi(async()=>{throw Error('Teste recusado')});await f.submit();assert.equal(password.value,'fake-secret');assert.equal(password.type,'password');assert.equal(f.$('vault-save-connection').disabled,false);assert.match(f.$('vault-feedback').textContent,/recusado/)
+ const f=fixture();const password=f.form.elements.namedItem('password');password.value='fake-secret';f.setApi(async()=>{throw Error('Teste recusado')});await f.submit();assert.equal(password.value,'fake-secret');assert.equal(password.type,'password');assert.equal(f.$('vault-save-connection').disabled,false);assert.match(f.$('vault-connection-status').textContent,/recusado/)
  f.setApi(async(url,method,payload)=>{if(method==='POST'){assert.equal(payload.password,'fake-secret');return {configured:true,connected:true}}if(url.endsWith('/status'))return {driver:true,configured:true};return []});await f.submit();assert.equal(password.value,'');assert.match(f.$('vault-feedback').textContent,/salva com sucesso/);assert.equal(f.$('vault-save-connection').disabled,false)
 })
 test('driver ausente gera diagnóstico explícito; erros Atlas não retornam segredos',async()=>{

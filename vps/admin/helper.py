@@ -694,7 +694,24 @@ def mongo_driver_task(task, runner=subprocess.run):
     result = fields.get('Result','')
     busy = active in ('activating','deactivating','reloading') or (active == 'active' and sub != 'exited')
     if task['action'] == 'mongo_driver_status':
-        return {'ok':True,'busy':busy,'activeState':active,'subState':sub,'result':result,'exitCode':fields.get('ExecMainStatus','')}
+        state = {'ok':True,'busy':busy,'activeState':active,'subState':sub,'result':result,'exitCode':fields.get('ExecMainStatus','')}
+        if active == 'failed':
+            # Only return fixed diagnostics, never raw journal output or environment values.
+            try:
+                log = runner(['/usr/bin/journalctl','-u',MONGO_DRIVER_UNIT,'-n','40','--no-pager','-o','cat'],capture_output=True,text=True,timeout=5)
+                if log.returncode == 0:
+                    output = log.stdout.lower()
+                    if 'double-loading config' in output:
+                        state['diagnostic'] = 'Conflito de configuração do npm. A versão atual corrige o comando; tente instalar novamente.'
+                    elif any(code in output for code in ('eai_again','enotfound','etimedout','econnreset','econnrefused')):
+                        state['diagnostic'] = 'Falha de rede ou DNS ao acessar o registry npm. Confira a conectividade da VPS.'
+                    elif 'enospc' in output:
+                        state['diagnostic'] = 'Espaço insuficiente na VPS.'
+                    elif 'eacces' in output or 'erofs' in output:
+                        state['diagnostic'] = 'Falha de permissões no diretório isolado do driver.'
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return state
     if busy:
         raise TaskError('Instalação do driver já está em andamento.')
     if not Path('/usr/bin/npm').is_file():
@@ -728,7 +745,7 @@ def mongo_driver_task(task, runner=subprocess.run):
            '--property=InaccessiblePaths=-/var/lib/alsistemas -/var/backups -/var/www -/etc/letsencrypt -/etc/alsistemas-vps',
            '--property=WorkingDirectory=/opt/alsistemas-mongo-driver',
            '--setenv=HOME=/opt/alsistemas-mongo-driver','--setenv=PATH=/usr/bin:/bin',
-           '/bin/sh','-ec','umask 022; touch .alsistemas-driver-managed; exec /usr/bin/npm install --prefix /opt/alsistemas-mongo-driver --omit=dev --ignore-scripts --save-exact --no-audit --no-fund --registry=https://registry.npmjs.org --userconfig=/dev/null --globalconfig=/dev/null --cache=/opt/alsistemas-mongo-driver/.npm-cache mongodb@6']
+           '/bin/sh','-ec','umask 022; touch .alsistemas-driver-managed; : > .alsistemas-npm-userconfig; : > .alsistemas-npm-globalconfig; exec /usr/bin/npm install --prefix /opt/alsistemas-mongo-driver --omit=dev --ignore-scripts --save-exact --no-audit --no-fund --registry=https://registry.npmjs.org --userconfig=/opt/alsistemas-mongo-driver/.alsistemas-npm-userconfig --globalconfig=/opt/alsistemas-mongo-driver/.alsistemas-npm-globalconfig --cache=/opt/alsistemas-mongo-driver/.npm-cache mongodb@6']
     started = runner(cmd,capture_output=True,timeout=15)
     if started.returncode: raise TaskError('Não foi possível iniciar a instalação do driver. Consulte journalctl -u '+MONGO_DRIVER_UNIT)
     return {'ok':True,'started':True,'message':'Instalação solicitada. Verifique o resultado no cofre.'}

@@ -69,3 +69,20 @@ class DriverTests(unittest.TestCase):
                 command=calls[-1];self.assertEqual(command[0],'/usr/bin/systemd-run');self.assertIn('--property=ProtectSystem=strict',command);self.assertIn('--ignore-scripts',command[-1]);self.assertIn('mongodb@6',command[-1]);self.assertIn('--registry=https://registry.npmjs.org',command[-1]);self.assertIn('--property=NoNewPrivileges=yes',command)
                 (root/'package.json').write_text('{}')
                 with self.assertRaisesRegex(helper.TaskError,'anterior'):helper.mongo_driver_task({'action':'mongo_driver_install'},run)
+
+class DriverConfigRegressionTests(unittest.TestCase):
+    def test_npm_uses_distinct_configuration_paths(self):
+        source=Path(helper.__file__).read_text()
+        self.assertIn('--userconfig=/opt/alsistemas-mongo-driver/.alsistemas-npm-userconfig',source)
+        self.assertIn('--globalconfig=/opt/alsistemas-mongo-driver/.alsistemas-npm-globalconfig',source)
+        self.assertNotIn('--userconfig=/dev/null --globalconfig=/dev/null',source)
+
+    def test_failed_driver_reports_only_fixed_diagnosis(self):
+        def run(args, **kwargs):
+            if args[0].endswith('systemctl'):
+                return SimpleNamespace(returncode=0,stdout='LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainStatus=1\n')
+            self.assertTrue(args[0].endswith('journalctl'))
+            return SimpleNamespace(returncode=0,stdout='double-loading config /dev/null; SECRET-DO-NOT-RETURN')
+        state=helper.mongo_driver_task({'action':'mongo_driver_status'},run)
+        self.assertIn('Conflito',state['diagnostic'])
+        self.assertNotIn('SECRET',str(state))

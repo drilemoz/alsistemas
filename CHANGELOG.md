@@ -1,3 +1,10 @@
+## 3.0.14 — Importação Atlas e correção do driver npm
+
+- Importar e Instalar driver lado a lado; importação em pop-up com colagem ou seleção de `.env`, preenchimento explícito e limpeza do texto após fechamento. Nenhum envio ao servidor até Testar e salvar.
+- Verificar consulta o driver e a conexão previamente salva; não altera os campos. Instalação monitorada automaticamente e diagnóstico de falhas do npm sem expor logs brutos.
+- Corrigido conflito reproduzível do npm: opções `--userconfig` e `--globalconfig` não podem apontar simultaneamente para `/dev/null`. Agora o serviço isolado utiliza dois arquivos vazios distintos, root-owned, no diretório persistente do driver. Reinstalação mantém as proteções anteriores.
+- Portal, atualizador, Nginx, GitHub e dados existentes preservados. A instalação real do driver e a conexão Atlas exigem validação na VPS.
+
 ## 3.0.13 — Configuração Atlas no celular
 
 - Testar e salvar e Verificar na mesma linha; alternância local de visibilidade da senha e URI, mascaradas ao trocar o modo ou fechar.
