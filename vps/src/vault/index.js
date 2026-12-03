@@ -5,14 +5,17 @@ import { createRequire } from 'node:module'
 import { dataPath, readJson, writeJson } from '../store.js'
 import { validateRepo, readReleaseBytes } from '../updates.js'
 import { mongoCollections, inspectMongo, mutateMongo, mongoDatabases } from './mongo-browser.js'
+import { createVercelManager } from './vercel-manager.js'
 import { createGithubManager } from './github-manager.js'
 import { lookupCatalogRelease } from '../catalog/index.js'
+import { readLegacySpaceship, spaceshipStatus } from '../integrations.js'
+import { parseEnv, envLine, providerVariables, probeProvider, validateSecret } from './provider-connections.js'
 
 const CONFIG='api-vault-mongo.json', KEY='api-vault.key', DB='alsistemas'
-const providers=['gemini','github','openai','groq','anthropic','cloudflare','spaceship']
+const providers=[...Object.keys(providerVariables),'spaceship']
 const requireDriver=createRequire(import.meta.url)
 const legacyDriver=createRequire('/opt/alsistemas-mongo-driver/package.json')
-const HISTORY='api-vault-mongo-history.json'
+const HISTORY='api-vault-mongo-history.json', SHIP_CENTRAL='api-vault-spaceship-central.json'
 const error=(message,status=422)=>Object.assign(new Error(message),{status})
 function mongoDriver(){try{return requireDriver('mongodb')}catch{try{return legacyDriver('mongodb')}catch{throw error('Driver MongoDB indisponível. Verifique a instalação do AL Sistemas.',503)}}}
 function driver(){return mongoDriver().MongoClient}
@@ -88,8 +91,40 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
   function resultList(data,key){if(!Array.isArray(data?.[key])||data[key].length>30)throw error('Resposta GitHub inválida.',502);return data[key]}
   const github=createGithubManager({token:githubToken,fetcher})
   async function selected(client,db,name){if(!name||name===DB)return db;const names=await mongoDatabases(client);if(!names.includes(name))throw error('Banco não autorizado.',403);return client.db(name)}
+  const activeProviders=[...Object.keys(providerVariables),'spaceship']
+  function secretValue(provider,doc){if(!doc?.encrypted)return null;const value=open(doc.encrypted,'provider:'+provider);if(provider!=='spaceship')return value;try{const pair=JSON.parse(value);if(pair&&typeof pair.apiKey==='string'&&typeof pair.apiSecret==='string')return pair}catch{}return null}
+  async function stored(provider){return use(current(),async db=>secretValue(provider,await db.collection('api_credentials').findOne({_id:provider})))}
+  async function spaceshipCredentials(){
+    // Existing DNS integration remains usable if Atlas was never configured or no pair has migrated.
+    const central=!!readJson(SHIP_CENTRAL);if(!readJson(CONFIG)){if(central)throw error('Reconecte o Atlas para usar a Spaceship central.',409);return readLegacySpaceship()}try{const pair=await stored('spaceship');if(pair)return pair;if(central)throw error('Cadastre novamente a Spaceship no cofre atual.',409);return readLegacySpaceship()}catch(e){if(central)throw e;const legacy=readLegacySpaceship();if(legacy)return legacy;throw e}
+  }
+  async function verifiedSave(provider,secret){
+    if(!activeProviders.includes(provider))throw error('Provedor inválido.',400)
+    const uri=current()
+    const result=await probeProvider(provider,secret,fetcher)
+    if(current()!==uri)throw error('A conexão MongoDB mudou durante o teste. Tente novamente.',409)
+    const value=provider==='spaceship'?JSON.stringify({apiKey:secret.apiKey,apiSecret:secret.apiSecret}):validateSecret(secret)
+    await use(uri,async db=>{await db.collection('api_credentials').updateOne({_id:provider},{$set:{encrypted:seal(value,'provider:'+provider),updatedAt:new Date().toISOString(),lastCheck:result,checkHistory:[result]}},{upsert:true});if(provider==='spaceship')writeJson(SHIP_CENTRAL,{configured:true})})
+    return {provider,saved:true,...result}
+  }
+  async function importPreview(text){const parsed=parseEnv(text);return {providers:Object.keys(parsed.entries),invalid:parsed.invalid,ignored:parsed.ignored,configured:!!readJson(CONFIG)}}
   return {
-    github,
+    vercel:createVercelManager({token:()=>stored('vercel'),fetcher}),
+    github,spaceshipCredentials,spaceshipCentral:()=>!!readJson(SHIP_CENTRAL),
+    async providerSave(input){if(!input||!activeProviders.includes(input.provider))throw error('Provedor inválido.',400);const {provider}=input;const fields=Object.keys(input).sort().join(',');if(provider==='spaceship'){if(fields!=='apiKey,apiSecret,provider')throw error('Informe as duas chaves da Spaceship.',400);return verifiedSave(provider,{apiKey:input.apiKey,apiSecret:input.apiSecret})}if(fields!=='provider,secret')throw error('Campos inválidos.',400);return verifiedSave(provider,input.secret)},
+    async providerCheck(input){
+      if(!input||Object.keys(input).join(',')!=='provider'||!activeProviders.includes(input.provider))throw error('Provedor inválido.',400)
+      const p=input.provider,uri=current();const doc=await use(uri,db=>db.collection('api_credentials').findOne({_id:p}));const value=secretValue(p,doc)||(p==='spaceship'?await spaceshipCredentials():null);if(!value)throw error('Cadastre uma credencial primeiro.',409)
+      let result;const start=performance.now();try{result=await probeProvider(p,value,fetcher)}catch(e){result={connected:false,latencyMs:Math.round(performance.now()-start),checkedAt:new Date().toISOString(),message:e.status?e.message:'Falha de comunicação.'}}
+      // A check must never overwrite a credential changed or removed during the probe.
+      if(doc?.encrypted&&secretValue(p,doc)){if(current()!==uri)throw error('A conexão MongoDB mudou durante o teste.',409);await use(uri,async db=>{const latest=await db.collection('api_credentials').findOne({_id:p});if(!latest?.encrypted||latest.encrypted.tag!==doc.encrypted.tag)throw error('Credencial alterada durante o teste. Tente novamente.',409);const updated=await db.collection('api_credentials').updateOne({_id:p,'encrypted.tag':doc.encrypted.tag},{$set:{lastCheck:result},$push:{checkHistory:{$each:[result],$position:0,$slice:20}}});if(updated?.matchedCount===0)throw error('Credencial alterada durante o teste. Tente novamente.',409)})}
+      return {provider:p,...result}
+    },
+    async providerDisconnect(input){if(!input||Object.keys(input).sort().join(',')!=='confirm,provider'||!activeProviders.includes(input.provider)||input.confirm!=='DESCONECTAR')throw error('Confirmação inválida.',400);const p=input.provider;return use(current(),async db=>{const collection=db.collection('api_credentials');const doc=await collection.findOne({_id:p});if(!secretValue(p,doc))throw error('Não existe credencial central para desconectar. A integração DNS legada não é removida aqui.',409);if(p==='spaceship')writeJson(SHIP_CENTRAL,{configured:true});await collection.deleteOne({_id:p});return {provider:p,configured:false}})},
+    async providerOverview(){const list=readJson(CONFIG)?await use(current(),async db=>{const docs=await db.collection('api_credentials').find({_id:{$in:providers}}).limit(providers.length).toArray();return docs.filter(d=>providers.includes(d._id)).map(d=>({provider:d._id,updatedAt:d.updatedAt,lastCheck:d.lastCheck||null,history:Array.isArray(d.checkHistory)?d.checkHistory.slice(0,20):d.lastCheck?[d.lastCheck]:[],configured:d._id!=='spaceship'||!!secretValue('spaceship',d)}))}):[];if(!list.some(d=>d.provider==='spaceship'&&d.configured)&&!readJson(SHIP_CENTRAL)&&spaceshipStatus().configured){const old=list.find(d=>d.provider==='spaceship');if(old){old.configured=true;old.legacy=true}else list.push({provider:'spaceship',configured:true,legacy:true})}return list},
+    importPreview,
+    async importEnv(input){if(!input||Object.keys(input).sort().join(',')!=='selected,text'||!Array.isArray(input.selected)||input.selected.length<1||input.selected.length>activeProviders.length+1||new Set(input.selected).size!==input.selected.length)throw error('Seleção inválida.',400);const parsed=parseEnv(input.text);if(input.selected.some(p=>!Object.hasOwn(parsed.entries,p)))throw error('Seleção contém credenciais ausentes ou inválidas.',400);const results=[];const ordered=[...input.selected].sort((a,b)=>a==='mongo'?-1:b==='mongo'?1:0);for(const p of ordered){try{if(p==='mongo')await this.configure({uri:parsed.entries[p]});else await verifiedSave(p,parsed.entries[p]);results.push({provider:p,saved:true})}catch(e){results.push({provider:p,saved:false,message:e.status?e.message:'Falha na operação.'});if(p==='mongo'){for(const next of ordered.filter(x=>x!=='mongo'))results.push({provider:next,saved:false,message:'Importação interrompida: conexão MongoDB não confirmada.'});break}}}return {results}},
+    async exportEnv(){const lines=['# AL Sistemas — credenciais privadas. Não compartilhe nem envie ao GitHub.'];let count=0;if(readJson(CONFIG)){const uri=current();lines.push(envLine('MONGODB_URI',uri));count++;await use(uri,async db=>{const docs=await db.collection('api_credentials').find({_id:{$in:providers}}).limit(providers.length).toArray();for(const doc of docs){if(!providers.includes(doc._id)||!doc.encrypted)continue;const value=secretValue(doc._id,doc);if(doc._id==='spaceship'){if(value){lines.push(envLine('SPACESHIP_API_KEY',value.apiKey),envLine('SPACESHIP_API_SECRET',value.apiSecret));count+=2}else{lines.push(envLine('SPACESHIP_LEGACY_TOKEN',open(doc.encrypted,'provider:spaceship')));count++}}else{lines.push(envLine(providerVariables[doc._id],value));count++}}})}const legacy=readLegacySpaceship();if(legacy){const hasPair=lines.some(l=>l.startsWith('SPACESHIP_API_KEY='));lines.push(envLine(hasPair?'SPACESHIP_LEGACY_API_KEY':'SPACESHIP_API_KEY',legacy.apiKey),envLine(hasPair?'SPACESHIP_LEGACY_API_SECRET':'SPACESHIP_API_SECRET',legacy.apiSecret));count+=2}if(!count)throw error('Nenhuma credencial cadastrada para exportar.',409);return lines.join('\n')+'\n'},
     async mongoDatabases(){return use(current(),(_,client)=>mongoDatabases(client))},
     async mongoCollections(name){return use(current(),async(db,client)=>mongoCollections(await selected(client,db,name),name||DB))},
     async mongoInspect(params){if(params.getAll('database').length>1)throw error('Banco duplicado.',400);const name=params.get('database');const query=new URLSearchParams(params);query.delete('database');return use(current(),async(db,client)=>inspectMongo(await selected(client,db,name),query))},

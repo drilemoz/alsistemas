@@ -14,7 +14,7 @@ function fixture(){
  const provider=$('vault-credential');provider.elements=form.elements
  let apiImpl=async()=>{throw Error('Falha de status')}
  const ctx=vm.createContext({$,api:(...args)=>apiImpl(...args),clearTimeout(){},setTimeout(){},confirmAction:async()=>true,FormData:class {constructor(){return [['cluster','example.mongodb.net/'],['username','test'],['password',form.elements.namedItem('password').value]]}},appendLine(){},currentAppRoute:'none'})
- vm.runInContext(app.slice(app.indexOf('const vaultDialog='),app.indexOf('let githubPage='))+app.slice(app.indexOf("for(const id of ['vault-refresh','vault-refresh-provider'])"),app.indexOf('// Ações autenticadas')),ctx)
+ vm.runInContext(app.slice(app.indexOf('const vaultDialog='),app.indexOf('let githubPage='))+app.slice(app.indexOf("$('vault-refresh').addEventListener('click'"),app.indexOf('// Ações autenticadas')),ctx)
  return {$,form,fields,setApi(fn){apiImpl=fn},refresh:()=>vm.runInContext('vaultRefresh()',ctx),submit:()=>form.events.submit({preventDefault(){}})}
 }
 test('Atlas ações na mesma grade e visibilidade local sem submissão',()=>{

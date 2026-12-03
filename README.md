@@ -1,3 +1,23 @@
+## 3.0.19 — Central de APIs (etapas 3.0.18 e 3.0.19 agrupadas)
+
+- Base 3.0.17. OpenRouter (`OPENROUTER_API_KEY`), DeepSeek (`DEEPSEEK_API_KEY`), Mistral (`MISTRAL_API_KEY`) e Hugging Face (`HF_TOKEN`, aliases `HUGGINGFACE_API_KEY`, `HUGGINGFACE_TOKEN`, `HUGGINGFACEHUB_API_TOKEN`) no cofre Atlas, importação e exportação global. Endpoints HTTPS fixos de leitura/autenticação, sem geração, redirecionamentos ou retorno de segredo.
+- Provedores cadastrados abrem análise, não formulário. Teste manual registra resultado, latência, horário e até 20 eventos por credencial; edição começa vazia, falha preserva a chave anterior. Remoção local confirmada não revoga o token externo. Spaceship legada mantém DNS e não oferece remoção central nem histórico persistente até migração; após remoção central não há fallback legado. Atlas mantém sua tela própria.
+- Sem sondagem automática, catálogo de modelos ou gateway. Teste de autenticação não comprova todas as permissões. Portal, módulos de serviço, Nginx, atualização e workflow único preservados. Testes com serviços simulados; validar na VPS com credenciais reais.
+
+## 3.0.17 — Integração inicial Meu Vercel
+
+- Base AL Sistemas 3.0.16; referência Meu Vercel 1.28.2. Módulo Vercel próprio, seleção de conta/equipe, paginação, filtro de projetos, detalhes, deploys, domínios e metadados ENV sem valores. Até 200 eventos recentes de build; logs podem conter dados sensíveis do projeto.
+- Token em APIs, teste GET /v2/user, cofre criptografado Atlas, importação VERCEL_TOKEN, VERCEL_API_TOKEN ou VERCEL_ACCESS_TOKEN e exportação protegida como VERCEL_TOKEN. A engrenagem abre a configuração central.
+- Cancelamento de deploy Preview ativo e redeploy de Preview exigem confirmação, sessão, CSRF e conferência do projeto. Sem retries automáticos de escritas. Destino fixo https://api.vercel.com, sem redirects e respostas limitadas. Solicitação aceita não significa build concluído.
+- Não migra tokens do Android. Publicação ZIP/pasta, criação de projetos, importação GitHub, edição de ENV/domínios, operações de produção e gestão de tokens permanecem pendentes. Portal, Nginx, atualizador, workflow e dependências preservados. Serviços simulados; validação real na VPS pendente.
+
+## 3.0.16 — Central de APIs: importação e exportação global
+
+- Na barra superior de APIs, Importar e Exportar abrem pop-ups. Importação `.env` de até 64 KiB: análise por lista de provedores, seleção explícita e teste antes da gravação. Não executa código, não expande variáveis, ignora nomes desconhecidos e rejeita conflitos; Atlas existente fica desmarcado por padrão. Resultados individuais, sem substituir chaves em testes recusados. Não é uma transação entre provedores.
+- Exportação `.env` por POST autenticado, CSRF, confirmação e senha administrativa; arquivo sem criptografia contendo URI de bootstrap e credenciais do cofre, inclusive pares Spaceship legados quando disponíveis. Não contém chave mestra, senha do painel ou TOTP. Não publicar no GitHub. Variáveis de integração legada são preservadas no arquivo, mas não importadas como credenciais ativas. Se o cofre configurado estiver inacessível, a exportação integral falha, evitando backup parcial silencioso.
+- GitHub, Gemini, OpenAI, Groq, Anthropic, Cloudflare (token de usuário) e Spaceship (API Key + API Secret) recebem testes reais de autenticação por endpoints de leitura, sem geração de IA; os resultados não comprovam permissões para todas as operações ou disponibilidade de modelos. O cadastro central de Spaceship usa o cofre criptografado; DNS/domínios usam esse par; antes da primeira migração, a configuração local anterior continua utilizável inclusive em indisponibilidade do Atlas. Após migração explícita, não há fallback silencioso para outra conta: falhas exigem restaurar a conexão central. A tela DNS legada continua existente e não edita credenciais centralizadas.
+- Portal, atualizador, workflow único e dependência MongoDB 6.21.0 preservados. Testes com provedores simulados; a autenticação real precisa de chaves válidas e acesso à rede na VPS. Gateway para aplicativos ainda não implementado.
+
 ## 3.0.15 — Gestão da conexão Atlas e dependência integrada
 
 - Após configuração, a Central de APIs abre a análise MongoDB, com estado, cluster, usuário, banco, versão do driver, latência do ping, leitura do cofre, estatísticas agregadas do banco e histórico local das últimas 20 verificações. Campos indisponíveis ficam sem valor; não há sondagem contínua.

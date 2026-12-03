@@ -31,6 +31,9 @@ function decrypt(payload) {
   decipher.setAuthTag(Buffer.from(payload.tag, 'base64'))
   return JSON.parse(Buffer.concat([decipher.update(Buffer.from(payload.data, 'base64')), decipher.final()]).toString('utf8'))
 }
+export function readLegacySpaceship() {
+  const saved=readJson(FILE);return saved?decrypt(saved):null
+}
 export function spaceshipStatus() {
   return { provider: 'spaceship', configured: !!readJson(FILE), capabilities: ['dns:read', 'dns:write', 'domains:read', 'domains:write'], documentation: 'https://docs.spaceship.dev/' }
 }
@@ -43,10 +46,9 @@ export function removeSpaceship() {
   try { fs.unlinkSync(dataPath(FILE)) } catch (e) { if (e.code !== 'ENOENT') throw e }
   return spaceshipStatus()
 }
-export async function spaceshipRequest(endpoint, { fetchImpl = fetch, method = 'GET', payload, permission = `dnsrecords:${method === 'GET' ? 'read' : 'write'}` } = {}) {
-  const saved = readJson(FILE)
-  if (!saved) throw Object.assign(new Error('Configure a Spaceship primeiro'), { status: 409 })
-  const credentials = decrypt(saved)
+export async function spaceshipRequest(endpoint, { fetchImpl = fetch, method = 'GET', payload, credentialsReader, permission = `dnsrecords:${method === 'GET' ? 'read' : 'write'}` } = {}) {
+  const credentials = credentialsReader ? await credentialsReader() : readLegacySpaceship()
+  if (!credentials) throw Object.assign(new Error('Configure a Spaceship primeiro'), { status: 409 })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 10000)
   try {

@@ -3,6 +3,7 @@
 const spaceshipForm = $('spaceship-form')
 const spaceshipDomain = $('spaceship-domain')
 let spaceshipConfigured = false
+let spaceshipCentral = false
 let spaceshipVerified = false
 let spaceshipLastQuery = null
 let spaceshipDnsRecords = []
@@ -40,7 +41,9 @@ function updateSpaceshipState() {
     ? '✓ API Key e API Secret armazenadas na VPS. Não é necessário preenchê-las novamente.'
     : 'Nenhuma credencial salva. Cadastre a API Key e a API Secret abaixo.'
   credentials.className = `credential-state ${spaceshipConfigured ? 'credential-ready' : ''}`
-  $('spaceship-remove').disabled = !spaceshipConfigured
+  $('spaceship-remove').disabled = !spaceshipConfigured || spaceshipCentral
+  spaceshipForm.hidden=spaceshipCentral
+  if(spaceshipCentral)credentials.textContent='Credenciais gerenciadas em Módulos → APIs → Spaceship.'
   $('spaceship-open-dns').disabled = !spaceshipConfigured
   $('spaceship-manage-test').disabled = !spaceshipConfigured
   last.textContent = spaceshipVerified && spaceshipLastQuery
@@ -50,6 +53,7 @@ function updateSpaceshipState() {
 async function refreshIntegrations() {
   const status = await api('/api/integrations')
   spaceshipConfigured = !!status?.spaceship?.configured
+  spaceshipCentral = !!status?.spaceship?.central
   if (!spaceshipConfigured) { spaceshipVerified = false; spaceshipLastQuery = null; spaceshipDnsRecords = [] }
   updateSpaceshipState()
 }

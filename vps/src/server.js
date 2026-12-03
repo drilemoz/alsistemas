@@ -36,7 +36,7 @@ import { listProjects as listDevelopmentProjects, getProject as getDevelopmentPr
 import { createVault } from './vault/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.15'
+const VERSION = '3.0.19'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -248,6 +248,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
     finally { if (task.action !== 'schedule_host_reboot') activeTasks-- }
   }
   const readDatabase = createReadCache(() => taskRunner({action:'database_inventory'}), 10000)
+  spaceshipOptions = {credentialsReader:()=>vault.spaceshipCredentials(), ...spaceshipOptions}
   const hostingProvider = { ...spaceshipOptions, panelHost }
   const hosting = hostingWorkflow({runner:taskRunner, provider:hostingProvider, diagnosticOptions, catalog:hostingCatalog, note:audit, retryDelay})
   const terminal = createTerminalManager({...terminalOptions,isSessionActive:key=>!!activeSessions()[key],audit})
@@ -340,6 +341,12 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         }
         return fail(res,405,'Método não permitido')
       }
+      if (path.startsWith('/api/vercel/')) {
+        const op=path.slice('/api/vercel/'.length),write=['cancel','redeploy'].includes(op)
+        if(!(write?req.method==='POST':req.method==='GET'))return fail(res,405,'Método não permitido.')
+        if(!limit(ip,write?'vercel-write':'vercel-read',write?12:80))return fail(res,429,'Limite de operações Vercel atingido.')
+        try{const result=await vault.vercel(op,new URL(req.url,origin).searchParams,write?await body(req):undefined);if(write)audit('vercel_'+op,{ip,success:true});return json(res,200,result,{'cache-control':'no-store'})}catch(e){return fail(res,e.status||502,e.status?e.message:'Operação Vercel indisponível.')}
+      }
       if (path.startsWith('/api/github/')) {
         const q=new URL(req.url,origin).searchParams,repo=q.get('repo'),op=path.slice('/api/github/'.length)
         if(!validateRepo(repo))return fail(res,400,'Repositório inválido.')
@@ -397,7 +404,17 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           }
           if(path==='/api/vault/configure' && req.method==='POST'){const result=await vault.configure(await body(req));audit('api_vault_configured',{ip,success:true});return json(res,200,result)}
           if(path==='/api/vault/credentials' && req.method==='GET')return json(res,200,await vault.list())
-          if(path==='/api/vault/credentials' && req.method==='POST'){const result=await vault.save(await body(req));audit('api_vault_saved',{ip,name:result.provider,success:true});return json(res,200,result)}
+          if(path==='/api/vault/providers' && req.method==='GET')return json(res,200,await vault.providerOverview())
+          if(path==='/api/vault/provider/check' && req.method==='POST'){if(!limit(ip,'vault-provider-check',30))return fail(res,429,'Limite de verificações atingido.');return json(res,200,await vault.providerCheck(await body(req)))}
+          if(path==='/api/vault/provider/disconnect' && req.method==='POST'){if(!limit(ip,'vault-provider-disconnect',10))return fail(res,429,'Limite de alterações atingido.');const result=await vault.providerDisconnect(await body(req));audit('api_vault_disconnected',{ip,name:result.provider,success:true});return json(res,200,result)}
+          if(path==='/api/vault/import/preview' && req.method==='POST'){const input=await body(req,140*1024);if(Object.keys(input).join(',')!=='text')return fail(res,400,'Campos inválidos.');return json(res,200,await vault.importPreview(input.text))}
+          if(path==='/api/vault/import' && req.method==='POST'){if(!limit(ip,'vault-import',16))return fail(res,429,'Limite de importações atingido.');const result=await vault.importEnv(await body(req,140*1024));for(const item of result.results)audit('api_vault_imported',{ip,name:item.provider,success:item.saved});return json(res,200,result)}
+          if(path==='/api/vault/export' && req.method==='POST'){
+            if(!limit(ip,'vault-export',5))return fail(res,429,'Limite de exportações atingido.');const input=await body(req);const admin=readJson('admin.json');
+            if(Object.keys(input).sort().join(',')!=='confirm,password'||input.confirm!=='EXPORTAR'||!verifyPassword(input.password,admin?.passwordHash)){audit('api_vault_export_rejected',{ip,success:false});return fail(res,403,'Confirmação ou senha administrativa inválida.')}
+            const file=await vault.exportEnv();audit('api_vault_exported',{ip,success:true});res.writeHead(200,{'content-type':'application/octet-stream','content-disposition':'attachment; filename="alsistemas-credenciais.env"','cache-control':'no-store, private','pragma':'no-cache'});return res.end(file)
+          }
+          if(path==='/api/vault/credentials' && req.method==='POST'){if(!limit(ip,'vault-provider-save',30))return fail(res,429,'Limite de alterações atingido.');const result=await vault.providerSave(await body(req));audit('api_vault_saved',{ip,name:result.provider,success:true});return json(res,200,result)}
           return fail(res,405,'Operação não permitida')
         }catch(e){return fail(res,e.status||503,e.status?e.message:'Cofre indisponível.')}
       }
@@ -518,8 +535,9 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         audit('all_devices_revoked', { ip })
         return json(res, 200, { ok: true })
       }
-      if (path === '/api/integrations' && req.method === 'GET') return json(res, 200, { spaceship: spaceshipStatus() })
+      if (path === '/api/integrations' && req.method === 'GET') {const central=!!vault.spaceshipCentral?.();return json(res,200,{spaceship:{...spaceshipStatus(),...(central?{configured:true,central:true}:{})}})}
       if (path === '/api/integrations/spaceship' && req.method === 'POST') {
+        if(vault.spaceshipCentral?.())return fail(res,409,'A Spaceship é gerenciada na Central de APIs.')
         if (!limit(ip, 'integrations', 10)) return fail(res, 429, 'Muitas tentativas')
         const input = await body(req)
         try {
@@ -529,6 +547,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         } catch (e) { return fail(res, 400, e.message) }
       }
       if (path === '/api/integrations/spaceship' && req.method === 'DELETE') {
+        if(vault.spaceshipCentral?.())return fail(res,409,'A Spaceship é gerenciada na Central de APIs.')
         if (!limit(ip, 'integrations', 10)) return fail(res, 429, 'Muitas tentativas')
         const result = removeSpaceship()
         audit('integration_removed', { name: 'spaceship', ip })
@@ -538,7 +557,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if (!limit(ip, 'integrations_dns', 20)) return fail(res, 429, 'Muitas consultas')
         try {
           const domain = new URL(req.url, 'http://localhost').searchParams.get('domain')
-          return json(res, 200, { records: await listSpaceshipDns(domain) })
+          return json(res, 200, { records: await listSpaceshipDns(domain, spaceshipOptions) })
         } catch (e) { return fail(res, e.status || 400, e.message) }
       }
       if (path === '/api/integrations/spaceship/dns/change' && req.method === 'POST') {
@@ -547,7 +566,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if (Object.keys(input).sort().join(',') !== 'command,domain') return fail(res, 400, 'Parâmetros inválidos')
         // Edição de DNS requer sessão válida, mesma origem e CSRF, sem senha repetida.
         try {
-          const result = await changeDnsLocked(input.domain, input.command)
+          const result = await changeDnsLocked(input.domain, input.command, spaceshipOptions)
           audit('dns_write_accepted', { ip, provider: 'spaceship', action: result.action, domain: result.domain, type: result.type, name: result.name, success: true })
           return json(res, 200, result)
         } catch (error) {

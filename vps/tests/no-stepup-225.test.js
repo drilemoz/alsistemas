@@ -48,7 +48,7 @@ test('pós-login: endpoints privilegiados não pedem nova senha/TOTP, mas exigem
   } finally { await new Promise(resolve=>server.close(resolve)); fs.rmSync(dir,{recursive:true,force:true}) }
 })
 
-test('todos os formulários pós-login da VPS estão sem senha ou OTP', () => {
+test('operações pós-login continuam sem senha ou OTP, exceto exportação explícita de segredos', () => {
   const html = fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
   for (const id of ['external-auth-form','package-form','update-repo-form','revoke-devices','spaceship-confirm-form','update-apply-form']) {
     const start = html.indexOf(`id="${id}"`)
@@ -58,5 +58,7 @@ test('todos os formulários pós-login da VPS estão sem senha ou OTP', () => {
   }
   const serverSource = fs.readFileSync(new URL('../src/server.js',import.meta.url),'utf8')
   const afterLogin = serverSource.slice(serverSource.indexOf('const sess = sessionFrom(req)'))
-  assert.doesNotMatch(afterLogin,/verifyPassword\(|matchingTotpStep\(|x-update-otp|lastTotpStep/)
+  // Exportação de segredos em texto legível exige reautenticação; nenhuma operação comum mudou.
+  const start=afterLogin.indexOf("if(path==='/api/vault/export'");const end=afterLogin.indexOf("if(path==='/api/vault/credentials'",start);assert.ok(start>=0&&end>start);assert.match(afterLogin.slice(start,end),/verifyPassword\(input.password,admin\?\.passwordHash\)/);
+  assert.doesNotMatch(afterLogin.slice(0,start)+afterLogin.slice(end),/verifyPassword\(|matchingTotpStep\(|x-update-otp|lastTotpStep/)
 })

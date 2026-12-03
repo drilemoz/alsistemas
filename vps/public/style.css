@@ -1329,3 +1329,7 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 #vault-dialog #vault-driver-state{align-self:center;margin:0;overflow-wrap:anywhere}
 #vault-dialog #vault-disconnect{margin-top:10px}
 #vault-dialog #vault-overview[hidden],#vault-dialog #vault-config[hidden]{display:none!important}
+/* 3.0.16 — Central de APIs, importação e exportação globais. */
+.apis-header-actions{margin-left:auto;display:flex;gap:6px;min-width:0}.apis-header-actions button{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:9px 8px;min-width:0;white-space:nowrap;font-size:.8rem}.apis-header-actions .icon{width:16px;height:16px}.api-configured span{color:var(--accent,#1766bb);font-weight:600}.apis-check{display:flex;gap:8px;align-items:center;justify-content:flex-start;margin:8px 0}.apis-check input[type=checkbox]{width:auto;min-width:20px;flex:none}.apis-check [hidden],#apis-import-dialog [hidden],#apis-export-dialog [hidden]{display:none!important}@media(max-width:360px){#page-apis .module-heading{gap:6px}.apis-header-actions{gap:4px}.apis-header-actions button{padding:8px 5px;font-size:.72rem}.apis-header-actions .icon{width:14px;height:14px}}
+
+#page-apis .api-failed span{color:#d14343;font-weight:600}
