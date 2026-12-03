@@ -1,3 +1,10 @@
+## 3.0.9 — Importação MongoDB Atlas e área de transferência
+
+- Central de APIs: importar URI Atlas ou arquivo `.env` (até 64 KiB) localmente no navegador, sem executar comandos ou enviar o arquivo original.
+- Preencher cluster, usuário e senha, incluindo URIs com `@` e `$` na senha. Codificar caracteres especiais na conexão; URIs já codificadas são interpretadas uma única vez. Para uma senha literal contendo sequências como `%40`, use o campo de senha separado.
+- Botões Colar e Copiar senha antes de salvar; senha mascarada e apagada dos campos ao enviar ou fechar. Não há recuperação da senha armazenada pelo navegador.
+- O banco permanece `alsistemas`. Teste e salvamento criptografado existentes; não alterados portal, atualizador ou GitHub. Consulte [ATLAS-3.0.9.md](vps/docs/ATLAS-3.0.9.md).
+
 ## 3.0.8 — Central de APIs direta e GitHub Actions
 
 - Atalho Central de APIs no menu Mais e na navegação desktop, com configuração Atlas e credenciais separadas. Integrações legadas preservadas. Aplicativos e consumo claramente identificados como indisponíveis até o gateway.

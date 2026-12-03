@@ -4223,17 +4223,28 @@ function vaultModeState(){
   for(const name of ['cluster','username','password'])vaultConfig.elements.namedItem(name).disabled=!atlas
   vaultConfig.elements.namedItem('uri').disabled=atlas
 }
-function vaultReset(){vaultConfig.reset();vaultModeState();vaultCredential.reset()}
+function vaultReset(){vaultConfig.reset();vaultModeState();vaultCredential.reset();$('vault-import-text').value='';$('vault-import-file').value='';$('vault-import-feedback').textContent=''}
+const vaultImportFeedback=message=>{$('vault-import-feedback').textContent=message}
+async function vaultImport(text){
+  try{const {importAtlasText}=await import('/atlas-import.js');const fields=importAtlasText(text);if(!vaultDialog.open)return;$('vault-mode').value='atlas';vaultModeState();vaultConfig.elements.namedItem('uri').value='';for(const name of ['cluster','username','password'])vaultConfig.elements.namedItem(name).value=fields[name];$('vault-import-text').value='';vaultImportFeedback(fields.password?'Conexão importada. Confira os campos e toque em Testar e salvar.':'Modelo importado. Complete usuário e senha antes de testar.')}
+  catch(e){vaultImportFeedback(e.message||'Não foi possível importar a conexão.')}
+}
+$('vault-import-apply').addEventListener('click',()=>vaultImport($('vault-import-text').value))
+$('vault-import-paste').addEventListener('click',async()=>{try{const text=await navigator.clipboard.readText();if(vaultDialog.open)await vaultImport(text)}catch{$('vault-import-text').focus();vaultImportFeedback('Use a opção Colar do teclado e toque em Preencher campos.')}})
+$('vault-import-file-button').addEventListener('click',()=>$('vault-import-file').click())
+$('vault-import-file').addEventListener('change',async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;if(file.size>65536){vaultImportFeedback('Arquivo muito grande. Limite: 64 KiB.');return}try{await vaultImport(await file.text())}catch{vaultImportFeedback('Não foi possível ler o arquivo.')}})
+$('vault-password-paste').addEventListener('click',async()=>{const field=vaultConfig.elements.namedItem('password');try{const text=await navigator.clipboard.readText();if(!vaultDialog.open||field.disabled)return;if(text.length>1024||/[\x00-\x1f\x7f]/.test(text)){vaultImportFeedback('Senha inválida na área de transferência.');return}field.value=text;vaultImportFeedback('Senha colada.')}catch{field.focus();vaultImportFeedback('Use o botão Colar do teclado.')}})
+$('vault-password-copy').addEventListener('click',async()=>{const field=vaultConfig.elements.namedItem('password');if(!field.value){vaultImportFeedback('Nenhuma senha preenchida para copiar.');return}try{await navigator.clipboard.writeText(field.value);vaultImportFeedback('Senha copiada. Limpe a área de transferência após usar.')}catch{field.focus();field.select();vaultImportFeedback('Cópia automática indisponível. Use o menu do teclado.')}})
 $('vault-mode').addEventListener('change',()=>{vaultConfig.elements.namedItem('password').value='';vaultConfig.elements.namedItem('uri').value='';vaultModeState()})
 
 async function vaultRefresh(){
   clearTimeout(driverTimer)
-  vaultConfig.querySelector('button').disabled=true;const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
+  $('vault-save-connection').disabled=true;const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
   list.replaceChildren();vaultCredential.hidden=true;$('vault-credentials-hint').hidden=false;box.hidden=true
   try{
     const state=await api('/api/vault/status')
     status.textContent=state.driver?(state.configured?'MongoDB configurado · verificando conexão':'MongoDB não configurado'):'Driver MongoDB necessário para conectar ao cofre.'
-    vaultConfig.querySelector('button').disabled=!state.driver
+    $('vault-save-connection').disabled=!state.driver
     if(!state.driver){box.hidden=false;install.disabled=true;try{const job=await api('/api/vault/driver');const starting=job.busy||Date.now()<driverPendingUntil;install.disabled=starting;detail.textContent=starting?'Instalação em andamento…':job.activeState==='failed'?'Instalação falhou. Código '+job.exitCode+'. Consulte os logs do serviço alsistemas-mongo-driver-install.':'Instalação sob demanda; nenhum servidor MongoDB será instalado.';if(starting&&vaultDialog.open)driverTimer=setTimeout(vaultRefresh,15000)}catch(e){detail.textContent=e.message}}
     if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;$('vault-credentials-hint').hidden=true;for(const item of items)appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
   }catch(e){status.textContent=e.message}
@@ -4249,7 +4260,7 @@ $('github-hide').addEventListener('click',()=>{$('github-results').hidden=true})
 for(const button of document.querySelectorAll('[data-vault-open]'))button.addEventListener('click',()=>{if(vaultDialog.open)return;if($('more-dialog').open)$('more-dialog').close();vaultReset();$('vault-feedback').textContent='';$('vault-atlas-section').open=true;vaultDialog.showModal();vaultRefresh()})
 $('vault-refresh').addEventListener('click',()=>{if(!vaultBusy)vaultRefresh()})
 vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultReset()})
-for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));form.elements.namedItem(field).value='';if(form===vaultConfig)form.elements.namedItem('password').value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
+for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));form.elements.namedItem(field).value='';if(form===vaultConfig)form.elements.namedItem('password').value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
 
 // Ações autenticadas: sem compilação local e sem expor o token do cofre.
 async function loadGithubActions(project,box,button){

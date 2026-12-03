@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { splitAtlasUri } from '../../public/atlas-import.js'
 import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dataPath, readJson, writeJson } from '../store.js'
@@ -28,7 +29,14 @@ function uriCheck(uri){
 function connectionUri(input){
   if(!input||typeof input!=='object'||Array.isArray(input))throw error('Campos inválidos.',400)
   const fields=Object.keys(input).sort().join(',')
-  if(fields==='uri')return uriCheck(input.uri)
+  if(fields==='uri'){
+    // Preserve valid existing URIs; normalize raw Atlas credentials only when necessary.
+    if(typeof input.uri==='string'&&/^mongodb\+srv:\/\//i.test(input.uri)&&input.uri.includes('@')){
+      let parsed;try{parsed=splitAtlasUri(input.uri)}catch{throw error('URI Atlas inválida. Confira o endereço e as credenciais.',400)}
+      return connectionUri(parsed)
+    }
+    return uriCheck(input.uri)
+  }
   if(fields!=='cluster,password,username')throw error('Campos inválidos.',400)
   const {cluster,username,password}=input
   if(typeof cluster!=='string'||cluster.length>1024||typeof username!=='string'||!username.length||username.length>256||typeof password!=='string'||!password.length||password.length>1024||/[\x00-\x1f\x7f]/.test(username+password))throw error('Informe o cluster Atlas, usuário do banco e senha.',400)

@@ -1,0 +1,7 @@
+# AL Sistemas 3.0.9 — Importar MongoDB Atlas
+
+Mais → Central de APIs → MongoDB Atlas → Importar conexão Atlas. Cole a URI, ou selecione Importar .env. Também é possível colar o conteúdo do arquivo e tocar Preencher campos. O importador reconhece uma única URI `mongodb+srv://` em atribuições .env simples, com ou sem aspas; não interpreta expansões, scripts ou variáveis de outros arquivos. Exemplo fictício: `MONGODB_URI="mongodb+srv://usuario:senha%40exemplo@cluster.mongodb.net/"`. Se houver várias URIs, cole somente a desejada. Modelos com `<db_password>` deixam a senha vazia. Complete os campos e toque Testar e salvar conexão. O driver oficial é necessário e o IP de saída da VPS deve estar autorizado no Atlas.
+
+Senhas brutas com @ e $ são codificadas antes da conexão; escapes percentuais válidos são decodificados uma vez ao importar. Para senhas literais que contenham sequências percentuais válidas, digite a senha diretamente no campo separado. Copiar senha só funciona enquanto o campo está preenchido; nenhum endpoint devolve a senha salva. O acesso à área de transferência depende do navegador e das permissões HTTPS; use o teclado quando não disponível. O arquivo original não é armazenado; a URI de bootstrap é criptografada e gravada somente após validação. Não compartilhe URIs reais, faça rotação de credenciais expostas e limpe a área de transferência após copiar.
+
+Próxima etapa: gerenciamento avançado de GitHub, gateway de APIs e contabilização. Preserve portal, cofre e atualizador.

@@ -1280,3 +1280,9 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 #institutional-dialog .line>div:last-child{text-align:right}
 #update-progress-dialog .dialog-actions{flex-wrap:wrap}
 #update-progress-dialog .dialog-actions button{flex:1 1 125px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+
+/* Atlas import controls: compact and responsive. */
+.vault-import-tools { min-width:0; margin:12px 0; padding:12px; border:1px solid var(--border,#d9dee5); border-radius:12px; }
+.vault-import-tools textarea { width:100%; max-width:100%; box-sizing:border-box; resize:vertical; }
+.vault-tool-buttons { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; min-width:0; }
+.vault-tool-buttons button { flex:1 1 110px; min-width:0; white-space:normal; overflow-wrap:anywhere; }
