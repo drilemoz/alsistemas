@@ -589,6 +589,14 @@ server {
    proxy_set_header X-Forwarded-Proto https;
    proxy_read_timeout 120s;
  }
+ location = /api/github/source-preview {
+   client_max_body_size 32m;
+   proxy_pass http://127.0.0.1:8181;
+   proxy_set_header Host \$host;
+   proxy_set_header X-Real-IP \$remote_addr;
+   proxy_set_header X-Forwarded-Proto https;
+   proxy_read_timeout 120s;
+ }
  location / {
    proxy_pass http://127.0.0.1:8181;
    proxy_set_header Host \$host;
@@ -638,7 +646,7 @@ if ((CORE_UPGRADE)) && [[ -z "$DOMAIN" ]]; then
       nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
       fail 'Nginx rejeitou mudança de upload, configuração anterior restaurada.'
     fi
-    log 'Limite de 32 MiB aplicado apenas aos endpoints de atualização do painel.'
+    log 'Limite de 32 MiB aplicado apenas aos endpoints de upload do painel.'
   else
     log 'AVISO: vhost do painel ausente ou não gerenciado; upload por ZIP exige configuração manual do proxy.'
   fi

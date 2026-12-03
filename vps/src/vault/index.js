@@ -4,7 +4,8 @@ import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dataPath, readJson, writeJson } from '../store.js'
 import { validateRepo, readReleaseBytes } from '../updates.js'
-import { mongoCollections, inspectMongo } from './mongo-browser.js'
+import { mongoCollections, inspectMongo, mutateMongo, mongoDatabases } from './mongo-browser.js'
+import { createGithubManager } from './github-manager.js'
 import { lookupCatalogRelease } from '../catalog/index.js'
 
 const CONFIG='api-vault-mongo.json', KEY='api-vault.key', DB='alsistemas'
@@ -57,7 +58,7 @@ function connectionUri(input){
 }
 export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(uri,{serverSelectionTimeoutMS:5000,connectTimeoutMS:5000,socketTimeoutMS:5000,maxPoolSize:1,retryWrites:false}) ,driverReady=()=>{try{return !!driver()}catch{return false}}}={}){
   let busy=false
-  async function use(uri,fn){if(busy)throw error('Outra operação do cofre está em andamento.',409);busy=true;let client;try{client=clientFactory(uri);await client.connect();return await fn(client.db(DB))}catch(e){if(e.status)throw e;throw error('MongoDB indisponível ou sem permissão. Confira a URI, rede e usuário.',503)}finally{try{await client?.close()}catch{}busy=false}}
+  async function use(uri,fn){if(busy)throw error('Outra operação do cofre está em andamento.',409);busy=true;let client;try{client=clientFactory(uri);await client.connect();return await fn(client.db(DB),client)}catch(e){if(e.status)throw e;throw error('MongoDB indisponível ou sem permissão. Confira a URI, rede e usuário.',503)}finally{try{await client?.close()}catch{}busy=false}}
   function current(){const c=readJson(CONFIG);if(!c)throw error('Configure o MongoDB primeiro.',409);return open(c,'mongo-bootstrap')}
   async function githubToken(){return use(current(),async db=>{const doc=await db.collection('api_credentials').findOne({_id:'github'});if(!doc?.encrypted)throw error('Cadastre o token GitHub na Central de APIs.',409);return open(doc.encrypted,'provider:github')})}
   async function githubRequest(token, endpoint, payload){
@@ -77,9 +78,14 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
   const safeText=(v,max=160)=>typeof v==='string'?v.slice(0,max):''
   function repoPath(repo){if(!validateRepo(repo)||repo.split('/')[1]==='.')throw error('Repositório inválido.',400);return '/repos/'+repo}
   function resultList(data,key){if(!Array.isArray(data?.[key])||data[key].length>30)throw error('Resposta GitHub inválida.',502);return data[key]}
+  const github=createGithubManager({token:githubToken,fetcher})
+  async function selected(client,db,name){if(!name||name===DB)return db;const names=await mongoDatabases(client);if(!names.includes(name))throw error('Banco não autorizado.',403);return client.db(name)}
   return {
-    async mongoCollections(){return use(current(),mongoCollections)},
-    async mongoInspect(params){return use(current(),db=>inspectMongo(db,params))},
+    github,
+    async mongoDatabases(){return use(current(),(_,client)=>mongoDatabases(client))},
+    async mongoCollections(name){return use(current(),async(db,client)=>mongoCollections(await selected(client,db,name),name||DB))},
+    async mongoInspect(params){if(params.getAll('database').length>1)throw error('Banco duplicado.',400);const name=params.get('database');const query=new URLSearchParams(params);query.delete('database');return use(current(),async(db,client)=>inspectMongo(await selected(client,db,name),query))},
+    async mongoMutate(input){return use(current(),async(db,client)=>mutateMongo(await selected(client,db,input.database),input,value=>new (requireDriver('/opt/alsistemas-mongo-driver/node_modules/mongodb').ObjectId)(value)))},
     async githubCancel(repo,input){const base=repoPath(repo);if(!input||Object.keys(input).join(',')!=='runId'||!validId(input.runId))throw error('Execução inválida.',400);return githubRequest(await githubToken(),base+'/actions/runs/'+input.runId+'/cancel',{})},
     async githubActions(repo){
       const base=repoPath(repo),token=await githubToken()

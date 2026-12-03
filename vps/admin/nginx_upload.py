@@ -14,7 +14,7 @@ HOSTING_PATTERN = r"/api/projects/[a-z][a-z0-9-]+/hosting/(upload|inspect|node-p
 HOSTING_LOCATION = "location ~ ^" + HOSTING_PATTERN + " {"
 
 
-def new_config(original):
+def _existing_config(original):
     if not original.startswith('# AL-SISTEMAS-MANAGED\n'):
         raise ValueError('Configuração não pertence ao painel')
     if ' listen 443 ssl;' not in original or 'proxy_pass http://127.0.0.1:8181;' not in original:
@@ -44,6 +44,27 @@ def new_config(original):
     if existing:
         return original.replace(last_endpoint, blocks[0] + '\n' + last_endpoint, 1)
     return original.replace(ANCHOR, ' client_max_body_size 64k;\n' + '\n'.join(blocks) + '\n location / {', 1)
+
+
+GITHUB_LOCATION = " location = /api/github/source-preview {"
+
+def new_config(original):
+    config = _existing_config(original)
+    if GITHUB_LOCATION in config:
+        return config
+    anchor = ' location / {\n   proxy_pass http://127.0.0.1:8181;'
+    if config.count(anchor) != 1:
+        raise ValueError('Vhost do painel incompatível com upload GitHub')
+    block = GITHUB_LOCATION + """
+   client_max_body_size 32m;
+   proxy_pass http://127.0.0.1:8181;
+   proxy_set_header Host $host;
+   proxy_set_header X-Real-IP $remote_addr;
+   proxy_set_header X-Forwarded-Proto https;
+   proxy_read_timeout 120s;
+ }
+"""
+    return config.replace(anchor, block + anchor, 1)
 
 
 def update_file(target):

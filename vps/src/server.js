@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { createRateLimiter, createReadCache } from './runtime_limits.js'
 import { findTrusted, rememberDevice, revokeDevice, revokeAllDevices, trustedDevices, TRUST_MS } from './trusted.js'
 import { updateInfo, checkRelease, createReleaseCache, compareVersion, validateRepo, configureRepo, updateTargets } from './updates.js'
@@ -34,7 +36,7 @@ import { listProjects as listDevelopmentProjects, getProject as getDevelopmentPr
 import { createVault } from './vault/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.11'
+const VERSION = '3.0.12'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -338,10 +340,36 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         }
         return fail(res,405,'Método não permitido')
       }
+      if (path.startsWith('/api/github/')) {
+        const q=new URL(req.url,origin).searchParams,repo=q.get('repo'),op=path.slice('/api/github/'.length)
+        if(!validateRepo(repo))return fail(res,400,'Repositório inválido.')
+        if(!limit(ip,op==='source-status'?'github-poll':'github-manager',op==='source-status'?240:60))return fail(res,429,'Limite de operações GitHub atingido.')
+        try{
+          const manager=vault.github
+          if(op==='source-preview'&&req.method==='POST'){
+            if(!limit(ip,'github-upload',5))return fail(res,429,'Limite de uploads atingido.')
+            const uploaded=await uploadZip(req,()=>{},22)
+            let result;try{result=await manager.preview(repo,sess.key,q.get('branch'),dataPath(uploaded.name),q.get('strip')==='1')}finally{await fs.promises.rm(dataPath(uploaded.name),{force:true})}return json(res,200,result)
+          }
+          if(op==='source-commit'&&req.method==='POST'){const result=manager.start(repo,sess.key,await body(req));audit('github_source_requested',{ip,name:repo,success:true});return json(res,202,result)}
+          if(op==='source-status'&&req.method==='GET')return json(res,200,manager.status(repo,sess.key,q.get('id')))
+          if(op==='info'&&req.method==='GET')return json(res,200,await manager.info(repo,q.get('page')||'1'))
+          if(op==='branches'&&req.method==='POST'){const r=await manager.branch(repo,await body(req));audit('github_branch_created',{ip,name:repo,success:true});return json(res,201,r)}
+          if(op==='releases'&&req.method==='GET')return json(res,200,await manager.releases(repo,q.get('page')||'1'))
+          if(op==='artifacts'&&req.method==='GET')return json(res,200,await manager.artifacts(repo,Number(q.get('run'))))
+          if(op==='remove'&&req.method==='POST'){const r=await manager.remove(repo,await body(req));audit('github_item_removed',{ip,name:repo,success:true});return json(res,200,r)}
+          if(op==='download'&&req.method==='GET'){
+            const kind=q.get('kind'),id=Number(q.get('id')),r=kind==='source'?await manager.sourceDownload(repo,q.get('ref')):await manager.download(repo,kind,id)
+            if(r.location){res.writeHead(302,{location:r.location,'cache-control':'no-store','referrer-policy':'no-referrer'});return res.end()}
+            const source=r.response;res.writeHead(200,{'content-type':'application/octet-stream','content-disposition':`attachment; filename="github-${kind}-${kind==='source'?'source':id}${kind==='asset'?'.bin':'.zip'}"`,'cache-control':'no-store'});await pipeline(Readable.fromWeb(source.body),res);return
+          }
+          return fail(res,405,'Operação não permitida.')
+        }catch(e){if(res.headersSent){res.destroy();return}return fail(res,e.status||502,e.status?e.message:'Operação GitHub indisponível.')}
+      }
       if (path.startsWith('/api/mongo/')) {
-        if(req.method!=='GET')return fail(res,405,'Somente leitura.');
+        if(!['GET','POST'].includes(req.method))return fail(res,405,'Operação não permitida.');
         if(!limit(ip,'mongo-browser',80))return fail(res,429,'Limite de consultas atingido.');
-        try{if(path==='/api/mongo/collections')return json(res,200,await vault.mongoCollections());if(path==='/api/mongo/inspect')return json(res,200,await vault.mongoInspect(new URL(req.url,origin).searchParams));return fail(res,404,'Operação desconhecida.')}catch(e){return fail(res,e.status||503,e.status?e.message:'MongoDB indisponível.')}
+        try{if(path==='/api/mongo/mutate'&&req.method==='POST'){if(!limit(ip,'mongo-write',20))return fail(res,429,'Limite de alterações atingido.');const result=await vault.mongoMutate(await body(req,60*1024));audit('mongo_changed',{ip,success:true});return json(res,200,result)}if(req.method!=='GET')return fail(res,405,'Operação não permitida.');if(path==='/api/mongo/databases')return json(res,200,{databases:await vault.mongoDatabases()});if(path==='/api/mongo/collections')return json(res,200,await vault.mongoCollections(new URL(req.url,origin).searchParams.get('database')));if(path==='/api/mongo/inspect')return json(res,200,await vault.mongoInspect(new URL(req.url,origin).searchParams));return fail(res,404,'Operação desconhecida.')}catch(e){return fail(res,e.status||503,e.status?e.message:'MongoDB indisponível.')}
       }
       if (path.startsWith('/api/vault/')) {
         if (!limit(ip,'api-vault',100)) return fail(res,429,'Limite de consultas do cofre atingido.')

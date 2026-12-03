@@ -1,3 +1,9 @@
+## 3.0.12 — Publicação ZIP no GitHub e gerenciamento Atlas
+
+- GitHub: prévia de arquivos novos/modificados por SHA, metadados declarados Android, commit incremental sem force push, proteção contra branch alterada, criação de branches, acompanhamento do envio, downloads autenticados de logs, artefatos, assets e código-fonte, listagem e exclusão confirmada de Releases e arquivos.
+- MongoDB: seleção de bancos autorizados, criação/exclusão de coleções, inserção/importação JSON, substituição/exclusão por ID e gerenciamento de índices; cofre protegido e conexão central preservada.
+- Instalação: única mudança de proxy é uma rota dedicada a ZIP no vhost gerenciado do painel; portal e lógica do atualizador preservados. Limites, permissões, pendências e instruções em [GITHUB-MONGO-3.0.12.md](vps/docs/GITHUB-MONGO-3.0.12.md).
+
 ## 3.0.11 — Explorador MongoDB e operações diretas GitHub
 
 MongoDB: lista de coleções autorizadas no banco alsistemas, documentos paginados, consulta por igualdade de valor JSON simples, índices, estatísticas e exportação da página. Coleções reservadas e operações de escrita bloqueadas. GitHub: navegação e operações de Actions e Releases diretamente pelos repositórios retornados pelo token; cancelamento de execução com confirmação. Downloads usam links GitHub (privados exigem sessão GitHub). Upload de ZIP, gateway de IA e medição de consumo continuam pendentes. Nginx, portal e atualizador preservados.

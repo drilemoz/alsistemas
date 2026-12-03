@@ -23,7 +23,7 @@ server {
 
     def test_inserts_only_upload_locations(self):
         updated = mod.new_config(self.owned)
-        self.assertEqual(updated.count('client_max_body_size 32m;'), 3)
+        self.assertEqual(updated.count('client_max_body_size 32m;'), 4)
         self.assertEqual(updated.count('client_max_body_size 64k;'), 1)
         for endpoint in mod.ENDPOINTS:
             self.assertIn(f'location = {endpoint} {{', updated)
@@ -37,7 +37,7 @@ server {
         legacy = full[:pos] + full[end:]
         current = mod.new_config(legacy)
         self.assertEqual(current.count(mod.HOSTING_LOCATION),1)
-        self.assertEqual(current.count('client_max_body_size 32m;'),3)
+        self.assertEqual(current.count('client_max_body_size 32m;'),4)
         self.assertEqual(mod.new_config(current),current)
 
     def test_migrates_upload_only_hosting_route(self):
