@@ -1,3 +1,9 @@
+## 3.0.4 — AL Sistemas: publicação institucional clara e responsiva
+
+- Painel do portal reorganizado em publicação, diagnóstico técnico e edição de conteúdo. Link público destacado, ação principal contextual e mensagens orientadas ao próximo passo.
+- Corrige largura de botões, campos e textos longos em celulares; apresentação em campo multilinha e botões do acompanhamento de atualização com quebra de linha.
+- Preserva as regras de migração segura, certificado, rollback, APIs privadas e mecanismo de atualização. Correção da fila GitHub e integração autenticada continuam pendentes. Consulte [PORTAL-INTERFACE-3.0.4.md](vps/docs/PORTAL-INTERFACE-3.0.4.md).
+
 ## 3.0.3 — AL Sistemas: migração institucional e cofre MongoDB
 
 - Migração explícita de página provisória gerenciada: diagnóstico de conflitos, backup do vhost, certificado existente, verificação HTTPS e recuperação em caso de falha.

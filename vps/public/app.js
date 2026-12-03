@@ -4121,28 +4121,44 @@ function institutionalProject(project = {name:'',description:'',url:''}) {
   const remove=node('button','Remover projeto','outline button-small');remove.type='button';remove.addEventListener('click',()=>row.remove());row.append(remove);container.append(row)
 }
 function institutionalFeedback(message){$('institutional-feedback').textContent=message}
+function institutionalPublicationFeedback(message){$('institutional-publication-feedback').textContent=message}
+function institutionalRenderState(state){
+  const target=$('institutional-status'), summary=$('institutional-summary')
+  target.replaceChildren()
+  for(const [label,ok] of [['Frontend interno',state.runtime],['Domínio disponível',!state.conflict],['Certificado instalado',state.certificate],['HTTPS configurado',state.configured]])appendLine(target,label,ok?'✓ Sim':'✕ Não',ok?'success':'error')
+  if(state.conflict)appendLine(target,'Configuração em conflito',(state.conflictFiles||[]).join(', ')||'Outro site')
+  if(state.migrationProject)appendLine(target,'Projeto provisório',state.migrationProject)
+  let operation=null, tone='pending', title, message
+  if(!state.runtime){title='Portal interno indisponível';message='Verifique a saúde do AL Sistemas antes de publicar.';tone='error'}
+  else if(state.conflict){
+    if(state.migrationProject && state.certificate){title='Pronto para migrar';message='O endereço ainda mostra a página provisória antiga. Toque em Migrar e publicar portal para substituí-la, preservando os arquivos e o certificado.';operation='migrate'}
+    else{title='Domínio ocupado';message='O endereço está vinculado a outro site. A migração automática exige uma página provisória intacta e um certificado instalado. Consulte os detalhes técnicos; não exclua o projeto.';tone='error'}
+  }else if(state.configured){title='Portal configurado';message='O HTTPS está configurado. Abra o site público para confirmar o acesso externo.';tone='success'}
+  else if(state.certificate||state.prepared){title='Pronto para publicar';message='Toque em Publicar com HTTPS. Depois abra o site público para confirmar.';operation='publish'}
+  else{title='Publicação pendente';message='Prepare a publicação para permitir a emissão do certificado. Depois publique com HTTPS.';operation='prepare'}
+  summary.replaceChildren(node('strong',title),node('p',message,'small'));summary.dataset.state=tone
+  for(const name of ['prepare','publish','migrate']){const button=$('institutional-'+name);button.hidden=name!==operation;button.disabled=institutionalBusy||name!==operation}
+}
+let institutionalStatusGeneration=0
 async function institutionalStatus(){
-  const target=$('institutional-status');target.replaceChildren(node('p','Verificando publicação…','small'))
-  $('institutional-prepare').disabled=true;$('institutional-publish').disabled=true;$('institutional-migrate').disabled=true;$('institutional-migrate').hidden=true
-  try{const state=await api('/api/institutional/publication');target.replaceChildren();for(const [label,ok] of [['Frontend interno',state.runtime],['Domínio disponível',!state.conflict],['Certificado instalado',state.certificate],['Vhost HTTPS configurado',state.configured]])appendLine(target,label,ok?'✓ Sim':'✕ Não',ok?'success':'error');
-    $('institutional-prepare').disabled=institutionalBusy||state.conflict||!state.runtime||state.configured||state.prepared
-    $('institutional-publish').disabled=institutionalBusy||state.conflict||!state.runtime||state.configured||(!state.prepared&&!state.certificate)
-    if(state.conflict)appendLine(target,'Configuração em conflito',(state.conflictFiles||[]).join(', ')||'Outro vhost');
-    if(state.migrationProject){appendLine(target,'Projeto provisório',state.migrationProject);$('institutional-migrate').hidden=false;$('institutional-migrate').disabled=institutionalBusy||!state.runtime||!state.certificate}
-  }catch(e){target.textContent=e.message}
+  const generation=++institutionalStatusGeneration, target=$('institutional-status'),summary=$('institutional-summary')
+  $('institutional-refresh').disabled=true
+  target.replaceChildren();summary.textContent='Verificando situação do portal…';summary.dataset.state='pending'
+  for(const name of ['prepare','publish','migrate']){$('institutional-'+name).disabled=true;$('institutional-'+name).hidden=true}
+  try{const state=await api('/api/institutional/publication');if(generation===institutionalStatusGeneration)institutionalRenderState(state)}catch(e){if(generation===institutionalStatusGeneration){summary.textContent='Não foi possível verificar a publicação. '+e.message;summary.dataset.state='error'}}finally{if(generation===institutionalStatusGeneration)$('institutional-refresh').disabled=institutionalBusy}
 }
 async function institutionalOpen(){
   if ($('more-dialog').open) $('more-dialog').close()
   if (!institutionalDialog.open) institutionalDialog.showModal()
-  $('institutional-save').disabled=true;institutionalFeedback('Carregando conteúdo…');$('institutional-projects').replaceChildren()
+  $('institutional-editor').open=false;$('institutional-diagnostics').open=false;institutionalPublicationFeedback('');$('institutional-save').disabled=true;institutionalFeedback('Carregando conteúdo…');$('institutional-projects').replaceChildren()
   try{const content=await api('/api/institutional/content');for(const key of ['headline','description','contact'])institutionalForm.elements.namedItem(key).value=content[key];content.projects.forEach(institutionalProject);$('institutional-save').disabled=false;institutionalFeedback('')}catch(e){institutionalFeedback(e.message)}
   await institutionalStatus()
 }
 for(const button of document.querySelectorAll('[data-institutional-open]'))button.addEventListener('click',institutionalOpen)
 $('institutional-add').addEventListener('click',()=>institutionalProject())
 $('institutional-refresh').addEventListener('click',institutionalStatus)
-institutionalForm.addEventListener('submit',async event=>{event.preventDefault();const button=$('institutional-save');button.disabled=true;try{const content=Object.fromEntries(['headline','description','contact'].map(key=>[key,institutionalForm.elements.namedItem(key).value]));content.projects=[...$('institutional-projects').children].map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(input=>[input.name,input.value])));await api('/api/institutional/content','POST',content);institutionalFeedback('Conteúdo salvo. Já estará disponível se o portal estiver publicado.')}catch(e){institutionalFeedback(e.message)}finally{button.disabled=false}})
-for(const [id,operation] of [['institutional-prepare','prepare'],['institutional-publish','publish'],['institutional-migrate','migrate']])$(id).addEventListener('click',async()=>{if(institutionalBusy)return;if(!await confirmAction(operation==='migrate'?'Transferir o domínio do projeto provisório para o portal nativo? O vhost antigo será salvo e os arquivos do projeto preservados.':operation==='prepare'?'Criar somente o vhost HTTP de validação do domínio institucional?':'Publicar o portal institucional em HTTPS? O certificado poderá ser solicitado ao Let’s Encrypt.','Confirmar'))return;institutionalBusy=true;$('institutional-prepare').disabled=true;$('institutional-publish').disabled=true;$('institutional-migrate').disabled=true;institutionalFeedback('Executando. Caso a conexão expire, verifique o estado antes de repetir.');try{await api('/api/institutional/publication','POST',{operation},{timeoutMs:135000});institutionalFeedback('Operação concluída. Confira o estado e o acesso externo.')}catch(e){institutionalFeedback(e.message+' Verifique novamente antes de repetir.')}finally{institutionalBusy=false;await institutionalStatus()}})
+institutionalForm.addEventListener('submit',async event=>{event.preventDefault();const button=$('institutional-save');button.disabled=true;try{const content=Object.fromEntries(['headline','description','contact'].map(key=>[key,institutionalForm.elements.namedItem(key).value]));content.projects=[...$('institutional-projects').children].map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(input=>[input.name,input.value])));await api('/api/institutional/content','POST',content);institutionalFeedback('Conteúdo salvo. Para acessar o novo portal, confirme a publicação acima.')}catch(e){institutionalFeedback(e.message)}finally{button.disabled=false}})
+for(const [id,operation] of [['institutional-prepare','prepare'],['institutional-publish','publish'],['institutional-migrate','migrate']])$(id).addEventListener('click',async()=>{if(institutionalBusy)return;if(!await confirmAction(operation==='migrate'?'Transferir o domínio do projeto provisório para o portal nativo? O vhost antigo será salvo e os arquivos do projeto preservados.':operation==='prepare'?'Criar somente o vhost HTTP de validação do domínio institucional?':'Publicar o portal institucional em HTTPS? O certificado poderá ser solicitado ao Let’s Encrypt.','Confirmar'))return;institutionalBusy=true;$('institutional-prepare').disabled=true;$('institutional-publish').disabled=true;$('institutional-migrate').disabled=true;$('institutional-refresh').disabled=true;institutionalPublicationFeedback('Executando publicação. Se a conexão expirar, verifique novamente antes de repetir.');try{await api('/api/institutional/publication','POST',{operation},{timeoutMs:135000});institutionalPublicationFeedback('Operação concluída. Confira a situação acima e abra o site público.')}catch(e){institutionalPublicationFeedback(e.message+' Verifique novamente antes de repetir.')}finally{institutionalBusy=false;await institutionalStatus()}})
 
 // Central privada de desenvolvimento; consultas públicas e explícitas ao GitHub.
 const developmentDialog=$('development-dialog'), developmentForm=$('development-form')

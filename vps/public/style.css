@@ -1255,3 +1255,28 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 
 /* 3.0.3: controles condicionais da migração e do cofre */
 #institutional-migrate[hidden],#vault-credential[hidden]{display:none!important}
+
+/* 3.0.4: portal institucional responsivo e ações sem corte horizontal. */
+#institutional-dialog>.dialog-body{grid-template-columns:minmax(0,1fr);padding:clamp(12px,4vw,22px)}
+#institutional-dialog .popup-scroll{grid-template-columns:minmax(0,1fr);align-content:start;overflow-x:hidden;overflow-wrap:anywhere;padding:0 2px 4px}
+#institutional-dialog .popup-scroll>* ,#institutional-dialog form,#institutional-dialog label,#institutional-dialog .institutional-project{min-width:0;max-width:100%}
+#institutional-dialog form,#institutional-dialog .institutional-project{grid-template-columns:minmax(0,1fr)}
+#institutional-dialog input,#institutional-dialog textarea,#institutional-dialog button{min-width:0;max-width:100%;white-space:normal}
+#institutional-dialog textarea{width:100%;resize:vertical;min-height:88px;line-height:1.4;font:inherit;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--input);color:var(--text)}
+#institutional-dialog h3{font-size:1rem;margin:0 0 8px}
+.institutional-publication,.institutional-content{border:1px solid var(--border);border-radius:10px;padding:12px;min-width:0}
+.institutional-link{display:grid;gap:2px;overflow-wrap:anywhere;padding:8px 0 12px;text-decoration:none}
+.institutional-link span{font-size:.83rem}
+.institutional-summary{padding:10px;border:1px solid var(--border);border-inline-start:3px solid var(--accent);border-radius:8px;background:var(--bg);margin-bottom:10px}
+.institutional-summary[data-state=error]{border-inline-start-color:var(--danger)}
+.institutional-summary[data-state=success]{border-inline-start-color:var(--success)}
+.institutional-summary p{margin:4px 0 0}
+.institutional-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:8px}
+.institutional-actions button{width:100%;min-height:42px;line-height:1.25;overflow-wrap:anywhere}
+#institutional-dialog details summary{cursor:pointer;font-weight:650;padding:8px 0;overflow-wrap:anywhere}
+#institutional-dialog details[open]>summary{margin-bottom:8px;border-bottom:1px solid var(--border)}
+#institutional-dialog .line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
+#institutional-dialog .line>*{min-width:0;overflow-wrap:anywhere}
+#institutional-dialog .line>div:last-child{text-align:right}
+#update-progress-dialog .dialog-actions{flex-wrap:wrap}
+#update-progress-dialog .dialog-actions button{flex:1 1 125px;min-width:0;white-space:normal;overflow-wrap:anywhere}
