@@ -1244,3 +1244,5 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 #hosting-auto-status[data-state=failed]>strong{color:var(--danger)}
 
 .update-state-error,.update-step-list li.step-failed{color:var(--danger,#b42318);font-weight:700}.update-step-list li.step-failed{border-color:var(--danger,#b42318)}
+
+.institutional-project{margin:8px 0;padding:10px;display:grid;gap:6px} #institutional-dialog .popup-scroll{display:grid;gap:12px} #institutional-form{display:grid;gap:8px}

@@ -1,3 +1,10 @@
+## 3.0.0 — AL Sistemas: início da unificação
+
+- Identidade oficial AL Sistemas; base 2.1.6 e contratos de atualização preservados.
+- Frontend institucional nativo de leitura em listener local separado; editor autenticado de conteúdo público e publicação HTTPS explícita pelo painel.
+- Nenhuma dependência Node nova, nenhuma alteração de schema MariaDB ou vhosts de terceiros. O portal Next.js original não estava disponível; migração de suas funções/dados permanece pendente.
+- Consulte [UNIFICACAO-3.0.0.md](vps/docs/UNIFICACAO-3.0.0.md) para arquitetura, implantação e limitações.
+
 ## 2.1.6 — Cancelamento seguro e recuperação da fila de atualização
 
 - Consulta autorizada do estado systemd, processo e fila; recusa concorrente não é falha da instalação.

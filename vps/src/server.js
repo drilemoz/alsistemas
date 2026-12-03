@@ -30,7 +30,9 @@ import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 import { connectivity } from './node_connectivity.js'
 
-const VERSION = '2.1.6'
+import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
+
+const VERSION = '3.0.0'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -103,12 +105,12 @@ function invalidateSession(key) {
   delete entries[key]
   writeJson('sessions.json', entries)
 }
-async function body(req) {
+async function body(req, maximum = 8192) {
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw Object.assign(new Error('Content-Type JSON obrigatório'), { status: 415 })
   let size = 0; const chunks = []
   for await (const chunk of req) {
     size += chunk.length
-    if (size > 8192) throw Object.assign(new Error('Corpo excede 8 KiB'), { status: 413 })
+    if (size > maximum) throw Object.assign(new Error(maximum === 8192 ? 'Corpo excede 8 KiB' : 'Corpo excede o limite permitido'), { status: 413 })
     chunks.push(chunk)
   }
   try {
@@ -184,7 +186,7 @@ function runTask(task) {
     let output = ''; let error = ''; let overflow = false
     const outputLimit = task.action === 'inspect_project_zip' ? 2200000 : ['node_dependencies_logs','node_build_logs','node_process_logs'].includes(task.action) ? 131072 : ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
     let outputBytes = 0, errorBytes = 0
-    const deadline = task.action.startsWith('node_proxy_') ? 150000 : task.action === 'enable_project_tls' ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
+    const deadline = task.action.startsWith('node_proxy_') ? 150000 : ['enable_project_tls','institutional_portal'].includes(task.action) ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
     proc.stdout.setEncoding('utf8'); proc.stderr.setEncoding('utf8')
     function tooMuch() { if (!overflow) { overflow = true; killSubprocessGroup() } }
@@ -253,6 +255,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
     let transferTracked = false
     try {
       const path = new URL(req.url || '/', 'http://localhost').pathname
+      if (String(req.headers.host || '').toLowerCase().split(':')[0].replace(/\.$/, '') === PORTAL_HOST) return fail(res, 404, 'Não encontrado')
       if (!path.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'Método não permitido')
         return serveUi(req, res)
@@ -313,6 +316,17 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
       const sess = sessionFrom(req)
       if (!sess) return fail(res, 401, 'Autenticação necessária')
       if (!csrfSafe.has(req.method) && !constantEquals(req.headers['x-csrf-token'], sess.csrf)) return fail(res, 403, 'CSRF inválido')
+      if (path === '/api/institutional/content' && req.method === 'GET') return json(res,200,getContent())
+      if (path === '/api/institutional/content' && req.method === 'POST') {
+        const content = saveContent(await body(req, 60 * 1024)); audit('institutional_content_saved',{ip,success:true}); return json(res,200,content)
+      }
+      if (path === '/api/institutional/publication' && ['GET','POST'].includes(req.method)) {
+        const input = req.method === 'POST' ? await body(req) : {}
+        if (req.method === 'POST' && (Object.keys(input).join(',') !== 'operation' || !['prepare','publish'].includes(input.operation))) return fail(res,400,'Operação inválida')
+        if (req.method === 'POST' && !limit(ip,'institutional-publication',6)) return fail(res,429,'Limite de tentativas atingido')
+        try { const result = await taskRunner({action:'institutional_portal',operation:input.operation || 'status'}); if(req.method==='POST') audit('institutional_publication',{ip,action:input.operation,success:true}); return json(res,200,result) }
+        catch(error) { return fail(res,422,error.message) }
+      }
       if (path === '/api/session' && req.method === 'GET') return json(res, 200, { ok: true, csrf: sess.csrf, expires: sess.expires })
       if (path === '/api/logout' && req.method === 'POST') {
         terminal.closeOwner(sess.key); invalidateSession(sess.key); res.setHeader('set-cookie', `als_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${origin.startsWith('https://') ? '; Secure' : ''}`)
@@ -1144,5 +1158,8 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  createServer().listen(PORT, HOST, () => console.log(`AL Sistemas VPS ${VERSION} em ${HOST}:${PORT}`))
+  createServer().listen(PORT, HOST, () => console.log(`AL Sistemas ${VERSION} em ${HOST}:${PORT}`))
+  const portal = createPortalServer()
+  portal.on('error', error => console.error('[portal institucional]', error.code || 'falha de inicialização'))
+  portal.listen(PORTAL_PORT, HOST, () => console.log(`Portal institucional em ${HOST}:${PORTAL_PORT}`))
 }

@@ -1,0 +1,5 @@
+'use strict';
+const byId = id => document.getElementById(id);
+function element(tag,text){const el=document.createElement(tag);el.textContent=text;return el}
+async function load(){try{const response=await fetch('/api/content',{cache:'no-store'});if(!response.ok)throw Error();const data=await response.json();byId('headline').textContent=data.headline;byId('description').textContent=data.description;const list=byId('projects');list.replaceChildren();for(const project of data.projects){const item=element('article','');item.append(element('h3',project.name),element('p',project.description));if(project.url){const link=element('a','Acessar projeto');link.href=project.url;link.rel='noopener noreferrer';item.append(link)}list.append(item)}if(!data.projects.length)list.append(element('p','Nenhum projeto publicado até o momento.'));if(data.contact){const link=element('a',data.contact);link.href='mailto:'+data.contact;byId('contact').replaceChildren(link)}}catch{byId('projects').textContent='Conteúdo indisponível no momento.';byId('feedback').textContent='Tente novamente mais tarde.'}}
+load();

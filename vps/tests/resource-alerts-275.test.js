@@ -16,7 +16,7 @@ test('dados ausentes ou inválidos não são interpretados como zero',()=>{
 })
 test('serviço parado, transição e consulta não confirmada são diferentes',()=>{
  const s=healthy();s.services.nginx='failed';s.services.mariadb='inactive';s.services['php8.3-fpm']='reloading';delete s.services['alsistemas-vps'];const h=resourceAlerts(s)
- assert.deepEqual(h.alerts.map(a=>[a.id,a.severity]),[['service:nginx','critical'],['service:mariadb','critical'],['service:php8.3-fpm','warning']]);assert.deepEqual(h.unavailable,['AL Sistemas VPS'])
+ assert.deepEqual(h.alerts.map(a=>[a.id,a.severity]),[['service:nginx','critical'],['service:mariadb','critical'],['service:php8.3-fpm','warning']]);assert.deepEqual(h.unavailable,['AL Sistemas'])
 })
 test('carga média normalizada por vCPUs',()=>{
  const s=healthy();s.loadAverage[1]=2;assert.equal(resourceAlerts(s).alerts[0].severity,'warning');s.cpuCount=4;assert.equal(resourceAlerts(s).alerts.length,0)

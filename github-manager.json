@@ -1,7 +1,7 @@
 {
-  "name": "al-sistemas-vps",
-  "displayName": "AL Sistemas VPS",
-  "version": "2.1.6",
+  "name": "al-sistemas",
+  "displayName": "AL Sistemas",
+  "version": "3.0.0",
   "repository": "drilemoz/alsistemas",
   "framework": "Node.js",
   "projectType": "web"

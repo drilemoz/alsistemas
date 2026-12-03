@@ -169,7 +169,7 @@ export function createEbsSnapshots({readEc2,inventory=describeInventory,cliOptio
         // CreateSnapshot não aceita ClientToken. Não repetir uma chamada de resultado incerto.
         nextCreateAt=now()+60_000
         const {state,output}=await callOwnEc2(identity,'create-snapshot',[
-          '--volume-id',volume,'--description','AL Sistemas VPS | Disco raiz da instância '+identity.instanceId,
+          '--volume-id',volume,'--description','AL Sistemas | Disco raiz da instância '+identity.instanceId,
           '--query',snapshotFields
         ],cliOptions)
         const snapshot=state==='ok'?normalizeSnapshot(output,volume):null

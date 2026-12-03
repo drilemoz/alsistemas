@@ -73,7 +73,7 @@ const serviceVisuals = {
   nginx: { icon: 'globe', label: 'Nginx', description: 'Servidor web' },
   'php8.3-fpm': { icon: 'code', label: 'PHP 8.3-FPM', description: 'Processamento PHP' },
   mariadb: { icon: 'database', label: 'MariaDB', description: 'Banco de dados' },
-  'alsistemas-vps': { icon: 'server', label: 'AL Sistemas VPS', description: 'Painel administrativo' }
+  'alsistemas-vps': { icon: 'server', label: 'AL Sistemas', description: 'Painel administrativo' }
 }
 function serviceCard(container, name, state, extra = '') {
   const service = serviceVisuals[name] || { icon: 'server', label: name, description: 'Serviço do sistema' }
@@ -4105,3 +4105,37 @@ terminalPaintPrefs()
 terminalControls(false)
 
 
+
+// Portal institucional: conteúdo editável e publicação explícita, sem instalar outro app.
+const institutionalDialog = $('institutional-dialog'), institutionalForm = $('institutional-form')
+let institutionalBusy = false
+function institutionalProject(project = {name:'',description:'',url:''}) {
+  const container = $('institutional-projects')
+  if (container.children.length >= 20) return
+  const row = node('div','','panel'); row.classList.add('institutional-project')
+  for (const [key,label,max] of [['name','Nome',80],['description','Descrição',300],['url','Link HTTPS (opcional)',500]]) {
+    const field = node('label',label), input=document.createElement('input'); input.name=key; input.maxLength=max; input.required=key!=='url'; input.type=key==='url'?'url':'text';input.value=project[key]; field.append(input);row.append(field)
+  }
+  const remove=node('button','Remover projeto','outline button-small');remove.type='button';remove.addEventListener('click',()=>row.remove());row.append(remove);container.append(row)
+}
+function institutionalFeedback(message){$('institutional-feedback').textContent=message}
+async function institutionalStatus(){
+  const target=$('institutional-status');target.replaceChildren(node('p','Verificando publicação…','small'))
+  $('institutional-prepare').disabled=true;$('institutional-publish').disabled=true
+  try{const state=await api('/api/institutional/publication');target.replaceChildren();for(const [label,ok] of [['Frontend interno',state.runtime],['Domínio disponível',!state.conflict],['Certificado instalado',state.certificate],['Vhost HTTPS configurado',state.configured]])appendLine(target,label,ok?'✓ Sim':'✕ Não',ok?'success':'error');
+    $('institutional-prepare').disabled=institutionalBusy||state.conflict||!state.runtime||state.configured||state.prepared
+    $('institutional-publish').disabled=institutionalBusy||state.conflict||!state.runtime||state.configured||(!state.prepared&&!state.certificate)
+  }catch(e){target.textContent=e.message}
+}
+async function institutionalOpen(){
+  if ($('more-dialog').open) $('more-dialog').close()
+  if (!institutionalDialog.open) institutionalDialog.showModal()
+  $('institutional-save').disabled=true;institutionalFeedback('Carregando conteúdo…');$('institutional-projects').replaceChildren()
+  try{const content=await api('/api/institutional/content');for(const key of ['headline','description','contact'])institutionalForm.elements.namedItem(key).value=content[key];content.projects.forEach(institutionalProject);$('institutional-save').disabled=false;institutionalFeedback('')}catch(e){institutionalFeedback(e.message)}
+  await institutionalStatus()
+}
+for(const button of document.querySelectorAll('[data-institutional-open]'))button.addEventListener('click',institutionalOpen)
+$('institutional-add').addEventListener('click',()=>institutionalProject())
+$('institutional-refresh').addEventListener('click',institutionalStatus)
+institutionalForm.addEventListener('submit',async event=>{event.preventDefault();const button=$('institutional-save');button.disabled=true;try{const content=Object.fromEntries(['headline','description','contact'].map(key=>[key,institutionalForm.elements.namedItem(key).value]));content.projects=[...$('institutional-projects').children].map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(input=>[input.name,input.value])));await api('/api/institutional/content','POST',content);institutionalFeedback('Conteúdo salvo. Já estará disponível se o portal estiver publicado.')}catch(e){institutionalFeedback(e.message)}finally{button.disabled=false}})
+for(const [id,operation] of [['institutional-prepare','prepare'],['institutional-publish','publish']])$(id).addEventListener('click',async()=>{if(institutionalBusy)return;if(!await confirmAction(operation==='prepare'?'Criar somente o vhost HTTP de validação do domínio institucional?':'Publicar o portal institucional em HTTPS? O certificado poderá ser solicitado ao Let’s Encrypt.','Confirmar'))return;institutionalBusy=true;$('institutional-prepare').disabled=true;$('institutional-publish').disabled=true;institutionalFeedback('Executando. Caso a conexão expire, verifique o estado antes de repetir.');try{await api('/api/institutional/publication','POST',{operation},{timeoutMs:135000});institutionalFeedback('Operação concluída. Confira o estado e o acesso externo.')}catch(e){institutionalFeedback(e.message+' Verifique novamente antes de repetir.')}finally{institutionalBusy=false;await institutionalStatus()}})

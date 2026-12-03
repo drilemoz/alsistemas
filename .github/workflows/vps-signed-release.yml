@@ -1,4 +1,4 @@
-name: AL Sistemas VPS - validação e Release
+name: AL Sistemas - validação e Release
 on:
   push:
     branches: [main]
@@ -108,5 +108,5 @@ jobs:
           gh release create "v$version" \
             "$RUNNER_TEMP/AL-Sistemas-v${version}-VPS.zip" \
             "$RUNNER_TEMP/update-manifest.json" \
-            --target "$GITHUB_SHA" --title "AL Sistemas VPS v$version" \
+            --target "$GITHUB_SHA" --title "AL Sistemas v$version" \
             --notes "Release gerada automaticamente pelo GitHub Actions. Arquivo verificado por SHA-256. A instalação exige autenticação administrativa no painel."

@@ -41,6 +41,7 @@ from host_reboot import RebootError, schedule as schedule_host_reboot
 from project_diagnostics import collect as collect_diagnostics, repair_timer, repair_project, GROUPS, database_inventory
 from project_upload_limits import execute as upload_limits
 from admin_services import ServiceError, control_service
+from institutional_portal import execute as institutional_portal
 from update_intake import stage_archive, publish_request, remove_own_request, control_gate, control_status, cancel_update
 
 DATA = Path('/var/lib/alsistemas')
@@ -678,6 +679,8 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
     action = task.get('action')
     if action in ('list_domain_redirects', 'save_domain_redirect', 'delete_domain_redirect'):
         return execute_redirect(task, available, enabled, runner)
+    if action == 'institutional_portal':
+        return institutional_portal(task, available, enabled, runner)
     if action == 'database_inventory':
         if set(task) != {'action'}: raise TaskError('Consulta MariaDB inválida.')
         return database_inventory(runner)

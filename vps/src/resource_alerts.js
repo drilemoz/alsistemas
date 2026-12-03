@@ -1,5 +1,5 @@
 // Somente leitura: classifica uma amostra, não autoriza reparos nem presume tendência.
-const serviceLabels = { nginx:'Nginx', 'php8.3-fpm':'PHP 8.3-FPM', mariadb:'MariaDB', 'alsistemas-vps':'AL Sistemas VPS' }
+const serviceLabels = { nginx:'Nginx', 'php8.3-fpm':'PHP 8.3-FPM', mariadb:'MariaDB', 'alsistemas-vps':'AL Sistemas' }
 const validPercent = n => Number.isFinite(n) && n >= 0 && n <= 100
 function usedPercent(total, available) {
   return Number.isFinite(total) && total > 0 && Number.isFinite(available) && available >= 0 && available <= total

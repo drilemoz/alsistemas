@@ -1149,7 +1149,7 @@ function hpDeployMessage(state) {
   return state?.message||'Aguardando o servidor.'
 }
 function hpDeployReportText(state, details, project, domain, candidate, filename, now=new Date()) {
-  const lines=['AL Sistemas VPS — relatório de implantação','Gerado: '+now.toISOString(),'Projeto: '+project,'Domínio: '+(domain||'não informado'),'Estado: '+(hpDeployLabels[state?.state]||'Não confirmado'),'Etapa: '+(state?.step||0)+'/6','Mensagem: '+hpDeployMessage(state)]
+  const lines=['AL Sistemas — relatório de implantação','Gerado: '+now.toISOString(),'Projeto: '+project,'Domínio: '+(domain||'não informado'),'Estado: '+(hpDeployLabels[state?.state]||'Não confirmado'),'Etapa: '+(state?.step||0)+'/6','Mensagem: '+hpDeployMessage(state)]
   if(state?.hint) lines.push('Orientação: '+state.hint)
   if(state?.id) lines.push('Implantação: '+state.id)
   if(state?.sha256) lines.push('SHA-256 original: '+state.sha256)
