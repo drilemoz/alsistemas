@@ -36,7 +36,7 @@ import { listProjects as listDevelopmentProjects, getProject as getDevelopmentPr
 import { createVault } from './vault/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.19'
+const VERSION = '3.0.21'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -408,7 +408,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           if(path==='/api/vault/provider/check' && req.method==='POST'){if(!limit(ip,'vault-provider-check',30))return fail(res,429,'Limite de verificações atingido.');return json(res,200,await vault.providerCheck(await body(req)))}
           if(path==='/api/vault/provider/disconnect' && req.method==='POST'){if(!limit(ip,'vault-provider-disconnect',10))return fail(res,429,'Limite de alterações atingido.');const result=await vault.providerDisconnect(await body(req));audit('api_vault_disconnected',{ip,name:result.provider,success:true});return json(res,200,result)}
           if(path==='/api/vault/import/preview' && req.method==='POST'){const input=await body(req,140*1024);if(Object.keys(input).join(',')!=='text')return fail(res,400,'Campos inválidos.');return json(res,200,await vault.importPreview(input.text))}
-          if(path==='/api/vault/import' && req.method==='POST'){if(!limit(ip,'vault-import',16))return fail(res,429,'Limite de importações atingido.');const result=await vault.importEnv(await body(req,140*1024));for(const item of result.results)audit('api_vault_imported',{ip,name:item.provider,success:item.saved});return json(res,200,result)}
+          if(path==='/api/vault/import' && req.method==='POST'){if(!limit(ip,'vault-import',32))return fail(res,429,'Limite de importações atingido.');const result=await vault.importEnv(await body(req,140*1024));for(const item of result.results)audit('api_vault_imported',{ip,name:item.provider,success:item.saved});return json(res,200,result)}
           if(path==='/api/vault/export' && req.method==='POST'){
             if(!limit(ip,'vault-export',5))return fail(res,429,'Limite de exportações atingido.');const input=await body(req);const admin=readJson('admin.json');
             if(Object.keys(input).sort().join(',')!=='confirm,password'||input.confirm!=='EXPORTAR'||!verifyPassword(input.password,admin?.passwordHash)){audit('api_vault_export_rejected',{ip,success:false});return fail(res,403,'Confirmação ou senha administrativa inválida.')}
