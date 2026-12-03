@@ -1,3 +1,4 @@
+import {advancedProviders,normalizeAdvanced} from './advanced-connections.js'
 import fs from 'node:fs'
 import { splitAtlasUri } from '../../public/atlas-import.js'
 import crypto from 'node:crypto'
@@ -103,7 +104,7 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
     const uri=current()
     const result=await probeProvider(provider,secret,fetcher)
     if(current()!==uri)throw error('A conexão MongoDB mudou durante o teste. Tente novamente.',409)
-    const value=provider==='spaceship'?JSON.stringify({apiKey:secret.apiKey,apiSecret:secret.apiSecret}):provider==='cloudinary'?JSON.stringify(cloudinaryCredentials(secret)):validateSecret(secret)
+    const value=provider==='spaceship'?JSON.stringify({apiKey:secret.apiKey,apiSecret:secret.apiSecret}):provider==='cloudinary'?JSON.stringify(cloudinaryCredentials(secret)):advancedProviders.includes(provider)?normalizeAdvanced(provider,secret):validateSecret(secret)
     await use(uri,async db=>{await db.collection('api_credentials').updateOne({_id:provider},{$set:{encrypted:seal(value,'provider:'+provider),updatedAt:new Date().toISOString(),lastCheck:result,checkHistory:[result]}},{upsert:true});if(provider==='spaceship')writeJson(SHIP_CENTRAL,{configured:true})})
     return {provider,saved:true,...result}
   }
@@ -177,6 +178,6 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
       return {page:Number(page),hasNext:Number(page)<100&&repos.length===50,repositories:repos.filter(r=>r&&validateRepo(r.full_name)).map(r=>({repo:r.full_name,private:r.private===true,archived:r.archived===true,defaultBranch:typeof r.default_branch==='string'?r.default_branch.slice(0,100):'',url:'https://github.com/'+r.full_name}))}
     },
     async list(){return use(current(),async db=>{const docs=await db.collection('api_credentials').find({_id:{$in:providers}},{projection:{_id:1,updatedAt:1}}).limit(providers.length).toArray();return docs.filter(d=>providers.includes(d._id)).map(d=>({provider:d._id,updatedAt:d.updatedAt}))})},
-    async save(input){if(!input||Object.keys(input).sort().join(',')!=='provider,secret'||!providers.includes(input.provider)||input.provider==='cloudinary'||typeof input.secret!=='string'||input.secret.length<1||input.secret.length>4096||/[\x00-\x1f]/.test(input.secret))throw error('Credencial inválida.',400);const {provider,secret}=input;return use(current(),async db=>{await db.collection('api_credentials').updateOne({_id:provider},{$set:{encrypted:seal(secret,'provider:'+provider),updatedAt:new Date().toISOString()}},{upsert:true});return {provider,saved:true}})}
+    async save(input){if(!input||Object.keys(input).sort().join(',')!=='provider,secret'||!providers.includes(input.provider)||(input.provider==='cloudinary'||advancedProviders.includes(input.provider))||typeof input.secret!=='string'||input.secret.length<1||input.secret.length>4096||/[\x00-\x1f]/.test(input.secret))throw error('Credencial inválida.',400);const {provider,secret}=input;return use(current(),async db=>{await db.collection('api_credentials').updateOne({_id:provider},{$set:{encrypted:seal(secret,'provider:'+provider),updatedAt:new Date().toISOString()}},{upsert:true});return {provider,saved:true}})}
   }
 }

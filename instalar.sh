@@ -589,6 +589,14 @@ server {
    proxy_set_header X-Forwarded-Proto https;
    proxy_read_timeout 120s;
  }
+ location = /api/personal-vault {
+   client_max_body_size 11m;
+   proxy_pass http://127.0.0.1:8181;
+   proxy_set_header Host \$host;
+   proxy_set_header X-Real-IP \$remote_addr;
+   proxy_set_header X-Forwarded-Proto https;
+   proxy_read_timeout 120s;
+ }
  location = /api/github/source-preview {
    client_max_body_size 32m;
    proxy_pass http://127.0.0.1:8181;

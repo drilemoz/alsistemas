@@ -25,6 +25,8 @@ server {
         updated = mod.new_config(self.owned)
         self.assertEqual(updated.count('client_max_body_size 32m;'), 4)
         self.assertEqual(updated.count('client_max_body_size 64k;'), 1)
+        self.assertEqual(updated.count('client_max_body_size 11m;'), 1)
+        self.assertIn('location = /api/personal-vault {', updated)
         for endpoint in mod.ENDPOINTS:
             self.assertIn(f'location = {endpoint} {{', updated)
         self.assertIn(mod.HOSTING_LOCATION,updated)

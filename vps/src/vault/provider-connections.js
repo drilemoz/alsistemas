@@ -1,9 +1,10 @@
+import {advancedProviders,normalizeAdvanced,probeAdvanced} from './advanced-connections.js'
 // Administrative, non-generative authentication probes. Fixed destinations only.
 const ownError=Symbol('connectionError')
 export const connectionError=(message,status=400)=>Object.assign(new Error(message),{status,[ownError]:true})
-export const providerVariables={github:'GITHUB_TOKEN',gemini:'GEMINI_API_KEY',openai:'OPENAI_API_KEY',groq:'GROQ_API_KEY',anthropic:'ANTHROPIC_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN',vercel:'VERCEL_TOKEN',openrouter:'OPENROUTER_API_KEY',deepseek:'DEEPSEEK_API_KEY',mistral:'MISTRAL_API_KEY',huggingface:'HF_TOKEN',supabase:'SUPABASE_ACCESS_TOKEN',telegram:'TELEGRAM_BOT_TOKEN',resend:'RESEND_API_KEY'}
+export const providerVariables={github:'GITHUB_TOKEN',gemini:'GEMINI_API_KEY',openai:'OPENAI_API_KEY',groq:'GROQ_API_KEY',anthropic:'ANTHROPIC_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN',vercel:'VERCEL_TOKEN',openrouter:'OPENROUTER_API_KEY',deepseek:'DEEPSEEK_API_KEY',mistral:'MISTRAL_API_KEY',huggingface:'HF_TOKEN',supabase:'SUPABASE_ACCESS_TOKEN',telegram:'TELEGRAM_BOT_TOKEN',resend:'RESEND_API_KEY',googledrive:'GOOGLE_DRIVE_CREDENTIALS_JSON',firebase:'FIREBASE_SERVICE_ACCOUNT_JSON',aws:'AWS_CREDENTIALS_JSON'}
 export const structuredProviders=['spaceship','cloudinary']
-const aliases={CLOUDINARY_URL:'cloudinaryUrl',CLOUDINARY_CLOUD_NAME:'cloudinaryName',CLOUDINARY_API_KEY:'cloudinaryKey',CLOUDINARY_API_SECRET:'cloudinarySecret',SUPABASE_MANAGEMENT_API_TOKEN:'supabase',SUPABASE_PAT:'supabase',TELEGRAM_TOKEN:'telegram',MONGODB_URI:'mongo',MONGO_URI:'mongo',MONGO_URL:'mongo',MONGODB_URL:'mongo',DATABASE_URL:'mongo',HUGGINGFACE_API_KEY:'huggingface',HUGGINGFACEHUB_API_TOKEN:'huggingface',HUGGINGFACE_TOKEN:'huggingface',GH_TOKEN:'github',GITHUB_PAT:'github',GITHUB_API_TOKEN:'github',GOOGLE_API_KEY:'gemini',GOOGLE_GEMINI_API_KEY:'gemini',GOOGLE_GENERATIVE_AI_API_KEY:'gemini',CF_API_TOKEN:'cloudflare',VERCEL_API_TOKEN:'vercel',VERCEL_ACCESS_TOKEN:'vercel',SPACESHIP_API_KEY:'spaceshipKey',SPACESHIP_API_SECRET:'spaceshipSecret',...Object.fromEntries(Object.entries(providerVariables).map(([p,k])=>[k,p]))}
+const aliases={AWS_ACCESS_KEY_ID:'awsId',AWS_SECRET_ACCESS_KEY:'awsSecret',AWS_SESSION_TOKEN:'awsSession',AWS_REGION:'awsRegion',AWS_DEFAULT_REGION:'awsRegion',GOOGLE_DRIVE_CLIENT_ID:'driveId',GOOGLE_DRIVE_CLIENT_SECRET:'driveSecret',GOOGLE_DRIVE_REFRESH_TOKEN:'driveRefresh',CLOUDINARY_URL:'cloudinaryUrl',CLOUDINARY_CLOUD_NAME:'cloudinaryName',CLOUDINARY_API_KEY:'cloudinaryKey',CLOUDINARY_API_SECRET:'cloudinarySecret',SUPABASE_MANAGEMENT_API_TOKEN:'supabase',SUPABASE_PAT:'supabase',TELEGRAM_TOKEN:'telegram',MONGODB_URI:'mongo',MONGO_URI:'mongo',MONGO_URL:'mongo',MONGODB_URL:'mongo',DATABASE_URL:'mongo',HUGGINGFACE_API_KEY:'huggingface',HUGGINGFACEHUB_API_TOKEN:'huggingface',HUGGINGFACE_TOKEN:'huggingface',GH_TOKEN:'github',GITHUB_PAT:'github',GITHUB_API_TOKEN:'github',GOOGLE_API_KEY:'gemini',GOOGLE_GEMINI_API_KEY:'gemini',GOOGLE_GENERATIVE_AI_API_KEY:'gemini',CF_API_TOKEN:'cloudflare',VERCEL_API_TOKEN:'vercel',VERCEL_ACCESS_TOKEN:'vercel',SPACESHIP_API_KEY:'spaceshipKey',SPACESHIP_API_SECRET:'spaceshipSecret',...Object.fromEntries(Object.entries(providerVariables).map(([p,k])=>[k,p]))}
 export function validateSecret(secret,max=4096){if(typeof secret!=='string'||!secret.length||secret.length>max||/[\x00-\x20\x7f]/.test(secret)||/^<[^>]+>$/.test(secret)||/^\$\{.*\}$/.test(secret))throw connectionError('Credencial inválida ou incompleta.');return secret}
 export function cloudinaryCredentials(input){
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).sort().join(',')!=='apiKey,apiSecret,cloudName')throw connectionError('Informe Cloud Name, API Key e API Secret do Cloudinary.')
@@ -28,7 +29,7 @@ export function parseEnv(text){
       const q=value[0],match=q==='"'?value.match(/^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/):value.match(/^'([^']*)'\s*(?:#.*)?$/);if(!match){invalid.add(provider);continue}value=match[1];if(q==='"')value=value.replace(/\\(["\\])/g,'$1')
     }else value=value.replace(/\s+#.*$/,'').trim()
     if(provider==='mongo'&&!/^mongodb(?:\+srv)?:\/\//.test(value)){ignored++;continue}
-    try{if(provider==='mongo'){if(value.length>4096||/[\x00-\x1f\x7f]/.test(value))throw Error()}else validateSecret(value,provider.startsWith('spaceship')?512:4096)}catch{invalid.add(provider);continue}
+    try{if(provider==='mongo'){if(value.length>4096||/[\x00-\x1f\x7f]/.test(value))throw Error()}else if(advancedProviders.includes(provider))value=normalizeAdvanced(provider,value);else validateSecret(value,provider.startsWith('spaceship')?512:4096)}catch{invalid.add(provider);continue}
     if(Object.hasOwn(entries,provider)&&entries[provider]!==value)invalid.add(provider);else entries[provider]=value
   }
   if(invalid.has('spaceshipKey')||invalid.has('spaceshipSecret')||Boolean(entries.spaceshipKey)!==Boolean(entries.spaceshipSecret))invalid.add('spaceship')
@@ -47,11 +48,21 @@ export function parseEnv(text){
     }catch{invalid.add('cloudinary')}
   }
   for(const p of cloudParts)delete entries[p]
+  for(const [provider,parts,build] of [
+    ['aws',['awsId','awsSecret','awsSession','awsRegion'],()=>({accessKeyId:entries.awsId,secretAccessKey:entries.awsSecret,sessionToken:entries.awsSession,region:entries.awsRegion})],
+    ['googledrive',['driveId','driveSecret','driveRefresh'],()=>({type:'authorized_user',client_id:entries.driveId,client_secret:entries.driveSecret,refresh_token:entries.driveRefresh})]
+  ]){
+    // A standalone AWS region is not a credential.
+    const present=parts.filter(p=>p!=='awsRegion').some(p=>Object.hasOwn(entries,p)||invalid.has(p));
+    if(present){try{if(parts.some(p=>invalid.has(p)))throw Error();const value=normalizeAdvanced(provider,JSON.stringify(build()));if(entries[provider]&&entries[provider]!==value)throw Error();entries[provider]=value}catch{invalid.add(provider)}}
+    for(const p of parts){delete entries[p];invalid.delete(p)}
+  }
   for(const p of invalid)delete entries[p]
   return {entries,ignored,invalid:[...new Set([...invalid].map(p=>p.startsWith('spaceship')?'spaceship':p.startsWith('cloudinary')?'cloudinary':p))]}
 }
 export function envLine(name,value){return `${name}="${value.replace(/\\/g,'\\\\').replace(/"/g,'\\"')}"`}
 export async function probeProvider(provider,secret,fetcher=fetch){
+  if(advancedProviders.includes(provider)){try{return await probeAdvanced(provider,secret,fetcher,connectionError)}catch(e){if(e[ownError])throw e;throw connectionError('Falha de comunicação ou resposta inválida do provedor.',502)}}
   const bearer=s=>({Authorization:`Bearer ${s}`});let url,headers
   if(provider==='spaceship'){
     if(!secret||typeof secret!=='object')throw connectionError('Informe API Key e API Secret da Spaceship.')

@@ -1,3 +1,15 @@
+## 3.0.24 — Integração inicial Drilemoz Vault (Meu Cofre)
+
+- Módulo nativo no painel, com importação dos backups criptografados v1/v2 do Meu Cofre 0.18.7, senha exclusiva, desbloqueio no navegador, pesquisa, categorias, edição, exclusão, exportação e bloqueio automático. Reutiliza os cinco módulos de criptografia e validação do projeto original; sem Next.js adicional.
+- Dados pessoais permanecem separados da Central de APIs. Arquivo cifrado persistido em `/var/lib/alsistemas/personal-vault.json` com controle de revisão. Sessão do painel, CSRF, limite de tamanho e HTTPS. Nginx gerenciado recebe limite específico; os demais endpoints permanecem inalterados.
+- Migração manual por backup, sem conexão automática ao MongoDB antigo e sem sobrescrever credenciais operacionais. Preferências, e-mails, projetos e marca são preservados no conteúdo cifrado; interfaces especializadas ainda não portadas. Não há redefinição de senha local; preserve backups com senhas independentes. Consulte `vps/docs/MEU-COFRE-3.0.24.md`.
+
+## 3.0.23 — Central de APIs: Google Drive, Firebase e AWS (3.0.22–3.0.23)
+
+- Base 3.0.21. Vinte serviços incluindo Atlas. Google Drive (refresh token OAuth pré-obtido ou conta de serviço), Firebase (conta de serviço, escopo de leitura) e AWS (STS GetCallerIdentity/SigV4 comercial) com cofre criptografado, análise, histórico, teste antes de salvar, importação e exportação global. Formulário com campo JSON mascarado, seleção de arquivo e colagem.
+- AWS EC2/EBS existente preservada com IAM da instância. Não substitui papéis nem integra automaticamente credenciais do cofre ao módulo EC2. Credenciais temporárias expiram; troca manual. Nenhuma dependência nova, alteração de portal, Nginx ou atualizador. Não implementa login OAuth interativo, operações de backup, Firestore, gateway ou funções AWS adicionais.
+- Consulte `vps/docs/APIS-3.0.23.md` para configuração, variáveis .env, escopos e limitações. Testes com serviços simulados; homologar credenciais reais na VPS.
+
 ## 3.0.21 — Central de APIs: armazenamento, infraestrutura e comunicação (3.0.20–3.0.21)
 
 - Base 3.0.19. Cloudinary, Supabase (Management API), Telegram Bot e Resend adicionados à Central de APIs, total de 17 serviços incluindo Atlas. Cloudflare permanece com o teste de token ativo existente. Nenhuma dependência nova nem expansão dos módulos operacionais.

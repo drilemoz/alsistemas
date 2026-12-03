@@ -48,7 +48,7 @@ def _existing_config(original):
 
 GITHUB_LOCATION = " location = /api/github/source-preview {"
 
-def new_config(original):
+def _github_config(original):
     config = _existing_config(original)
     if GITHUB_LOCATION in config:
         return config
@@ -57,6 +57,26 @@ def new_config(original):
         raise ValueError('Vhost do painel incompatível com upload GitHub')
     block = GITHUB_LOCATION + """
    client_max_body_size 32m;
+   proxy_pass http://127.0.0.1:8181;
+   proxy_set_header Host $host;
+   proxy_set_header X-Real-IP $remote_addr;
+   proxy_set_header X-Forwarded-Proto https;
+   proxy_read_timeout 120s;
+ }
+"""
+    return config.replace(anchor, block + anchor, 1)
+
+
+def new_config(original):
+    config = _github_config(original)
+    location = ' location = /api/personal-vault {'
+    if location in config:
+        return config
+    anchor = ' location / {\n   proxy_pass http://127.0.0.1:8181;'
+    if config.count(anchor) != 1:
+        raise ValueError('Vhost do painel incompatível com Meu Cofre')
+    block = location + """
+   client_max_body_size 11m;
    proxy_pass http://127.0.0.1:8181;
    proxy_set_header Host $host;
    proxy_set_header X-Real-IP $remote_addr;
