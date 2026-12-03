@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -32,6 +33,42 @@ def _contents_ok(folder):
     return version
 
 
+def install_core_dependencies(stage, source):
+    """Prepare only locked runtime dependencies, before replacing current."""
+    pkg = json.loads((stage / 'package.json').read_text())
+    if not pkg.get('dependencies'):
+        return
+    lock = source / 'package-lock.json'
+    if lock.is_symlink() or not lock.is_file():
+        raise RuntimeError('Lockfile de dependências do painel ausente')
+    shutil.copyfile(lock, stage / 'package-lock.json')
+    if not Path('/usr/bin/npm').is_file():
+        raise RuntimeError('npm indisponível: mantenha o Node.js e npm compatíveis instalados')
+    with tempfile.TemporaryDirectory(prefix='als-core-npm-') as scratch:
+        work = Path(scratch)
+        user, glob = work / 'userconfig', work / 'globalconfig'
+        user.touch(); glob.touch()
+        # Reuse the previous npm cache only if the directory is root-owned and safe.
+        legacy = Path('/opt/alsistemas-mongo-driver/.npm-cache')
+        cache = work / 'cache'
+        try:
+            if all(p.is_dir() and not p.is_symlink() and p.stat().st_uid == 0 and not p.stat().st_mode & 0o022 for p in (legacy.parent, legacy)):
+                cache = legacy
+        except OSError:
+            pass
+        env = {'PATH':'/usr/bin:/bin','HOME':scratch,'LANG':'C.UTF-8'}
+        cmd = ['/usr/bin/npm','ci','--omit=dev','--ignore-scripts','--no-bin-links','--no-audit','--no-fund','--prefer-offline','--fetch-retries=0','--fetch-timeout=25000','--registry=https://registry.npmjs.org','--userconfig='+str(user),'--globalconfig='+str(glob),'--cache='+str(cache)]
+        try:
+            result = subprocess.run(cmd, cwd=stage, env=env, capture_output=True, timeout=65)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError('Tempo limite ao preparar dependências do painel; versão anterior preservada') from exc
+        if result.returncode:
+            raise RuntimeError('npm ci falhou ao preparar o driver MongoDB; confira rede/DNS e cache npm. Versão anterior preservada.')
+        check = subprocess.run(['/usr/bin/node','-e',"const p=require('./package.json');const m=require('mongodb');if(!m.MongoClient||!m.ObjectId||require('mongodb/package.json').version!==p.dependencies.mongodb)process.exit(1)"],cwd=stage,env=env,capture_output=True,timeout=10)
+        if check.returncode:
+            raise RuntimeError('Driver MongoDB não carregou na versão preparada; núcleo anterior preservado')
+
+
 def stage_core(source, install_root, tutorial=None):
     source = Path(source)
     install_root = Path(install_root)
@@ -47,6 +84,7 @@ def stage_core(source, install_root, tutorial=None):
         if tutorial is not None and Path(tutorial).is_file():
             shutil.copyfile(tutorial, tmp / 'public' / 'tutorial-instalacao.html')
         _contents_ok(tmp)
+        install_core_dependencies(tmp, source)
         for current, dirs, files in os.walk(tmp, followlinks=False):
             for name in dirs:
                 dest = Path(current) / name

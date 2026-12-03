@@ -10,9 +10,17 @@ import { lookupCatalogRelease } from '../catalog/index.js'
 
 const CONFIG='api-vault-mongo.json', KEY='api-vault.key', DB='alsistemas'
 const providers=['gemini','github','openai','groq','anthropic','cloudflare','spaceship']
-const requireDriver=createRequire('/opt/alsistemas-mongo-driver/package.json')
+const requireDriver=createRequire(import.meta.url)
+const legacyDriver=createRequire('/opt/alsistemas-mongo-driver/package.json')
+const HISTORY='api-vault-mongo-history.json'
 const error=(message,status=422)=>Object.assign(new Error(message),{status})
-function driver(){try{return requireDriver('/opt/alsistemas-mongo-driver/node_modules/mongodb').MongoClient}catch{throw error('Driver MongoDB opcional indisponível. Consulte a instalação na documentação.',503)}}
+function mongoDriver(){try{return requireDriver('mongodb')}catch{try{return legacyDriver('mongodb')}catch{throw error('Driver MongoDB indisponível. Verifique a instalação do AL Sistemas.',503)}}}
+function driver(){return mongoDriver().MongoClient}
+function driverVersion(){try{return requireDriver('mongodb/package.json').version}catch{try{return legacyDriver('mongodb/package.json').version}catch{return null}}}
+function connectionInfo(uri){const authority=uri.match(/^mongodb(?:\+srv)?:\/\/([^/?#]+)/i)?.[1]||'';const at=authority.lastIndexOf('@'),cluster=authority.slice(at+1);if(!/^(?:[a-z0-9.-]+\.mongodb\.net|localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(cluster))return {};let username='';try{if(at>=0&&authority.slice(0,at).includes(':'))username=decodeURIComponent(authority.slice(0,at).split(':')[0]).replace(/[\x00-\x1f\x7f]/g,'').slice(0,256)}catch{}return {cluster,username}}
+function history(){try{const rows=readJson(HISTORY);return Array.isArray(rows)?rows.slice(0,20):[]}catch{return []}}
+function recordCheck(row){try{writeJson(HISTORY,[row,...history()].slice(0,20))}catch{/* diagnóstico não invalida conexão */}}
+function safeNumber(n){return typeof n==='number'&&Number.isFinite(n)&&n>=0?n:null}
 function master(create=false){
   try{const p=dataPath(KEY), st=fs.lstatSync(p);if(!st.isFile()||(st.mode&0o077)||st.uid!==process.getuid())throw error('Chave mestra sem proteção adequada.',503);const key=fs.readFileSync(p);if(key.length!==32)throw error('Chave mestra inválida.',503);return key}
   catch(e){if(e.code!=='ENOENT')throw e;if(!create||readJson(CONFIG))throw error('Chave mestra ausente. Restaure o backup.',503);fs.mkdirSync(dataPath('.'),{recursive:true,mode:0o700});try{fs.writeFileSync(dataPath(KEY),crypto.randomBytes(32),{flag:'wx',mode:0o600})}catch(e){if(e.code!=='EEXIST')throw e}return master()}
@@ -85,7 +93,7 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
     async mongoDatabases(){return use(current(),(_,client)=>mongoDatabases(client))},
     async mongoCollections(name){return use(current(),async(db,client)=>mongoCollections(await selected(client,db,name),name||DB))},
     async mongoInspect(params){if(params.getAll('database').length>1)throw error('Banco duplicado.',400);const name=params.get('database');const query=new URLSearchParams(params);query.delete('database');return use(current(),async(db,client)=>inspectMongo(await selected(client,db,name),query))},
-    async mongoMutate(input){return use(current(),async(db,client)=>mutateMongo(await selected(client,db,input.database),input,value=>new (requireDriver('/opt/alsistemas-mongo-driver/node_modules/mongodb').ObjectId)(value)))},
+    async mongoMutate(input){return use(current(),async(db,client)=>mutateMongo(await selected(client,db,input.database),input,value=>new (mongoDriver().ObjectId)(value)))},
     async githubCancel(repo,input){const base=repoPath(repo);if(!input||Object.keys(input).join(',')!=='runId'||!validId(input.runId))throw error('Execução inválida.',400);return githubRequest(await githubToken(),base+'/actions/runs/'+input.runId+'/cancel',{})},
     async githubActions(repo){
       const base=repoPath(repo),token=await githubToken()
@@ -104,7 +112,21 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
       return lookupCatalogRelease(project,(url,options)=>fetcher(url,{...options,headers:{...options.headers,Authorization:`Bearer ${token}`,'X-GitHub-Api-Version':'2022-11-28'}}))
     },
     status(){return {configured:!!readJson(CONFIG),driver:driverReady(),database:DB,providers}},
-    async configure(input){const uri=connectionUri(input);if(!driverReady())throw error('Driver MongoDB indisponível. Instale o driver Node.js na Central de APIs e toque em Verificar.',503);return use(uri,async db=>{await db.command({ping:1});await db.collection('api_credentials').findOne({}, {projection:{_id:1}});writeJson(CONFIG,seal(uri,'mongo-bootstrap',true));return {configured:true,connected:true}})},
+    overview(){const configured=!!readJson(CONFIG);let info={};if(configured){try{info=connectionInfo(current())}catch{}}return {configured,driver:driverReady(),driverVersion:driverVersion(),database:DB,...info,history:history()}},
+    async check(){
+      if(busy)throw error('Outra operação do cofre está em andamento.',409)
+      if(!readJson(CONFIG))throw error('Configure o MongoDB primeiro.',409)
+      let result={time:new Date().toISOString(),connected:false,latencyMs:null,permission:'unknown',stats:null,message:''}
+      try{if(!driverReady())throw error('Driver MongoDB indisponível. Verifique a instalação do AL Sistemas.',503);await use(current(),async db=>{
+        const start=performance.now();await db.command({ping:1,maxTimeMS:3000});result.latencyMs=Math.round(performance.now()-start);result.connected=true;
+        try{await db.collection('api_credentials').findOne({}, {projection:{_id:1},maxTimeMS:3000});result.permission='read-ok'}catch{result.permission='read-failed';result.message='Conectado, mas não foi possível ler o cofre. Confira as permissões.'}
+        try{const r=await db.command({dbStats:1,scale:1,maxTimeMS:3000});result.stats={collections:safeNumber(r.collections),documents:safeNumber(r.objects),storageBytes:safeNumber(r.storageSize),dataBytes:safeNumber(r.dataSize),indexBytes:safeNumber(r.indexSize)}}catch{if(!result.message)result.message='Conectado; estatísticas do banco indisponíveis.'}
+        if(!result.message)result.message='Conexão verificada com sucesso.'
+      })}catch(e){result.message=e.status?e.message:'Falha ao verificar a conexão.'}
+      recordCheck(result);return {...result,history:history()}
+    },
+    disconnect(input){if(busy)throw error('Outra operação do cofre está em andamento.',409);if(!input||Object.keys(input).join(',')!=='confirm'||input.confirm!=='DESCONECTAR')throw error('Confirmação inválida.',400);if(readJson(CONFIG))fs.unlinkSync(dataPath(CONFIG));try{writeJson(HISTORY,[])}catch{}return {configured:false}},
+    async configure(input){const uri=connectionUri(input);if(!driverReady())throw error('Driver MongoDB indisponível. Verifique a instalação do AL Sistemas.',503);return use(uri,async db=>{await db.command({ping:1});await db.collection('api_credentials').findOne({}, {projection:{_id:1}});writeJson(CONFIG,seal(uri,'mongo-bootstrap',true));try{writeJson(HISTORY,[])}catch{}return {configured:true,connected:true}})},
     async githubRepos(page='1') {
       if(typeof page!=='string'||!/^([1-9]|[1-9][0-9]|100)$/.test(page))throw error('Página inválida.',400)
       const token=await githubToken()

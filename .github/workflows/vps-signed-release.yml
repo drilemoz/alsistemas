@@ -40,7 +40,7 @@ jobs:
           assert json.loads(Path('app_identity.json').read_text())['version']==v
           print('Versão:',v)
           PYCODE
-          (cd vps && npm run check && npm test)
+          (cd vps && npm ci --ignore-scripts --no-audit --no-fund && node -e "if (!require('mongodb').MongoClient) process.exit(1)" && npm run check && npm test)
           python3 -m unittest discover -s vps/tests -p 'test_*.py' -q
           for script in instalar.sh inicio-termux.sh bootstrap-vps.sh atualizar-vps.sh; do bash -n "$script" || exit 1; done
           cmp tutorial-instalacao.html vps/public/tutorial-instalacao.html

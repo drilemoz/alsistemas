@@ -4,8 +4,8 @@ import fs from 'node:fs'
 const html=fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8')
 const app=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8')
 const css=fs.readFileSync(new URL('../public/style.css',import.meta.url),'utf8')
-test('import and driver share one two-column row, modal is separate from connection form',()=>{
- assert.match(html,/<div class="vault-driver-actions">[^]*?id="vault-import-open"[^]*?id="vault-driver-install"[^]*?<\/div>/)
+test('import remains available without manual driver installer, modal is separate from connection form',()=>{
+ assert.match(html,/<div class="vault-driver-actions">[^]*?id="vault-import-open"[^]*?id="vault-driver-state"[^]*?<\/div>/);assert.doesNotMatch(html,/id="vault-driver-install"/)
  assert.match(css,/\.vault-driver-actions\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/)
  const form=html.slice(html.indexOf('<form id="vault-config"'),html.indexOf('</form>',html.indexOf('<form id="vault-config"')))
  assert.ok(!form.includes('vault-import-text'))

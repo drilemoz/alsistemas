@@ -124,7 +124,7 @@ elif [[ ! -d /var/www/projetos || -L /var/www/projetos ]]; then
 fi
 [[ ! -L /opt/alsistemas-vps && ! -L /opt/alsistemas-vps/current ]] || fail 'Diretório de instalação é um link simbólico; recusado.'
 install -d -m 0755 /opt/alsistemas-vps /usr/local/libexec
-# Driver opcional persistente; não baixa pacotes durante atualização do painel.
+# Diretório legado preservado para compatibilidade e reversão. O driver atual é instalado no estágio do núcleo.
 if [[ ! -e /opt/alsistemas-mongo-driver && ! -L /opt/alsistemas-mongo-driver ]]; then
   install -d -o root -g root -m 0755 /opt/alsistemas-mongo-driver
 fi

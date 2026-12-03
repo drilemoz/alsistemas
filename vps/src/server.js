@@ -36,7 +36,7 @@ import { listProjects as listDevelopmentProjects, getProject as getDevelopmentPr
 import { createVault } from './vault/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.14'
+const VERSION = '3.0.15'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -375,6 +375,9 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if (!limit(ip,'api-vault',100)) return fail(res,429,'Limite de consultas do cofre atingido.')
         try {
           if(path==='/api/vault/status' && req.method==='GET') return json(res,200,vault.status())
+          if(path==='/api/vault/overview' && req.method==='GET') return json(res,200,vault.overview())
+          if(path==='/api/vault/check' && req.method==='POST'){if(Object.keys(await body(req)).length)return fail(res,400,'Operação inválida');return json(res,200,await vault.check())}
+          if(path==='/api/vault/disconnect' && req.method==='POST'){const result=vault.disconnect(await body(req));audit('api_vault_disconnected',{ip,success:true});return json(res,200,result)}
           if(path==='/api/vault/driver' && req.method==='GET') return json(res,200,await taskRunner({action:'mongo_driver_status'}))
           if(path==='/api/vault/driver' && req.method==='POST'){if(Object.keys(await body(req)).length)return fail(res,400,'Operação inválida');if(vault.status().driver)return fail(res,409,'Driver já instalado');return json(res,202,await taskRunner({action:'mongo_driver_install'}))}
           if(path==='/api/vault/github/repos' && req.method==='GET'){const page=new URL(req.url,origin).searchParams.get('page')||'1';return json(res,200,await vault.githubRepos(page))}

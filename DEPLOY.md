@@ -1,3 +1,10 @@
+## 3.0.15 — Gestão da conexão Atlas e dependência integrada
+
+- Após configuração, a Central de APIs abre a análise MongoDB, com estado, cluster, usuário, banco, versão do driver, latência do ping, leitura do cofre, estatísticas agregadas do banco e histórico local das últimas 20 verificações. Campos indisponíveis ficam sem valor; não há sondagem contínua.
+- A engrenagem abre a edição sem revelar a senha armazenada. Importar continua disponível. Testar e salvar conserva a conexão anterior se falhar. Desconectar exige confirmação, remove apenas a URI de bootstrap e desabilita temporariamente as integrações; chave mestra e documentos do Atlas são preservados. Reconectar ao mesmo banco permite reutilizar as credenciais. Histórico é reiniciado após mudança de configuração.
+- Driver oficial MongoDB 6.21.0 fixado no `vps/package.json` e `package-lock.json`, derivado do lockfile existente do backend. `npm ci` com scripts desabilitados prepara a dependência no estágio, antes de trocar `current`; falha de rede ou carregamento impede ativação. O workflow único verifica o driver. Diretório legado não é removido, para compatibilidade e recuperação. Nenhum servidor MongoDB é instalado.
+- O portal, os sites, Nginx, GitHub, o cofre e o mecanismo de recuperação do atualizador são preservados. Teste Atlas real e instalação npm na VPS ainda exigem validação; o ambiente de desenvolvimento não resolve o registry npm.
+
 ## 3.0.14 — Importação Atlas e correção do driver npm
 
 - Importar e Instalar driver lado a lado; importação em pop-up com colagem ou seleção de `.env`, preenchimento explícito e limpeza do texto após fechamento. Nenhum envio ao servidor até Testar e salvar.

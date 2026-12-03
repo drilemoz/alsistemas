@@ -1,5 +1,6 @@
 import io, sys, tempfile, unittest, zipfile, stat
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'/'vault'))
 from github_zip import read_source
 
@@ -25,6 +26,7 @@ class SourceZipTests(unittest.TestCase):
         vps=Path(__file__).resolve().parents[1]
         spec=spec_from_file_location('core_switch_312',vps/'admin'/'core_switch.py')
         mod=module_from_spec(spec);spec.loader.exec_module(mod)
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, patch.object(mod,'install_core_dependencies') as dependency_step:
             staged=mod.stage_core(vps,Path(d))
+            dependency_step.assert_called_once()
             self.assertTrue((staged/'src'/'vault'/'github_zip.py').is_file())
