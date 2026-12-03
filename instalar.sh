@@ -124,6 +124,10 @@ elif [[ ! -d /var/www/projetos || -L /var/www/projetos ]]; then
 fi
 [[ ! -L /opt/alsistemas-vps && ! -L /opt/alsistemas-vps/current ]] || fail 'Diretório de instalação é um link simbólico; recusado.'
 install -d -m 0755 /opt/alsistemas-vps /usr/local/libexec
+# Driver opcional persistente; não baixa pacotes durante atualização do painel.
+if [[ ! -e /opt/alsistemas-mongo-driver && ! -L /opt/alsistemas-mongo-driver ]]; then
+  install -d -o root -g root -m 0755 /opt/alsistemas-mongo-driver
+fi
 # Um diretório incompleto nunca deve ser usado como a nova versão.
 # Copie e valide todos os arquivos ANTES de substituir `current`.
 STAGED_CORE="$(python3 "$BASE/vps/admin/core_switch.py" stage "$BASE/vps" /opt/alsistemas-vps "$BASE/tutorial-instalacao.html")" || fail 'Falha ao preparar núcleo em pasta separada.'

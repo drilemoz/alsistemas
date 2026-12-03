@@ -34,7 +34,7 @@ import { listProjects as listDevelopmentProjects, getProject as getDevelopmentPr
 import { createVault } from './vault/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.5'
+const VERSION = '3.0.6'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -342,6 +342,9 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if (!limit(ip,'api-vault',20)) return fail(res,429,'Limite de consultas do cofre atingido.')
         try {
           if(path==='/api/vault/status' && req.method==='GET') return json(res,200,vault.status())
+          if(path==='/api/vault/driver' && req.method==='GET') return json(res,200,await taskRunner({action:'mongo_driver_status'}))
+          if(path==='/api/vault/driver' && req.method==='POST'){if(Object.keys(await body(req)).length)return fail(res,400,'Operação inválida');if(vault.status().driver)return fail(res,409,'Driver já instalado');return json(res,202,await taskRunner({action:'mongo_driver_install'}))}
+          if(path==='/api/vault/github/repos' && req.method==='GET'){const page=new URL(req.url,origin).searchParams.get('page')||'1';return json(res,200,await vault.githubRepos(page))}
           if(path==='/api/vault/configure' && req.method==='POST'){const result=await vault.configure(await body(req));audit('api_vault_configured',{ip,success:true});return json(res,200,result)}
           if(path==='/api/vault/credentials' && req.method==='GET')return json(res,200,await vault.list())
           if(path==='/api/vault/credentials' && req.method==='POST'){const result=await vault.save(await body(req));audit('api_vault_saved',{ip,name:result.provider,success:true});return json(res,200,result)}
@@ -630,8 +633,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           return fail(res, 400, 'Versão de atualização inválida.')
         const repo=updateInfo(VERSION).repo
         if (!repo) return fail(res, 409, 'Configure o repositório autorizado no GitHub')
-        if (['queued', 'checking', 'downloading', 'validating', 'backup', 'installing', 'verifying', 'rolling_back'].includes(updateInfo(VERSION).status?.stage))
-          return fail(res, 409, 'Atualização já está em andamento')
+        // O arquivo de progresso não é fonte de exclusão: o helper root confirma Systemd e locks.
         try {
           if (input.version) {
             const release=await releaseCache.read(VERSION,repo)
@@ -652,9 +654,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if (!limit(ip, 'update-upload', 5)) return fail(res, 429, 'Muitas tentativas de envio')
         // Upload requer sessão autenticada + mesma origem + CSRF,
         // sem credenciais repetidas em cabeçalhos HTTP.
-        const active = updateInfo(VERSION).status?.stage
-        if (['queued', 'checking', 'downloading', 'validating', 'backup', 'installing', 'verifying', 'rolling_back'].includes(active))
-          return fail(res, 409, 'Atualização já está em andamento')
+        // A decisão de exclusão pertence ao helper root, não ao progresso antigo.
         let saved
         try {
           saved = await uploadZip(req)

@@ -207,7 +207,7 @@ def checkpoint(request, token, *, commit=False):
             raise UpdateCancelled('Atualização cancelada antes da instalação.')
         if commit:
             write_control(request, token, 'committed')
-        elif state.get('id') != token:
+        elif state.get('id') != token or state.get('phase') == 'queued':
             write_control(request, token, 'preparing')
 
 
@@ -276,25 +276,63 @@ def cancel_update(request, data_dir, backup, token, runner=None, lock_factory=de
             info = control_status(request, data_dir, runner)
             if not info['idle'] or not info['canCancel'] or info['operationId'] != token:
                 raise RuntimeError('O estado mudou; cancelamento recusado.')
-            req = private_state(request)
-            if req and req.get('id') != token:
-                raise RuntimeError('Solicitação mudou; cancelamento recusado.')
-            if req and not remove_own_request(request, token):
-                raise RuntimeError('Não foi possível liberar a solicitação.')
-            # Preserve staged archive and backups for forensic/recovery purposes.
-            write_control(request, token, 'closed')
-            account = pwd.getpwnam('alsistemas')
-            fd, raw = tempfile.mkstemp(prefix='.update-status-', dir=data_dir)
-            try:
-                with os.fdopen(fd, 'w') as out:
-                    state = {'id':token, 'mode':(req or {}).get('mode','github'), 'stage':'cancelled',
-                             'message':'Solicitação pendente encerrada; nenhum processo de atualização estava ativo.',
-                             'time':datetime.now(timezone.utc).isoformat()}
-                    json.dump(state, out); out.flush(); os.fsync(out.fileno())
-                    os.fchown(out.fileno(), account.pw_uid, account.pw_gid)
-                os.replace(raw, Path(data_dir) / 'update-status.json')
-                from update_history import record_safely
-                record_safely(Path(data_dir), 'al-sistemas-vps', state)
-            finally:
-                Path(raw).unlink(missing_ok=True)
+            close_idle_request(request, data_dir, token)
         return {'ok':True, 'pending':False, 'message':'Solicitação pendente encerrada. Confira a saúde do painel antes de tentar novamente.'}
+
+
+def close_idle_request(request, data_dir, token, message='Solicitação pendente encerrada; nenhum processo de atualização estava ativo.'):
+    """Only called with control gate and deployment lock held."""
+    import pwd
+    from datetime import datetime, timezone
+    req = private_state(request)
+    if req and req.get('id') != token:
+        raise RuntimeError('Solicitação mudou; cancelamento recusado.')
+    if req and not remove_own_request(request, token):
+        raise RuntimeError('Não foi possível liberar a solicitação.')
+    # Preserve staged archive and backups for forensic/recovery purposes.
+    write_control(request, token, 'closed')
+    account = pwd.getpwnam('alsistemas')
+    fd, raw = tempfile.mkstemp(prefix='.update-status-', dir=data_dir)
+    try:
+        with os.fdopen(fd, 'w') as out:
+            state = {'id':token, 'mode':(req or {}).get('mode','github'), 'stage':'cancelled',
+                     'message':message,
+                     'time':datetime.now(timezone.utc).isoformat()}
+            json.dump(state, out); out.flush(); os.fsync(out.fileno())
+            os.fchown(out.fileno(), account.pw_uid, account.pw_gid)
+        os.replace(raw, Path(data_dir) / 'update-status.json')
+        from update_history import record_safely
+        record_safely(Path(data_dir), 'al-sistemas-vps', state)
+    finally:
+        Path(raw).unlink(missing_ok=True)
+
+
+def prepare_submission(request, data_dir, runner=None, lock_factory=deployment_lock, now=None):
+    """With control gate held: recover only old pre-install requests with no job or lock.
+
+    Never clear a committed operation, unknown state or recent queued request.
+    Existing staged ZIPs and backups are preserved. No operation is retried automatically.
+    """
+    import time
+    info = control_status(request, data_dir, runner)
+    if not info['orphan']:
+        if not info['idle']:
+            raise UpdateBusy('Uma atualização já está em andamento.')
+        return False
+    req = private_state(request)
+    token = info['operationId']
+    # Require a root-owned request and a pre-commit phase; legacy requests without
+    # a matching marker are accepted only if their reported stage is pre-install.
+    eligible = (req and token and info['idle'] and info['canCancel'] and
+                info['phase'] in (None, 'queued', 'preparing', 'cancel_requested') and
+                info['stage'] in (None, 'queued', 'checking', 'downloading', 'validating', 'stalled') and
+                (info['phase'] is not None or info['stage'] is not None) and
+                (now if now is not None else time.time()) - Path(request).stat().st_mtime >= 30)
+    if not eligible:
+        raise UpdateBusy('Solicitação pendente ou recuperação não confirmada. Verifique a operação antes de repetir.')
+    with lock_factory():
+        check = control_status(request, data_dir, runner)
+        if not check['idle'] or not check['canCancel'] or check['operationId'] != token or check['phase'] != info['phase'] or check['stage'] != info['stage']:
+            raise UpdateBusy('O estado mudou; nenhuma solicitação foi encerrada.')
+        close_idle_request(request, data_dir, token, 'Pendência anterior sem processo ativo encerrada com segurança antes da nova solicitação.')
+    return True

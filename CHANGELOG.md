@@ -1,3 +1,11 @@
+## 3.0.6 — Atualizador, cofre e GitHub autenticado
+
+- Atualização GitHub/ZIP: a exclusão é decidida pelo executor root, não pelo status do navegador. Pendência pré-instalação de pelo menos 30 segundos pode ser encerrada mediante Systemd ocioso, estado administrativo e lock de implantação; operações críticas continuam protegidas. O ZIP antigo e os backups são preservados.
+- Driver MongoDB opcional: instalação assistida e explícita em unidade Systemd temporária com pacote fixo, scripts npm desabilitados e restrições de filesystem; não instala servidor MongoDB nem modifica o MariaDB. Instalações manuais existentes não são sobrescritas.
+- GitHub: consulta autenticada paginada de repositórios autorizados pelo token criptografado no cofre, com cadastro assistido no catálogo. Sem envio, alteração remota, compilação ou secrets nesta versão.
+- Atualizador verifica HTTPS do portal institucional nativo já publicado antes e após instalar, sem refazer migração. Verifica novamente no rollback.
+- Consulte [ATUALIZACAO-COFRE-3.0.6.md](vps/docs/ATUALIZACAO-COFRE-3.0.6.md) para detalhes e homologação.
+
 ## 3.0.5 — Correção da confirmação de migração institucional
 
 - A migração repete a sondagem HTTPS local até seis vezes após reload do Nginx, com limites de tempo. TLS continua obrigatório.

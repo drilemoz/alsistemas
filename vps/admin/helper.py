@@ -42,7 +42,7 @@ from project_diagnostics import collect as collect_diagnostics, repair_timer, re
 from project_upload_limits import execute as upload_limits
 from admin_services import ServiceError, control_service
 from institutional_portal import execute as institutional_portal
-from update_intake import stage_archive, publish_request, remove_own_request, control_gate, control_status, cancel_update
+from update_intake import stage_archive, publish_request, remove_own_request, control_gate, control_status, cancel_update, prepare_submission, write_control
 
 DATA = Path('/var/lib/alsistemas')
 PROJECTS = Path('/var/www/projetos')
@@ -672,6 +672,68 @@ def enable_project_tls(task, lock, runner=subprocess.run):
     return {'ok':True,'httpsConfigured':True}
 
 
+MONGO_DRIVER_DIR = Path('/opt/alsistemas-mongo-driver')
+MONGO_DRIVER_UNIT = 'alsistemas-mongo-driver-install.service'
+
+
+def mongo_driver_task(task, runner=subprocess.run):
+    """Fixed opt-in dependency installation, isolated from the panel service.
+
+    No user-supplied package, command, npm options, path or registry.
+    """
+    if set(task) != {'action'}:
+        raise TaskError('Operação do driver inválida.')
+    if task['action'] not in ('mongo_driver_status','mongo_driver_install'):
+        raise TaskError('Operação do driver inválida.')
+    proc = runner(['/usr/bin/systemctl','show',MONGO_DRIVER_UNIT,'--property=LoadState,ActiveState,SubState,Result,ExecMainStatus'],capture_output=True,text=True,timeout=8)
+    fields = dict(line.split('=',1) for line in proc.stdout.splitlines() if '=' in line)
+    if fields.get('LoadState') not in ('loaded','not-found') or (proc.returncode and fields.get('LoadState') != 'not-found'):
+        raise TaskError('Não foi possível consultar a instalação do driver.')
+    active = fields.get('ActiveState','unknown')
+    sub = fields.get('SubState','unknown')
+    result = fields.get('Result','')
+    busy = active in ('activating','deactivating','reloading') or (active == 'active' and sub != 'exited')
+    if task['action'] == 'mongo_driver_status':
+        return {'ok':True,'busy':busy,'activeState':active,'subState':sub,'result':result,'exitCode':fields.get('ExecMainStatus','')}
+    if busy:
+        raise TaskError('Instalação do driver já está em andamento.')
+    if not Path('/usr/bin/npm').is_file():
+        raise TaskError('npm não disponível em /usr/bin/npm. Instale o npm compatível com o Node.js do servidor.')
+    root = MONGO_DRIVER_DIR
+    st = root.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022 or root.resolve() != root:
+        raise TaskError('Diretório do driver inseguro; instalação recusada.')
+    # Existing unmanaged installations are never overwritten (including partial trees).
+    # Managed attempts use a root-owned marker created by the installer job itself.
+    # This job can be retried only if the directory is empty or belongs to this mechanism.
+    for item in root.iterdir():
+        if item.is_symlink() or item.stat().st_uid != 0 or item.stat().st_mode & 0o022:
+            raise TaskError('Diretório do driver contém arquivos inseguros.')
+    marker = root / '.alsistemas-driver-managed'
+    if any(root.iterdir()) and not marker.is_file():
+        raise TaskError('Instalação anterior do driver encontrada. Preserve-a e revise pelo SSH.')
+    if fields.get('LoadState') == 'loaded':
+        stopped = runner(['/usr/bin/systemctl','stop',MONGO_DRIVER_UNIT],capture_output=True,timeout=10)
+        if stopped.returncode: raise TaskError('Não foi possível encerrar a tarefa anterior.')
+        runner(['/usr/bin/systemctl','reset-failed',MONGO_DRIVER_UNIT],capture_output=True,timeout=5)
+    # The root npm process runs in a separate, restricted unit; lifecycle scripts
+    # are disabled. No secrets, data directories or hosted sites are writable.
+    # Use a fixed shell string only, never interpolate request input.
+    cmd = ['/usr/bin/systemd-run','--no-block','--unit='+MONGO_DRIVER_UNIT,
+           '--property=Type=oneshot','--property=RemainAfterExit=yes','--property=TimeoutStartSec=180',
+           '--property=ProtectSystem=strict','--property=ProtectHome=yes','--property=PrivateTmp=yes',
+           '--property=PrivateDevices=yes','--property=NoNewPrivileges=yes','--property=CapabilityBoundingSet=','--property=RestrictNamespaces=yes','--property=UMask=0022',
+           '--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK',
+           '--property=ReadWritePaths=/opt/alsistemas-mongo-driver',
+           '--property=InaccessiblePaths=-/var/lib/alsistemas -/var/backups -/var/www -/etc/letsencrypt -/etc/alsistemas-vps',
+           '--property=WorkingDirectory=/opt/alsistemas-mongo-driver',
+           '--setenv=HOME=/opt/alsistemas-mongo-driver','--setenv=PATH=/usr/bin:/bin',
+           '/bin/sh','-ec','umask 022; touch .alsistemas-driver-managed; exec /usr/bin/npm install --prefix /opt/alsistemas-mongo-driver --omit=dev --ignore-scripts --save-exact --no-audit --no-fund --registry=https://registry.npmjs.org --userconfig=/dev/null --globalconfig=/dev/null --cache=/opt/alsistemas-mongo-driver/.npm-cache mongodb@6']
+    started = runner(cmd,capture_output=True,timeout=15)
+    if started.returncode: raise TaskError('Não foi possível iniciar a instalação do driver. Consulte journalctl -u '+MONGO_DRIVER_UNIT)
+    return {'ok':True,'started':True,'message':'Instalação solicitada. Verifique o resultado no cofre.'}
+
+
 def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_ENABLED,
                  runner=subprocess.run):
     if not isinstance(task, dict):
@@ -679,6 +741,8 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
     action = task.get('action')
     if action in ('list_domain_redirects', 'save_domain_redirect', 'delete_domain_redirect'):
         return execute_redirect(task, available, enabled, runner)
+    if action in ('mongo_driver_status','mongo_driver_install'):
+        return mongo_driver_task(task, runner)
     if action == 'institutional_portal':
         return institutional_portal(task, available, enabled, runner, root=root, nginx_config=nginx_config)
     if action == 'database_inventory':
@@ -1015,8 +1079,8 @@ def start_system_update(task, request_file):
         raise TaskError('Parâmetros inesperados na atualização.')
     backup_dir = Path('/var/backups/alsistemas')
     # Nunca iniciar outra instalação se a primeira estiver ativa ou agendada.
-    info = control_status(request_file, DATA)
-    if not info['idle'] or info['orphan'] or request_file.exists() or request_file.is_symlink():
+    recovered = prepare_submission(request_file, DATA)
+    if request_file.exists() or request_file.is_symlink():
         raise TaskError('Uma atualização já está em andamento.')
     token = secrets.token_hex(12)
     request = {'id': token, 'mode': 'github'}
@@ -1052,6 +1116,7 @@ def start_system_update(task, request_file):
         request_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         publish_request(request_file, request)
         published = True
+        write_control(request_file, token, 'queued')
         temp_status = DATA / f'.update-status-{token}.tmp'
         data = {'id': token, 'mode': request['mode'], 'stage': 'queued',
                 'message': 'Atualização autorizada; aguardando o serviço iniciar',
@@ -1062,7 +1127,7 @@ def start_system_update(task, request_file):
         os.replace(temp_status, status_file)
         proc = subprocess.run(['/usr/bin/systemctl', 'start', '--no-block',
                                'alsistemas-updater.service'], capture_output=True, timeout=12)
-        if proc.returncode != 0: raise TaskError('Não foi possível iniciar o serviço de atualização.')
+        if proc.returncode != 0: raise TaskError('Não foi possível iniciar o serviço de atualização. Consulte journalctl -u alsistemas-updater.service.')
     except Exception:
         if published and remove_own_request(request_file, token):
             if staged: staged.unlink(missing_ok=True)
@@ -1072,7 +1137,7 @@ def start_system_update(task, request_file):
             staged.unlink(missing_ok=True)
         raise
     return {'ok': True, 'started': True, 'operationId': token,
-            'message': 'Atualização iniciada. Acompanhe as etapas no painel.'}
+            'recoveredOrphan': recovered, 'message': 'Pendência anterior encerrada; nova atualização iniciada.' if recovered else 'Atualização iniciada. Acompanhe as etapas no painel.'}
 
 
 @contextmanager

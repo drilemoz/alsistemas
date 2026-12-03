@@ -19,9 +19,10 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from update_intake import safe_release_url, remove_own_request, deployment_lock, checkpoint, control_gate, write_control, UpdateCancelled
+from update_intake import safe_release_url, remove_own_request, deployment_lock, checkpoint, control_gate, write_control, UpdateCancelled, read_small_json
 from update_history import record_safely
 import panel_guard
+from institutional_portal import NAME as PORTAL_VHOST, config as portal_config, verify_https as verify_portal_https
 import secrets
 
 DATA = Path('/var/lib/alsistemas')
@@ -286,6 +287,7 @@ def apply(request=None):
     failed_stage = 'validating'
     recovery = None
     backup_state = None
+    portal_before = False
     def progress(stage, message, **extra):
         nonlocal failed_stage
         if request and request.get('id') and stage in ('checking','downloading','validating','up_to_date'):
@@ -308,8 +310,11 @@ def apply(request=None):
                 if hashlib.sha256(archive.read_bytes()).hexdigest() != request['sha256']:
                     raise RuntimeError('SHA-256 do upload divergiu durante a transferência')
             else:
-                cfg = json.loads((DATA / 'updates-config.json').read_text(encoding='utf-8'))
-                repo = cfg.get('repo')
+                try:
+                    cfg = read_small_json(DATA / 'updates-config.json')
+                except FileNotFoundError:
+                    cfg = {}
+                repo = cfg.get('repo', 'drilemoz/alsistemas')
                 if not isinstance(repo, str) or not REPO_RE.fullmatch(repo) or '..' in repo or repo.endswith('.git'):
                     raise RuntimeError('Repositório não autorizado')
                 if (request or {}).get('repo', repo) != repo:
@@ -374,6 +379,12 @@ def apply(request=None):
                 raise RuntimeError('Painel não respondeu à verificação inicial')
             # Antes de backup e troca do núcleo, validar criação real de cgroup.
             panel_guard.preflight()
+            # Only verify a portal already published and healthy before this update.
+            # Do not migrate, repair, or change its vhost automatically.
+            portal_link = Path('/etc/nginx/sites-enabled') / PORTAL_VHOST
+            if portal_link.is_symlink() and portal_link.resolve() == Path('/etc/nginx/sites-available') / PORTAL_VHOST and portal_link.read_text() == portal_config(True):
+                verify_portal_https(subprocess.run, attempts=2)
+                portal_before = True
             if request and request.get('id'): checkpoint(REQUEST, request['id'], commit=True)
             progress('backup', 'Criando cópia de segurança antes da instalação', target=installed, archive=archive_name, candidateVersion=installed, installedBefore=current)
             ensure_capacity(expanded_bytes)
@@ -400,6 +411,8 @@ def apply(request=None):
                 progress('verifying', 'Aguardando nova versão responder à verificação de saúde', target=installed, archive=archive_name, backupSnapshot=snapshot.name, candidateVersion=installed, installedBefore=current)
                 if read_current() != installed or not wait_healthy(installed):
                     raise RuntimeError('A nova versão não passou na verificação de saúde: ' + json.dumps(health_diagnostics(installed), ensure_ascii=False))
+                if portal_before:
+                    verify_portal_https(subprocess.run)
             except Exception as err:
                 recovery = 'attempted'
                 try:
@@ -431,6 +444,9 @@ def apply(request=None):
                     if not wait_healthy(current, timeout=30):
                         rollback_errors.append('versão anterior não respondeu à verificação de saúde')
                         panel_guard.stop_failed()
+                    elif portal_before:
+                        try: verify_portal_https(subprocess.run)
+                        except Exception as portal_error: rollback_errors.append('portal: ' + str(portal_error))
                 except Exception as restore_error:
                     rollback_errors.append('serviço: ' + str(restore_error))
                     try:
@@ -444,7 +460,7 @@ def apply(request=None):
                 raise RuntimeError('Instalação revertida e versão anterior verificada: ' + str(err)) from err
             progress('completed', 'Versão instalada e verificada. Atualize a página para carregar a nova interface.',
                    installed=installed, target=installed, archive=archive_name, backupSnapshot=snapshot.name,
-                   candidateVersion=installed, percent=100)
+                   candidateVersion=installed, portalVerified=portal_before, percent=100)
     except UpdateCancelled as err:
         status('cancelled', str(err), installed=current)
         return

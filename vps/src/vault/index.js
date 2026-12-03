@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dataPath, readJson, writeJson } from '../store.js'
+import { validateRepo, readReleaseBytes } from '../updates.js'
 
 const CONFIG='api-vault-mongo.json', KEY='api-vault.key', DB='alsistemas'
 const providers=['gemini','github','openai','groq','anthropic','cloudflare','spaceship']
@@ -22,13 +23,27 @@ function uriCheck(uri){
   const opts=new URLSearchParams(u[3]||'');for(const [k,v] of opts){const key=k.toLowerCase();if(!['tls','ssl','authsource','replicaset','retrywrites','w','appname','readpreference','directconnection'].includes(key)||(['tls','ssl'].includes(key)&&v.toLowerCase()!=='true'))throw error('Opção MongoDB não permitida.',400)}
   return uri
 }
-export function createVault({clientFactory=(uri)=>new (driver())(uri,{serverSelectionTimeoutMS:5000,connectTimeoutMS:5000,socketTimeoutMS:5000,maxPoolSize:1,retryWrites:false}) ,driverReady=()=>{try{return !!driver()}catch{return false}}}={}){
+export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(uri,{serverSelectionTimeoutMS:5000,connectTimeoutMS:5000,socketTimeoutMS:5000,maxPoolSize:1,retryWrites:false}) ,driverReady=()=>{try{return !!driver()}catch{return false}}}={}){
   let busy=false
   async function use(uri,fn){if(busy)throw error('Outra operação do cofre está em andamento.',409);busy=true;let client;try{client=clientFactory(uri);await client.connect();return await fn(client.db(DB))}catch(e){if(e.status)throw e;throw error('MongoDB indisponível ou sem permissão. Confira a URI, rede e usuário.',503)}finally{try{await client?.close()}catch{}busy=false}}
   function current(){const c=readJson(CONFIG);if(!c)throw error('Configure o MongoDB primeiro.',409);return open(c,'mongo-bootstrap')}
   return {
     status(){return {configured:!!readJson(CONFIG),driver:driverReady(),database:DB,providers}},
     async configure(input){if(!input||Object.keys(input).length!==1)throw error('Campos inválidos.',400);const uri=uriCheck(input.uri);return use(uri,async db=>{await db.command({ping:1});await db.collection('api_credentials').findOne({}, {projection:{_id:1}});writeJson(CONFIG,seal(uri,'mongo-bootstrap',true));return {configured:true,connected:true}})},
+    async githubRepos(page='1') {
+      if(typeof page!=='string'||!/^([1-9]|[1-9][0-9]|100)$/.test(page))throw error('Página inválida.',400)
+      const token=await use(current(),async db=>{const doc=await db.collection('api_credentials').findOne({_id:'github'});if(!doc?.encrypted)throw error('Cadastre o token GitHub na Central de APIs.',409);return open(doc.encrypted,'provider:github')})
+      // Never follow redirects or expose provider response bodies/authorization headers.
+      let response, repos
+      try{response=await fetcher(`https://api.github.com/user/repos?per_page=50&page=${page}&sort=updated&direction=desc`,{headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','User-Agent':'AL-Sistemas','X-GitHub-Api-Version':'2022-11-28'},redirect:'error',signal:AbortSignal.timeout(10000)})
+        if(response.status===401)throw error('Token GitHub inválido ou expirado.',401)
+        if([403,429].includes(response.status))throw error('Permissão GitHub insuficiente ou limite de consultas atingido.',429)
+        if(!response.ok)throw error(`GitHub: HTTP ${response.status}.`,502)
+        repos=JSON.parse((await readReleaseBytes(response,1024*1024)).toString('utf8'))
+        if(!Array.isArray(repos)||repos.length>50)throw error('Resposta GitHub inválida.',502)
+      }catch(e){if(e.status)throw e;throw error('Falha na consulta autenticada ao GitHub.',502)}
+      return {page:Number(page),hasNext:Number(page)<100&&repos.length===50,repositories:repos.filter(r=>r&&validateRepo(r.full_name)).map(r=>({repo:r.full_name,private:r.private===true,archived:r.archived===true,defaultBranch:typeof r.default_branch==='string'?r.default_branch.slice(0,100):'',url:'https://github.com/'+r.full_name}))}
+    },
     async list(){return use(current(),async db=>{const docs=await db.collection('api_credentials').find({_id:{$in:providers}},{projection:{_id:1,updatedAt:1}}).limit(providers.length).toArray();return docs.filter(d=>providers.includes(d._id)).map(d=>({provider:d._id,updatedAt:d.updatedAt}))})},
     async save(input){if(!input||Object.keys(input).sort().join(',')!=='provider,secret'||!providers.includes(input.provider)||typeof input.secret!=='string'||input.secret.length<1||input.secret.length>4096||/[\x00-\x1f]/.test(input.secret))throw error('Credencial inválida.',400);const {provider,secret}=input;return use(current(),async db=>{await db.collection('api_credentials').updateOne({_id:provider},{$set:{encrypted:seal(secret,'provider:'+provider),updatedAt:new Date().toISOString()}},{upsert:true});return {provider,saved:true}})}
   }

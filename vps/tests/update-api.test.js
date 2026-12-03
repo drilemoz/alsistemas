@@ -56,6 +56,8 @@ test('atualização usa sessão, CSRF e repositório, sem senha repetida', async
     assert.equal(config.code, 200)
     assert.equal((await call('/api/updates/apply', 'POST', { password }, cookie, csrf)).code, 400)
     assert.equal((await call('/api/updates/apply', 'POST', {}, undefined, csrf)).code, 401)
+    // Stale UI status must not bypass the root executor's authoritative gate.
+    fs.writeFileSync(path.join(dir, 'update-status.json'), JSON.stringify({id:'f'.repeat(24),stage:'queued',time:new Date().toISOString()}))
     const accepted = await call('/api/updates/apply', 'POST', {}, cookie, csrf)
     assert.equal(accepted.code, 202)
     assert.deepEqual(calls, [{ action: 'start_update' }])

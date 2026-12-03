@@ -3398,7 +3398,7 @@ function paintRelease() {
   const available=!!(knownRelease && release.available && release.latest)
   const ready=!!(available && release.assetsReady && !releaseIssue && !release.checkError)
   const stage=info?.status?.stage
-  const busy=updateBusy.has(stage)
+  const busy=updateBusy.has(stage) && !(updateControl?.idle && updateControl?.orphan && updateControl?.canCancel && updateControl.operationId===info?.status?.id)
   const state=$('update-release-state')
   state.textContent=releasePending && !release ? 'Verificando GitHub…' : releaseIssue || (knownRelease && release.checkError)
     ? 'Não foi possível verificar' : available ? (ready ? 'Atualização disponível' : 'Release sem pacote pronto')
@@ -3706,6 +3706,7 @@ async function refreshUpdateControl() {
     const data=await api('/api/updates/control','GET',undefined,{timeoutMs:12000})
     if (generation!==updateControlGeneration) return null
     updateControl=data
+    paintRelease()
     $('update-control-status').textContent=`${data.message} Serviço: ${data.activeState}/${data.subState}.`
     button.textContent=data.orphan?'Encerrar pendência':'Cancelar atualização'
     button.classList.toggle('hidden',!data.canCancel)
@@ -4213,8 +4214,28 @@ developmentForm.addEventListener('submit',async e=>{e.preventDefault();if(develo
 
 // Cofre inicial: somente administração autenticada; nenhuma chave retornada ao navegador.
 const vaultDialog=$('vault-dialog'), vaultConfig=$('vault-config'), vaultCredential=$('vault-credential');let vaultBusy=false
-async function vaultRefresh(){const status=$('vault-status');const list=$('vault-list');list.replaceChildren();vaultCredential.hidden=true;try{const state=await api('/api/vault/status');status.textContent=state.driver?(state.configured?'MongoDB configurado · verificando conexão':'MongoDB não configurado'):'Driver MongoDB opcional não instalado. Consulte a documentação 3.0.3.';vaultConfig.querySelector('button').disabled=!state.driver;if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;for(const item of items)appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}}catch(e){status.textContent=e.message}}
+let driverTimer=null,driverPendingUntil=0
+async function vaultRefresh(){
+  clearTimeout(driverTimer)
+  const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
+  list.replaceChildren();vaultCredential.hidden=true;box.hidden=true
+  try{
+    const state=await api('/api/vault/status')
+    status.textContent=state.driver?(state.configured?'MongoDB configurado · verificando conexão':'MongoDB não configurado'):'Driver MongoDB necessário para conectar ao cofre.'
+    vaultConfig.querySelector('button').disabled=!state.driver
+    if(!state.driver){box.hidden=false;install.disabled=true;try{const job=await api('/api/vault/driver');const starting=job.busy||Date.now()<driverPendingUntil;install.disabled=starting;detail.textContent=starting?'Instalação em andamento…':job.activeState==='failed'?'Instalação falhou. Código '+job.exitCode+'. Consulte os logs do serviço alsistemas-mongo-driver-install.':'Instalação sob demanda; nenhum servidor MongoDB será instalado.';if(starting&&vaultDialog.open)driverTimer=setTimeout(vaultRefresh,15000)}catch(e){detail.textContent=e.message}}
+    if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;for(const item of items)appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
+  }catch(e){status.textContent=e.message}
+}
+$('vault-driver-install').addEventListener('click',async()=>{if(vaultBusy)return;if(!await confirmAction('Instalar somente o driver Node.js oficial do MongoDB? Não será instalado um servidor de banco.','Instalar'))return;vaultBusy=true;$('vault-driver-install').disabled=true;try{await api('/api/vault/driver','POST',{}, {timeoutMs:30000});driverPendingUntil=Date.now()+30000;$('vault-feedback').textContent='Instalação solicitada. Consulte o andamento acima.'}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;await vaultRefresh()}})
+let githubPage=1,githubBusy=false
+async function githubList(page=1){if(githubBusy)return;githubBusy=true;const section=$('github-results'),list=$('github-repositories');section.hidden=false;list.replaceChildren(node('p','Consultando GitHub…','small'));$('github-prev').disabled=true;$('github-next').disabled=true
+  try{const result=await api('/api/vault/github/repos?page='+page,'GET',undefined,{timeoutMs:20000});githubPage=result.page;list.replaceChildren();for(const r of result.repositories){const row=node('div','','panel');row.append(node('p',r.repo,'small'),node('p',`${r.private?'Privado':'Público'}${r.archived?' · Arquivado':''}`,'small muted'));const exists=developmentItems.some(p=>p.repo.toLowerCase()===r.repo.toLowerCase());const b=developmentButton(exists?'Já cadastrado':'Cadastrar',()=>{developmentFormState();developmentForm.elements.namedItem('name').value=r.repo.split('/')[1].slice(0,80);developmentForm.elements.namedItem('repo').value=r.repo;section.hidden=true});b.disabled=exists;row.append(b);list.append(row)}if(!result.repositories.length)list.append(node('p','Nenhum repositório nesta página.','small'));$('github-next').disabled=!result.hasNext;$('github-prev').disabled=githubPage<=1}catch(e){list.replaceChildren(node('p',e.message,'small error'))}finally{githubBusy=false}}
+$('github-list').addEventListener('click',()=>githubList(1))
+$('github-prev').addEventListener('click',()=>githubList(githubPage-1))
+$('github-next').addEventListener('click',()=>githubList(githubPage+1))
+$('github-hide').addEventListener('click',()=>{$('github-results').hidden=true})
 $('vault-open').addEventListener('click',()=>{vaultConfig.reset();vaultCredential.reset();$('vault-feedback').textContent='';vaultDialog.showModal();vaultRefresh()})
 $('vault-refresh').addEventListener('click',()=>{if(!vaultBusy)vaultRefresh()})
-vaultDialog.addEventListener('close',()=>{vaultConfig.reset();vaultCredential.reset()})
+vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultConfig.reset();vaultCredential.reset()})
 for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));form.elements.namedItem(field).value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
