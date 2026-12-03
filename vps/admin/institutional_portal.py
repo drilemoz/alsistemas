@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import tempfile
+import time
 import stat
 import hashlib
 from pathlib import Path
@@ -115,6 +116,38 @@ def migration_candidate(matches, available, enabled, root, nginx_config):
     except (OSError,ValueError): return None
 
 
+def verify_https(runner, attempts=6):
+    """Nginx reload is asynchronous. Confirm the new listener without bypassing TLS."""
+    reason = 'Resposta inesperada do portal HTTPS.'
+    for attempt in range(attempts):
+        try:
+            check = runner(['/usr/bin/curl','--noproxy','*','--fail','--silent','--show-error',
+                            '--connect-timeout','2','--max-time','4','--resolve',DOMAIN+':443:127.0.0.1',
+                            'https://'+DOMAIN+'/api/portal-health'],capture_output=True,text=True,timeout=6)
+            if check.returncode:
+                reason = {7:'Conexão HTTPS local recusada (curl 7).',
+                          22:'Resposta HTTP de erro (curl 22); confira o vhost e a porta 8182.',
+                          28:'Tempo limite HTTPS (curl 28).',
+                          35:'Falha na negociação TLS (curl 35).',
+                          60:'Certificado TLS inválido, expirado ou não confiável (curl 60).',
+                          77:'Arquivo de certificados CA indisponível (curl 77).'
+                          }.get(check.returncode, f'Falha HTTPS local (curl {check.returncode}).')
+                if check.returncode in (60,77): break
+            else:
+                try:
+                    if json.loads(check.stdout) == {'service':'al-sistemas-institutional-v1','ok':True}: return
+                    reason = 'HTTPS respondeu, mas não com a identidade do portal nativo.'
+                except (ValueError,TypeError):
+                    reason = 'HTTPS respondeu conteúdo não JSON; possivelmente o vhost anterior.'
+        except subprocess.TimeoutExpired:
+            reason = 'Tempo limite do processo de verificação HTTPS.'
+        except OSError:
+            reason = 'Não foi possível executar curl na VPS.'
+            break
+        if attempt + 1 < attempts: time.sleep(1)
+    raise ValueError(reason)
+
+
 def migrate(candidate, own, link, runner, backups):
     name,old,legacy,before = candidate
     if own.exists() or link.exists() or link.is_symlink(): raise ValueError('Portal já possui configuração; migração automática recusada.')
@@ -127,24 +160,32 @@ def migrate(candidate, own, link, runner, backups):
     atomic_write(backup/old.name,before)
     atomic_write(backup/'manifest.json',json.dumps({'project':name,'domain':DOMAIN,'active':active,'sha256':hashlib.sha256(before.encode()).hexdigest()}))
     def reload():
-        return not runner(['/usr/sbin/nginx','-t'],capture_output=True,timeout=15).returncode and not runner(['/bin/systemctl','reload','nginx'],capture_output=True,timeout=15).returncode
+        if runner(['/usr/sbin/nginx','-t'],capture_output=True,timeout=15).returncode:
+            raise ValueError('Teste de configuração Nginx falhou (nginx -t).')
+        if runner(['/bin/systemctl','reload','nginx'],capture_output=True,timeout=15).returncode:
+            raise ValueError('Reload Nginx falhou (systemctl reload nginx).')
+    stage = 'Troca de configuração'
     try:
         if active: legacy.unlink()
         old.unlink()
         atomic_write(own,config(True)); link.symlink_to(own)
-        if not reload(): raise ValueError('Nginx recusou a migração.')
-        check=runner(['/usr/bin/curl','--noproxy','*','--fail','--silent','--show-error','--max-time','8','--resolve',DOMAIN+':443:127.0.0.1','https://'+DOMAIN+'/api/portal-health'],capture_output=True,text=True,timeout=10)
-        if check.returncode or json.loads(check.stdout) != {'service':'al-sistemas-institutional-v1','ok':True}: raise ValueError('Portal HTTPS não confirmou a publicação.')
-    except Exception:
+        stage = 'Nginx'
+        reload()
+        stage = 'Verificação HTTPS'
+        verify_https(runner)
+    except Exception as exc:
+        # Mensagens próprias apenas; não expõe conteúdo arbitrário de processos ou arquivos.
+        reason = str(exc) if isinstance(exc,ValueError) and stage != 'Troca de configuração' else stage + ' falhou (' + type(exc).__name__ + ').'
+        reason = reason[:120]
         try:
             if link.is_symlink(): link.unlink()
             own.unlink(missing_ok=True)
             atomic_write(old,before)
             if active and not legacy.is_symlink(): legacy.symlink_to(old)
-            if not reload(): raise RuntimeError('Nginx não confirmou a recuperação.')
+            reload()
         except Exception:
-            raise ValueError('Falha na migração e recuperação não confirmada. Backup: '+str(backup)) from None
-        raise ValueError('Migração falhou; configuração anterior restaurada. Backup: '+str(backup)) from None
+            raise ValueError('Migração falhou: '+reason+' Recuperação não confirmada. Backup: '+str(backup)) from None
+        raise ValueError('Migração falhou: '+reason+' Configuração anterior restaurada. Backup: '+str(backup)) from None
     return {'ok':True,'project':name,'backup':str(backup),'configured':True,'domain':DOMAIN,'conflict':False,'runtime':True,'certificate':True,'prepared':False}
 
 

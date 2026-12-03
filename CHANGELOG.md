@@ -1,3 +1,10 @@
+## 3.0.5 — Correção da confirmação de migração institucional
+
+- A migração repete a sondagem HTTPS local até seis vezes após reload do Nginx, com limites de tempo. TLS continua obrigatório.
+- Distingue falhas de configuração, reload, conexão, certificado, HTTP e resposta inesperada. Preserva a restauração do vhost anterior.
+- Adiciona testes de atraso de reload, certificado inválido e erro HTTP persistente. A causa específica observada na 3.0.4 não foi registrada pelo código antigo; a EC2 ainda precisa de homologação.
+- Sem novos módulos, dependências ou mudanças no atualizador GitHub. Consulte [PORTAL-MIGRACAO-3.0.5.md](vps/docs/PORTAL-MIGRACAO-3.0.5.md).
+
 ## 3.0.4 — AL Sistemas: publicação institucional clara e responsiva
 
 - Painel do portal reorganizado em publicação, diagnóstico técnico e edição de conteúdo. Link público destacado, ação principal contextual e mensagens orientadas ao próximo passo.
