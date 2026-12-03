@@ -4221,14 +4221,20 @@ developmentForm.addEventListener('submit',async e=>{e.preventDefault();if(develo
 
 // Cofre inicial: somente administração autenticada; nenhuma chave retornada ao navegador.
 const vaultDialog=$('vault-dialog'), vaultConfig=$('vault-config'), vaultCredential=$('vault-credential');let vaultBusy=false
-let driverTimer=null,driverPendingUntil=0,selectedVaultProvider='mongo'
+let driverTimer=null,driverPendingUntil=0,selectedVaultProvider='mongo',vaultRefreshing=false,vaultGeneration=0
+function vaultButtons(){for(const id of ['vault-save-connection','vault-refresh','vault-refresh-provider'])$(id).disabled=vaultBusy||vaultRefreshing}
+function vaultConnectionStatus(message,failed=false){const el=$('vault-connection-status');el.textContent=message;el.classList.toggle('bad',failed)}
+function vaultSecretVisibility(name,visible=false){const field=vaultConfig.elements.namedItem(name),button=$('vault-'+name+'-toggle');field.type=visible?'text':'password';button.setAttribute('aria-pressed',String(visible));button.setAttribute('aria-label',(visible?'Ocultar ':'Mostrar ')+(name==='uri'?'URI':'senha'));button.querySelector('use').setAttribute('href',visible?'#i-eye-off':'#i-eye')}
+for(const name of ['password','uri'])$('vault-'+name+'-toggle').addEventListener('click',()=>vaultSecretVisibility(name,vaultConfig.elements.namedItem(name).type==='password'))
+vaultConfig.addEventListener('invalid',()=>vaultConnectionStatus('Preencha os campos obrigatórios da conexão.',true),true)
 const providerNames={mongo:'MongoDB Atlas',github:'GitHub',gemini:'Gemini',openai:'OpenAI',groq:'Groq',anthropic:'Anthropic',cloudflare:'Cloudflare',spaceship:'Spaceship'}
 function vaultModeState(){
   const atlas=$('vault-mode').value==='atlas';$('vault-atlas-fields').hidden=!atlas;$('vault-uri-fields').hidden=atlas
   for(const name of ['cluster','username','password'])vaultConfig.elements.namedItem(name).disabled=!atlas
   vaultConfig.elements.namedItem('uri').disabled=atlas
+  vaultSecretVisibility('password');vaultSecretVisibility('uri')
 }
-function vaultReset(){vaultConfig.reset();vaultModeState();vaultCredential.reset();$('vault-import-text').value='';$('vault-import-file').value='';$('vault-import-feedback').textContent=''}
+function vaultReset(){vaultConfig.reset();vaultModeState();vaultCredential.reset();$('vault-import-text').value='';$('vault-import-file').value='';$('vault-import-feedback').textContent='';vaultConnectionStatus('')}
 const vaultImportFeedback=message=>{$('vault-import-feedback').textContent=message}
 async function vaultImport(text){
   try{const {importAtlasText}=await import('/atlas-import.js');const fields=importAtlasText(text);if(!vaultDialog.open)return;$('vault-mode').value='atlas';vaultModeState();vaultConfig.elements.namedItem('uri').value='';for(const name of ['cluster','username','password'])vaultConfig.elements.namedItem(name).value=fields[name];$('vault-import-text').value='';vaultImportFeedback(fields.password?'Conexão importada. Confira os campos e toque em Testar e salvar.':'Modelo importado. Complete usuário e senha antes de testar.')}
@@ -4243,18 +4249,24 @@ $('vault-password-copy').addEventListener('click',async()=>{const field=vaultCon
 $('vault-mode').addEventListener('change',()=>{vaultConfig.elements.namedItem('password').value='';vaultConfig.elements.namedItem('uri').value='';vaultModeState()})
 
 async function vaultRefresh(){
-  clearTimeout(driverTimer)
-  $('vault-save-connection').disabled=true;const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
+  if(vaultRefreshing)return
+  clearTimeout(driverTimer);const generation=++vaultGeneration,active=()=>generation===vaultGeneration&&vaultDialog.open
+  vaultRefreshing=true;vaultButtons();const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
+  status.textContent='Verificando configuração…';if(selectedVaultProvider==='mongo')vaultConnectionStatus('Verificando conexão salva…')
   list.replaceChildren();vaultCredential.hidden=true;$('vault-credentials-hint').hidden=false;box.hidden=true
   try{
-    const state=await api('/api/vault/status')
+    const state=await api('/api/vault/status','GET',undefined,{timeoutMs:10000});if(!active())return
+    if(typeof state.driver!=='boolean')throw new Error('Resposta de status inválida. Tente novamente.')
     status.textContent=state.driver?(state.configured?'MongoDB configurado · verificando conexão':'MongoDB não configurado'):'Driver MongoDB necessário para conectar ao cofre.'
-    $('vault-save-connection').disabled=!state.driver
-    if(!state.driver&&selectedVaultProvider==='mongo'){box.hidden=false;install.disabled=true;try{const job=await api('/api/vault/driver');const starting=job.busy||Date.now()<driverPendingUntil;install.disabled=starting;detail.textContent=starting?'Instalação em andamento…':job.activeState==='failed'?'Instalação falhou. Código '+job.exitCode+'. Consulte os logs do serviço alsistemas-mongo-driver-install.':'Instalação sob demanda; nenhum servidor MongoDB será instalado.';if(starting&&vaultDialog.open)driverTimer=setTimeout(vaultRefresh,15000)}catch(e){detail.textContent=e.message}}
-    if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;$('vault-credentials-hint').hidden=true;for(const item of items.filter(i=>i.provider===selectedVaultProvider))appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
-  }catch(e){status.textContent=e.message}
+    if(!state.driver&&selectedVaultProvider==='mongo'){
+      vaultConnectionStatus('Driver MongoDB não detectado. Use a opção Instalar driver e verifique novamente.',true)
+      box.hidden=false;install.disabled=true;try{const job=await api('/api/vault/driver','GET',undefined,{timeoutMs:10000});if(!active())return;const starting=job.busy||Date.now()<driverPendingUntil;install.disabled=starting;detail.textContent=starting?'Instalação em andamento…':job.activeState==='failed'?'Instalação falhou. Código '+job.exitCode+'. Consulte os logs do serviço alsistemas-mongo-driver-install.':'Instale apenas o driver Node.js; nenhum servidor MongoDB será instalado.';if(starting)driverTimer=setTimeout(()=>{if(!vaultBusy&&vaultDialog.open)void vaultRefresh()},15000)}catch(e){if(active()){detail.textContent='Não foi possível consultar a instalação: '+e.message;install.disabled=false}}
+    }else if(state.configured&&state.driver){const items=await api('/api/vault/credentials','GET',undefined,{timeoutMs:15000});if(!active())return;status.textContent='MongoDB conectado · '+items.length+' credencial(is)';if(selectedVaultProvider==='mongo')vaultConnectionStatus('Conexão salva verificada com sucesso.');vaultCredential.hidden=false;$('vault-credentials-hint').hidden=true;for(const item of items.filter(i=>i.provider===selectedVaultProvider))appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
+    else if(selectedVaultProvider==='mongo')vaultConnectionStatus('Nenhuma conexão salva. Preencha os campos e toque em Testar e salvar.')
+  }catch(e){if(active()){status.textContent=e.message;if(selectedVaultProvider==='mongo')vaultConnectionStatus('Não foi possível verificar a conexão salva: '+e.message+'. Você pode tentar Testar e salvar.',true)}}
+  finally{if(generation===vaultGeneration){vaultRefreshing=false;vaultButtons()}}
 }
-$('vault-driver-install').addEventListener('click',async()=>{if(vaultBusy)return;if(!await confirmAction('Instalar somente o driver Node.js oficial do MongoDB? Não será instalado um servidor de banco.','Instalar'))return;vaultBusy=true;$('vault-driver-install').disabled=true;try{await api('/api/vault/driver','POST',{}, {timeoutMs:30000});driverPendingUntil=Date.now()+30000;$('vault-feedback').textContent='Instalação solicitada. Consulte o andamento acima.'}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;await vaultRefresh()}})
+$('vault-driver-install').addEventListener('click',async()=>{if(vaultBusy||vaultRefreshing)return;vaultBusy=true;vaultButtons();$('vault-driver-install').disabled=true;try{if(!await confirmAction('Instalar somente o driver Node.js oficial do MongoDB? Não será instalado um servidor de banco.','Instalar')||!vaultDialog.open)return;clearTimeout(driverTimer);await api('/api/vault/driver','POST',{}, {timeoutMs:30000});driverPendingUntil=Date.now()+30000;$('vault-feedback').textContent='Instalação solicitada. Consulte o andamento acima.'}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;vaultButtons();if(vaultDialog.open)await vaultRefresh()}})
 let githubPage=1,githubBusy=false,githubRepositories=[],githubRepo=null
 function githubBase(project){return project.id?`/api/vault/github/projects/${project.id}`:`/api/vault/github/repositories/${project.repo.split('/').map(encodeURIComponent).join('/')}`}
 function renderGithubRepos(){const list=$('github-repositories');list.replaceChildren();const q=$('github-repo-filter').value.trim().toLowerCase();const matches=githubRepositories.filter(r=>r.repo.toLowerCase().includes(q));for(const r of matches){const row=node('div','','panel');row.append(node('p',r.repo,'small'),node('p',`${r.private?'Privado':'Público'}${r.archived?' · Arquivado':''}`,'small muted'));const exists=developmentItems.some(p=>p.repo.toLowerCase()===r.repo.toLowerCase());const b=developmentButton(exists?'Já cadastrado':'Cadastrar',()=>{developmentFormState();developmentForm.elements.namedItem('name').value=r.repo.split('/')[1].slice(0,80);developmentForm.elements.namedItem('repo').value=r.repo});b.disabled=exists;const actions=node('div','','module-actions');actions.append(developmentButton('Abrir',()=>openGithubRepo(r)),b);row.append(actions);list.append(row)}if(!matches.length)list.append(node('p','Nenhum repositório nesta página para o filtro.','small'))}
@@ -4272,7 +4284,7 @@ function openProvider(provider){
   if(!Object.hasOwn(providerNames,provider)||vaultBusy||vaultDialog.open)return;
   selectedVaultProvider=provider;vaultReset();$('vault-feedback').textContent='';$('vault-title').textContent=providerNames[provider];
   const mongo=provider==='mongo';$('vault-atlas-section').hidden=!mongo;$('vault-atlas-section').open=mongo;$('vault-credentials-section').hidden=mongo;$('vault-credentials-section').open=!mongo;
-  $('vault-provider-field').hidden=true;if(!mongo)vaultCredential.elements.namedItem('provider').value=provider;
+  $('vault-refresh-provider').hidden=mongo;$('vault-provider-field').hidden=true;if(!mongo)vaultCredential.elements.namedItem('provider').value=provider;
   vaultDialog.showModal();void vaultRefresh();
 }
 for(const button of document.querySelectorAll('[data-api-provider]'))button.addEventListener('click',()=>openProvider(button.dataset.apiProvider));
@@ -4294,9 +4306,21 @@ $('mongo-export').addEventListener('click',()=>{if(!mongoExport)return;const url
 $('mongo-refresh').addEventListener('click',refreshMongoPage)
 $('mongo-db').addEventListener('change',()=>{mongoDatabase=$('mongo-db').value;void refreshMongoPage(true)})
 for(const b of document.querySelectorAll('[data-module-database]'))b.addEventListener('click',()=>{$('database-panel').open=true;$('database-panel').scrollIntoView({block:'start'})})
-$('vault-refresh').addEventListener('click',()=>{if(!vaultBusy)vaultRefresh()})
-vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultReset();if(currentAppRoute==='apis')void refreshApisPage()})
-for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));if(form===vaultCredential)payload.provider=selectedVaultProvider;form.elements.namedItem(field).value='';if(form===vaultConfig)form.elements.namedItem('password').value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
+for(const id of ['vault-refresh','vault-refresh-provider'])$(id).addEventListener('click',()=>{if(!vaultBusy){$('vault-feedback').textContent='';void vaultRefresh()}})
+vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultGeneration++;vaultRefreshing=false;vaultReset();vaultButtons();if(currentAppRoute==='apis')void refreshApisPage()})
+for(const [form,route,message] of [[vaultConfig,'configure','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{
+  e.preventDefault();if(vaultBusy||vaultRefreshing)return;clearTimeout(driverTimer);vaultBusy=true;vaultButtons();const button=form.querySelector('button[type=submit]'),mongo=form===vaultConfig;button.disabled=true
+  try{
+    if(!await confirmAction(message,'Confirmar')||!vaultDialog.open)return
+    const payload=Object.fromEntries(new FormData(form));if(!mongo)payload.provider=selectedVaultProvider
+    $('vault-feedback').textContent=mongo?'Testando conexão…':'Salvando credencial…';if(mongo){vaultSecretVisibility('password');vaultSecretVisibility('uri');vaultConnectionStatus('Testando conexão com o Atlas…')}
+    await api('/api/vault/'+route,'POST',payload,{timeoutMs:30000})
+    if(!vaultDialog.open)return
+    if(mongo){form.elements.namedItem('password').value='';form.elements.namedItem('uri').value=''}else form.elements.namedItem('secret').value=''
+    $('vault-feedback').textContent=mongo?'Conexão testada e salva com sucesso.':'Credencial salva com sucesso.';await vaultRefresh()
+  }catch(e){if(vaultDialog.open){const message=e.name==='TimeoutError'?'Tempo limite atingido. Verifique a conexão salva antes de tentar novamente.':e.message;$('vault-feedback').textContent=message;if(mongo)vaultConnectionStatus('Não foi possível confirmar o salvamento: '+message,true)}}
+  finally{vaultBusy=false;button.disabled=false;vaultButtons()}
+})
 
 // Ações autenticadas: sem compilação local e sem expor o token do cofre.
 async function loadGithubActions(project,box,button){

@@ -58,7 +58,7 @@ function connectionUri(input){
 }
 export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(uri,{serverSelectionTimeoutMS:5000,connectTimeoutMS:5000,socketTimeoutMS:5000,maxPoolSize:1,retryWrites:false}) ,driverReady=()=>{try{return !!driver()}catch{return false}}}={}){
   let busy=false
-  async function use(uri,fn){if(busy)throw error('Outra operação do cofre está em andamento.',409);busy=true;let client;try{client=clientFactory(uri);await client.connect();return await fn(client.db(DB),client)}catch(e){if(e.status)throw e;throw error('MongoDB indisponível ou sem permissão. Confira a URI, rede e usuário.',503)}finally{try{await client?.close()}catch{}busy=false}}
+  async function use(uri,fn){if(busy)throw error('Outra operação do cofre está em andamento.',409);busy=true;let client;try{client=clientFactory(uri);await client.connect();return await fn(client.db(DB),client)}catch(e){if(e.status)throw e;const code=e.code??e.cause?.code;const detail=code===18||code===8000?' Autenticação recusada: confira usuário e senha do banco.':code===13?' Permissão insuficiente: confira o acesso ao banco alsistemas.':['ENOTFOUND','ENODATA','EAI_AGAIN','ESERVFAIL'].includes(code)?' Falha DNS: confira o hostname e a resolução SRV na VPS.':e.name==='MongoServerSelectionError'||['ETIMEDOUT','ECONNREFUSED','ECONNRESET'].includes(code)?' Confira a lista de IPs permitidos no Atlas, a rede e se o cluster está ativo.':' Confira a URI, rede e usuário.';throw error('MongoDB indisponível ou sem permissão.'+detail,503)}finally{try{await client?.close()}catch{}busy=false}}
   function current(){const c=readJson(CONFIG);if(!c)throw error('Configure o MongoDB primeiro.',409);return open(c,'mongo-bootstrap')}
   async function githubToken(){return use(current(),async db=>{const doc=await db.collection('api_credentials').findOne({_id:'github'});if(!doc?.encrypted)throw error('Cadastre o token GitHub na Central de APIs.',409);return open(doc.encrypted,'provider:github')})}
   async function githubRequest(token, endpoint, payload){
@@ -104,7 +104,7 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
       return lookupCatalogRelease(project,(url,options)=>fetcher(url,{...options,headers:{...options.headers,Authorization:`Bearer ${token}`,'X-GitHub-Api-Version':'2022-11-28'}}))
     },
     status(){return {configured:!!readJson(CONFIG),driver:driverReady(),database:DB,providers}},
-    async configure(input){const uri=connectionUri(input);return use(uri,async db=>{await db.command({ping:1});await db.collection('api_credentials').findOne({}, {projection:{_id:1}});writeJson(CONFIG,seal(uri,'mongo-bootstrap',true));return {configured:true,connected:true}})},
+    async configure(input){const uri=connectionUri(input);if(!driverReady())throw error('Driver MongoDB indisponível. Instale o driver Node.js na Central de APIs e toque em Verificar.',503);return use(uri,async db=>{await db.command({ping:1});await db.collection('api_credentials').findOne({}, {projection:{_id:1}});writeJson(CONFIG,seal(uri,'mongo-bootstrap',true));return {configured:true,connected:true}})},
     async githubRepos(page='1') {
       if(typeof page!=='string'||!/^([1-9]|[1-9][0-9]|100)$/.test(page))throw error('Página inválida.',400)
       const token=await githubToken()

@@ -1,3 +1,11 @@
+## 3.0.13 — Configuração Atlas no celular
+
+- Testar e salvar e Verificar na mesma linha; alternância local de visibilidade da senha e URI, mascaradas ao trocar o modo ou fechar.
+- Consulta de status com limite de tempo e recuperação dos controles após falha; ausência do driver tem instrução explícita e não bloqueia silenciosamente o formulário.
+- Testar e salvar valida os campos, mantém os valores para correção se falhar e apaga os segredos somente após sucesso ou fechamento. Verificar consulta apenas a conexão já salva.
+- Mensagens de diagnóstico junto às ações, sem devolver credenciais; distingue falhas conhecidas de autenticação, permissão, DNS e rede. A conexão anterior é preservada se o teste falhar.
+- Portal, atualizador, módulos GitHub/MongoDB e Nginx preservados. Instalação e conexão Atlas reais dependem da VPS.
+
 ## 3.0.12 — Publicação ZIP no GitHub e gerenciamento Atlas
 
 - GitHub: prévia de arquivos novos/modificados por SHA, metadados declarados Android, commit incremental sem force push, proteção contra branch alterada, criação de branches, acompanhamento do envio, downloads autenticados de logs, artefatos, assets e código-fonte, listagem e exclusão confirmada de Releases e arquivos.
