@@ -4215,9 +4215,17 @@ developmentForm.addEventListener('submit',async e=>{e.preventDefault();if(develo
 // Cofre inicial: somente administração autenticada; nenhuma chave retornada ao navegador.
 const vaultDialog=$('vault-dialog'), vaultConfig=$('vault-config'), vaultCredential=$('vault-credential');let vaultBusy=false
 let driverTimer=null,driverPendingUntil=0
+function vaultModeState(){
+  const atlas=$('vault-mode').value==='atlas';$('vault-atlas-fields').hidden=!atlas;$('vault-uri-fields').hidden=atlas
+  for(const name of ['cluster','username','password'])vaultConfig.elements.namedItem(name).disabled=!atlas
+  vaultConfig.elements.namedItem('uri').disabled=atlas
+}
+function vaultReset(){vaultConfig.reset();vaultModeState();vaultCredential.reset()}
+$('vault-mode').addEventListener('change',()=>{vaultConfig.elements.namedItem('password').value='';vaultConfig.elements.namedItem('uri').value='';vaultModeState()})
+
 async function vaultRefresh(){
   clearTimeout(driverTimer)
-  const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
+  vaultConfig.querySelector('button').disabled=true;const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
   list.replaceChildren();vaultCredential.hidden=true;box.hidden=true
   try{
     const state=await api('/api/vault/status')
@@ -4235,7 +4243,7 @@ $('github-list').addEventListener('click',()=>githubList(1))
 $('github-prev').addEventListener('click',()=>githubList(githubPage-1))
 $('github-next').addEventListener('click',()=>githubList(githubPage+1))
 $('github-hide').addEventListener('click',()=>{$('github-results').hidden=true})
-$('vault-open').addEventListener('click',()=>{vaultConfig.reset();vaultCredential.reset();$('vault-feedback').textContent='';vaultDialog.showModal();vaultRefresh()})
+$('vault-open').addEventListener('click',()=>{vaultReset();$('vault-feedback').textContent='';vaultDialog.showModal();vaultRefresh()})
 $('vault-refresh').addEventListener('click',()=>{if(!vaultBusy)vaultRefresh()})
-vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultConfig.reset();vaultCredential.reset()})
-for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));form.elements.namedItem(field).value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
+vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultReset()})
+for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));form.elements.namedItem(field).value='';if(form===vaultConfig)form.elements.namedItem('password').value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})

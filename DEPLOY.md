@@ -1,3 +1,9 @@
+## 3.0.7 — Configuração guiada MongoDB Atlas
+
+- Central de APIs: modo Atlas padrão com string Drivers/hostname, usuário e senha separados; mantém URI completa para compatibilidade Atlas/local.
+- Backend monta a URI com credenciais codificadas, preserva opções permitidas, testa a conexão antes de salvar e mantém o cofre criptografado existente. Banco fixo `alsistemas`, sem `.env` e sem instalar servidor MongoDB.
+- Sem alteração no atualizador, portal ou serviços existentes. Consulte [ATLAS-3.0.7.md](vps/docs/ATLAS-3.0.7.md). Workflows GitHub e downloads privados seguem planejados.
+
 ## 3.0.6 — Atualizador, cofre e GitHub autenticado
 
 - Atualização GitHub/ZIP: a exclusão é decidida pelo executor root, não pelo status do navegador. Pendência pré-instalação de pelo menos 30 segundos pode ser encerrada mediante Systemd ocioso, estado administrativo e lock de implantação; operações críticas continuam protegidas. O ZIP antigo e os backups são preservados.
