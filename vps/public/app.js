@@ -633,7 +633,7 @@ const projectOverviewCache = new Map()
 const projectOverviewTtlMs = 30_000
 const projectNumber = new Intl.NumberFormat('pt-BR')
 let currentAppRoute = 'overview'
-const mainTabs = new Set(['overview', 'projects', 'services', 'terminal', 'backups', 'updates', 'dependencies', 'integrations', 'domains', 'security', 'audit', 'help'])
+const mainTabs = new Set(['overview', 'projects', 'services', 'terminal', 'backups', 'updates', 'dependencies', 'integrations', 'domains', 'security', 'audit', 'help', 'modules', 'apis', 'mongo', 'github'])
 const projectSections = new Set(['diagnostics', 'permissions', 'updates', 'backups', 'logs', 'progress'])
 function appRouteFromUrl() {
   try { return decodeURIComponent(location.hash.replace(/^#/, '')) || 'overview' }
@@ -661,7 +661,7 @@ function showAppRoute(route, { keepPopup = null } = {}) {
   const matched = genericPermissions || genericInformation || /^project\/([A-Za-z0-9][A-Za-z0-9._-]{0,79})(?:\/(aws)(?:\/([a-z]+))?)?$/.exec(route)
   const page = genericPermissions ? 'project-permissions-general' : genericInformation ? 'project-' + genericInformation[2] : matched ? (!matched[2] ? 'project-detail' : matched[3] ? 'project-' + matched[3] : 'project-aws') : route
   for (const section of document.querySelectorAll('.tab-page')) section.classList.toggle('hidden', section.id !== `page-${page}`)
-  const navTab = matched ? 'projects' : route
+  const navTab = matched ? 'projects' : ['apis','mongo','github','services','terminal','backups','dependencies','integrations'].includes(route) ? 'modules' : route
   if (page === 'overview') void loadDashboardOverview()
   else stopOverviewRefresh()
   if (page === 'services') {void updateDiagnostics();void loadTimers();void loadDatabase()}
@@ -694,6 +694,9 @@ function showAppRoute(route, { keepPopup = null } = {}) {
     void refreshRelease()
   }
   paintRelease()
+  if (route === 'apis') void refreshApisPage()
+  if (route === 'mongo') void refreshMongoPage()
+  if (route === 'github') {void (async()=>{await developmentLoad();if(currentAppRoute==='github'&&!githubBusy)await githubList(1)})()}
   if (route === 'dependencies') void refreshDependencies()
   if (route === 'domains') void openDomainsPage()
   if (route === 'integrations') refreshIntegrations().catch(e => notice(e.message, true))
@@ -2496,6 +2499,7 @@ $('logout').addEventListener('click', async () => {
   try {
     await api('/api/logout', 'POST')
     resetTerminalView()
+    githubRepositories=[];githubRepo=null;developmentItems=[];developmentGeneration++;mongoGeneration++;mongoExport=null;$('github-repositories').replaceChildren();$('development-list').replaceChildren();$('mongo-result').textContent='';$('mongo-collections').replaceChildren();
     csrf = ''
     stopOverviewRefresh()
     resetServiceView()
@@ -3321,6 +3325,7 @@ $('revoke-devices').addEventListener('submit', e => {
     await api('/api/security/revoke-all', 'POST', {})
     e.target.reset()
     resetTerminalView()
+    githubRepositories=[];githubRepo=null;developmentItems=[];developmentGeneration++;mongoGeneration++;mongoExport=null;$('github-repositories').replaceChildren();$('development-list').replaceChildren();$('mongo-result').textContent='';$('mongo-collections').replaceChildren();
     csrf = ''
     hostSample=null;hostSiteSample=null;hostReboot=null
     resetDashboardOverview()
@@ -4162,7 +4167,7 @@ institutionalForm.addEventListener('submit',async event=>{event.preventDefault()
 for(const [id,operation] of [['institutional-prepare','prepare'],['institutional-publish','publish'],['institutional-migrate','migrate']])$(id).addEventListener('click',async()=>{if(institutionalBusy)return;if(!await confirmAction(operation==='migrate'?'Transferir o domínio do projeto provisório para o portal nativo? O vhost antigo será salvo e os arquivos do projeto preservados.':operation==='prepare'?'Criar somente o vhost HTTP de validação do domínio institucional?':'Publicar o portal institucional em HTTPS? O certificado poderá ser solicitado ao Let’s Encrypt.','Confirmar'))return;institutionalBusy=true;$('institutional-prepare').disabled=true;$('institutional-publish').disabled=true;$('institutional-migrate').disabled=true;$('institutional-refresh').disabled=true;institutionalPublicationFeedback('Executando publicação. Se a conexão expirar, verifique novamente antes de repetir.');try{await api('/api/institutional/publication','POST',{operation},{timeoutMs:135000});institutionalPublicationFeedback('Operação concluída. Confira a situação acima e abra o site público.')}catch(e){institutionalPublicationFeedback(e.message+' Verifique novamente antes de repetir.')}finally{institutionalBusy=false;await institutionalStatus()}})
 
 // Central privada de desenvolvimento; consultas públicas e explícitas ao GitHub.
-const developmentDialog=$('development-dialog'), developmentForm=$('development-form')
+const developmentDialog=$('development-edit-dialog'), developmentForm=$('development-form')
 let developmentItems=[],developmentEdit=null,developmentBusy=false,developmentGeneration=0
 const developmentFields=['name','repo','type','packageId','installed','channel']
 const developmentTypes={android:'Android',web:'Web',service:'Serviço',other:'Outro'}
@@ -4172,11 +4177,11 @@ function developmentFormState(project=null){
   developmentForm.reset()
   for(const key of developmentFields) if(project) developmentForm.elements.namedItem(key).value=project[key]
   $('development-form-title').textContent=project?'Editar projeto':'Novo projeto'
-  developmentForm.classList.remove('hidden');developmentPackageState();developmentForm.elements.namedItem('name').focus()
+  if(!developmentDialog.open)developmentDialog.showModal();developmentPackageState();developmentForm.elements.namedItem('name').focus()
 }
 function developmentPackageState(){const f=developmentForm.elements;f.namedItem('packageId').disabled=f.namedItem('type').value!=='android';if(f.namedItem('packageId').disabled)f.namedItem('packageId').value=''}
 function developmentLink(url,label){const a=node('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
-function developmentButton(label,callback){const b=node('button',label,'outline');b.type='button';b.addEventListener('click',callback);return b}
+function developmentButton(label,callback){const b=node('button','','outline');const icon=label.includes('compilação')||label.includes('Workflows')?'activity':label.includes('Release')?'package':label==='Remover'?'close':label==='Editar'?'gear':'plus';b.append(iconGraphic(icon),document.createTextNode(label));b.type='button';b.addEventListener('click',callback);return b}
 function developmentRender(){
   const list=$('development-list');list.replaceChildren()
   const query=$('development-filter').value.trim().toLowerCase()
@@ -4202,22 +4207,22 @@ function developmentRender(){
     const check=developmentButton('Release pública',()=>releaseCheck(false)),privateCheck=developmentButton('Release autenticada',()=>releaseCheck(true))
     const workflowBox=node('div','','hosting-stages')
     const workflows=developmentButton('Workflows e compilações',()=>loadGithubActions(p,workflowBox,workflows))
-    actions.append(check,privateCheck,workflows,developmentButton('Editar',()=>{if(!developmentBusy)developmentFormState(p)}),developmentButton('Remover',async()=>{if(developmentBusy)return;if(!await confirmAction(`Remover ${p.name} apenas do catálogo? O GitHub não será alterado.`,'Remover'))return;try{developmentBusy=true;await api(`/api/development/projects/${p.id}`,'DELETE');if(developmentEdit===p.id){developmentForm.classList.add('hidden');developmentEdit=null}await developmentLoad();developmentFeedback('Projeto removido do catálogo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false}}))
+    actions.append(check,privateCheck,workflows,developmentButton('Editar',()=>{if(!developmentBusy)developmentFormState(p)}),developmentButton('Remover',async()=>{if(developmentBusy)return;if(!await confirmAction(`Remover ${p.name} apenas do catálogo? O GitHub não será alterado.`,'Remover'))return;try{developmentBusy=true;await api(`/api/development/projects/${p.id}`,'DELETE');if(developmentEdit===p.id){if(developmentDialog.open)developmentDialog.close();developmentEdit=null}await developmentLoad();developmentFeedback('Projeto removido do catálogo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false}}))
     card.append(actions,result,workflowBox);list.append(card)
   }
 }
 async function developmentLoad(){const gen=++developmentGeneration;try{const items=await api('/api/development/projects');if(gen!==developmentGeneration)return;developmentItems=items;developmentRender();developmentFeedback(`${items.length} projeto(s) cadastrado(s).`)}catch(e){if(gen===developmentGeneration)developmentFeedback(e.message)}}
-for(const b of document.querySelectorAll('[data-development-open]'))b.addEventListener('click',()=>{if(!developmentDialog.open){if($('more-dialog').open)$('more-dialog').close();developmentDialog.showModal();developmentItems=[];developmentRender();developmentForm.classList.add('hidden');developmentEdit=null;developmentFeedback('Carregando…');developmentLoad()}})
 $('development-new').addEventListener('click',()=>{if(!developmentBusy)developmentFormState()})
 $('development-refresh').addEventListener('click',()=>{if(!developmentBusy)developmentLoad()})
 $('development-filter').addEventListener('input',developmentRender)
-$('development-cancel').addEventListener('click',()=>{if(!developmentBusy){developmentEdit=null;developmentForm.classList.add('hidden')}})
+$('development-cancel').addEventListener('click',()=>{if(!developmentBusy){developmentEdit=null;if(developmentDialog.open)developmentDialog.close()}})
 developmentForm.elements.namedItem('type').addEventListener('change',developmentPackageState)
-developmentForm.addEventListener('submit',async e=>{e.preventDefault();if(developmentBusy)return;developmentBusy=true;$('development-save').disabled=true;const id=developmentEdit;try{const payload=Object.fromEntries(developmentFields.map(key=>[key,developmentForm.elements.namedItem(key).value]));await api(`/api/development/projects${id?'/'+id:''}`,id?'PUT':'POST',payload);developmentForm.classList.add('hidden');developmentEdit=null;await developmentLoad();developmentFeedback('Projeto salvo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false;$('development-save').disabled=false}})
+developmentForm.addEventListener('submit',async e=>{e.preventDefault();if(developmentBusy)return;developmentBusy=true;$('development-save').disabled=true;const id=developmentEdit;try{const payload=Object.fromEntries(developmentFields.map(key=>[key,developmentForm.elements.namedItem(key).value]));await api(`/api/development/projects${id?'/'+id:''}`,id?'PUT':'POST',payload);if(developmentDialog.open)developmentDialog.close();developmentEdit=null;await developmentLoad();developmentFeedback('Projeto salvo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false;$('development-save').disabled=false}})
 
 // Cofre inicial: somente administração autenticada; nenhuma chave retornada ao navegador.
 const vaultDialog=$('vault-dialog'), vaultConfig=$('vault-config'), vaultCredential=$('vault-credential');let vaultBusy=false
-let driverTimer=null,driverPendingUntil=0
+let driverTimer=null,driverPendingUntil=0,selectedVaultProvider='mongo'
+const providerNames={mongo:'MongoDB Atlas',github:'GitHub',gemini:'Gemini',openai:'OpenAI',groq:'Groq',anthropic:'Anthropic',cloudflare:'Cloudflare',spaceship:'Spaceship'}
 function vaultModeState(){
   const atlas=$('vault-mode').value==='atlas';$('vault-atlas-fields').hidden=!atlas;$('vault-uri-fields').hidden=atlas
   for(const name of ['cluster','username','password'])vaultConfig.elements.namedItem(name).disabled=!atlas
@@ -4245,27 +4250,56 @@ async function vaultRefresh(){
     const state=await api('/api/vault/status')
     status.textContent=state.driver?(state.configured?'MongoDB configurado · verificando conexão':'MongoDB não configurado'):'Driver MongoDB necessário para conectar ao cofre.'
     $('vault-save-connection').disabled=!state.driver
-    if(!state.driver){box.hidden=false;install.disabled=true;try{const job=await api('/api/vault/driver');const starting=job.busy||Date.now()<driverPendingUntil;install.disabled=starting;detail.textContent=starting?'Instalação em andamento…':job.activeState==='failed'?'Instalação falhou. Código '+job.exitCode+'. Consulte os logs do serviço alsistemas-mongo-driver-install.':'Instalação sob demanda; nenhum servidor MongoDB será instalado.';if(starting&&vaultDialog.open)driverTimer=setTimeout(vaultRefresh,15000)}catch(e){detail.textContent=e.message}}
-    if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;$('vault-credentials-hint').hidden=true;for(const item of items)appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
+    if(!state.driver&&selectedVaultProvider==='mongo'){box.hidden=false;install.disabled=true;try{const job=await api('/api/vault/driver');const starting=job.busy||Date.now()<driverPendingUntil;install.disabled=starting;detail.textContent=starting?'Instalação em andamento…':job.activeState==='failed'?'Instalação falhou. Código '+job.exitCode+'. Consulte os logs do serviço alsistemas-mongo-driver-install.':'Instalação sob demanda; nenhum servidor MongoDB será instalado.';if(starting&&vaultDialog.open)driverTimer=setTimeout(vaultRefresh,15000)}catch(e){detail.textContent=e.message}}
+    if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;$('vault-credentials-hint').hidden=true;for(const item of items.filter(i=>i.provider===selectedVaultProvider))appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
   }catch(e){status.textContent=e.message}
 }
 $('vault-driver-install').addEventListener('click',async()=>{if(vaultBusy)return;if(!await confirmAction('Instalar somente o driver Node.js oficial do MongoDB? Não será instalado um servidor de banco.','Instalar'))return;vaultBusy=true;$('vault-driver-install').disabled=true;try{await api('/api/vault/driver','POST',{}, {timeoutMs:30000});driverPendingUntil=Date.now()+30000;$('vault-feedback').textContent='Instalação solicitada. Consulte o andamento acima.'}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;await vaultRefresh()}})
-let githubPage=1,githubBusy=false
+let githubPage=1,githubBusy=false,githubRepositories=[],githubRepo=null
+function githubBase(project){return project.id?`/api/vault/github/projects/${project.id}`:`/api/vault/github/repositories/${project.repo.split('/').map(encodeURIComponent).join('/')}`}
+function renderGithubRepos(){const list=$('github-repositories');list.replaceChildren();const q=$('github-repo-filter').value.trim().toLowerCase();const matches=githubRepositories.filter(r=>r.repo.toLowerCase().includes(q));for(const r of matches){const row=node('div','','panel');row.append(node('p',r.repo,'small'),node('p',`${r.private?'Privado':'Público'}${r.archived?' · Arquivado':''}`,'small muted'));const exists=developmentItems.some(p=>p.repo.toLowerCase()===r.repo.toLowerCase());const b=developmentButton(exists?'Já cadastrado':'Cadastrar',()=>{developmentFormState();developmentForm.elements.namedItem('name').value=r.repo.split('/')[1].slice(0,80);developmentForm.elements.namedItem('repo').value=r.repo});b.disabled=exists;const actions=node('div','','module-actions');actions.append(developmentButton('Abrir',()=>openGithubRepo(r)),b);row.append(actions);list.append(row)}if(!matches.length)list.append(node('p','Nenhum repositório nesta página para o filtro.','small'))}
 async function githubList(page=1){if(githubBusy)return;githubBusy=true;const section=$('github-results'),list=$('github-repositories');section.hidden=false;list.replaceChildren(node('p','Consultando GitHub…','small'));$('github-prev').disabled=true;$('github-next').disabled=true
-  try{const result=await api('/api/vault/github/repos?page='+page,'GET',undefined,{timeoutMs:20000});githubPage=result.page;list.replaceChildren();for(const r of result.repositories){const row=node('div','','panel');row.append(node('p',r.repo,'small'),node('p',`${r.private?'Privado':'Público'}${r.archived?' · Arquivado':''}`,'small muted'));const exists=developmentItems.some(p=>p.repo.toLowerCase()===r.repo.toLowerCase());const b=developmentButton(exists?'Já cadastrado':'Cadastrar',()=>{developmentFormState();developmentForm.elements.namedItem('name').value=r.repo.split('/')[1].slice(0,80);developmentForm.elements.namedItem('repo').value=r.repo;section.hidden=true});b.disabled=exists;row.append(b);list.append(row)}if(!result.repositories.length)list.append(node('p','Nenhum repositório nesta página.','small'));$('github-next').disabled=!result.hasNext;$('github-prev').disabled=githubPage<=1}catch(e){list.replaceChildren(node('p',e.message,'small error'))}finally{githubBusy=false}}
+  try{const result=await api('/api/vault/github/repos?page='+page,'GET',undefined,{timeoutMs:20000});githubPage=result.page;githubRepositories=result.repositories;renderGithubRepos();$('github-next').disabled=!result.hasNext;$('github-prev').disabled=githubPage<=1}catch(e){githubRepositories=[];list.replaceChildren(node('p',e.message,'small error'))}finally{githubBusy=false}}
+$('github-repo-filter').addEventListener('input',renderGithubRepos)
+function openGithubRepo(r){githubRepo=r;$('github-repo-title').textContent=r.repo;$('github-repo-link').href='https://github.com/'+r.repo;$('github-repo-result').replaceChildren();$('github-repo-dialog').showModal()}
+$('github-repo-actions').addEventListener('click',()=>{if(githubRepo)void loadGithubActions(githubRepo,$('github-repo-result'),$('github-repo-actions'))})
+$('github-repo-release').addEventListener('click',async()=>{if(!githubRepo)return;const r=githubRepo,b=$('github-repo-release'),box=$('github-repo-result');b.disabled=true;box.textContent='Consultando Releases…';try{const release=await api(githubBase(r)+'/release','GET',undefined,{timeoutMs:20000});if(githubRepo!==r||!$('github-repo-dialog').open)return;box.replaceChildren();if(release.status!=='published'){box.textContent=release.message;return}box.append(node('h3',release.tag),developmentLink(release.url,'Abrir Release no GitHub'));for(const a of release.assets){const row=node('p','','small');row.append(developmentLink(a.url,a.name),document.createTextNode(` · ${(a.bytes/1048576).toFixed(2)} MB`));box.append(row)}if(!release.assets.length)box.append(node('p','Nenhum arquivo publicado.','small'))}catch(e){box.textContent=e.message}finally{b.disabled=false}})
 $('github-list').addEventListener('click',()=>githubList(1))
 $('github-prev').addEventListener('click',()=>githubList(githubPage-1))
 $('github-next').addEventListener('click',()=>githubList(githubPage+1))
 $('github-hide').addEventListener('click',()=>{$('github-results').hidden=true})
-for(const button of document.querySelectorAll('[data-vault-open]'))button.addEventListener('click',()=>{if(vaultDialog.open)return;if($('more-dialog').open)$('more-dialog').close();vaultReset();$('vault-feedback').textContent='';$('vault-atlas-section').open=true;vaultDialog.showModal();vaultRefresh()})
+function openProvider(provider){
+  if(!Object.hasOwn(providerNames,provider)||vaultBusy||vaultDialog.open)return;
+  selectedVaultProvider=provider;vaultReset();$('vault-feedback').textContent='';$('vault-title').textContent=providerNames[provider];
+  const mongo=provider==='mongo';$('vault-atlas-section').hidden=!mongo;$('vault-atlas-section').open=mongo;$('vault-credentials-section').hidden=mongo;$('vault-credentials-section').open=!mongo;
+  $('vault-provider-field').hidden=true;if(!mongo)vaultCredential.elements.namedItem('provider').value=provider;
+  vaultDialog.showModal();void vaultRefresh();
+}
+for(const button of document.querySelectorAll('[data-api-provider]'))button.addEventListener('click',()=>openProvider(button.dataset.apiProvider));
+async function refreshApisPage(){try{const s=await api('/api/vault/status');$('apis-status').textContent=s.configured&&s.driver?'Cofre configurado. Abra um provedor para gerenciar sua credencial.':s.driver?'Configure o MongoDB Atlas antes de cadastrar chaves.':'Instale o driver no cartão MongoDB Atlas.'}catch(e){$('apis-status').textContent=e.message}}
+let mongoGeneration=0,mongoCollection='',mongoPage=1,mongoFilter={},mongoExport=null
+async function refreshMongoPage(){
+  const gen=++mongoGeneration,status=$('mongo-status');status.textContent='Verificando conexão…';$('mongo-explorer').hidden=true;$('mongo-collection-detail').hidden=true;mongoCollection='';mongoExport=null;
+  try{const result=await api('/api/mongo/collections','GET',undefined,{timeoutMs:15000});if(gen!==mongoGeneration)return;status.textContent='Conectado ao banco '+result.database+'.';$('mongo-explorer').hidden=false;const list=$('mongo-collections');list.replaceChildren();for(const name of result.collections){const b=node('button','','module-tile outline');b.type='button';b.append(iconGraphic('folder'),node('strong',name));b.addEventListener('click',()=>openMongoCollection(name));list.append(b)}$('mongo-collection-note').textContent=result.collections.length?'Selecione uma coleção.':'Nenhuma coleção disponível. Coleções reservadas permanecem ocultas.'}catch(e){if(gen===mongoGeneration)status.textContent=e.message}
+}
+function openMongoCollection(name){mongoCollection=name;mongoFilter={};$('mongo-filter-form').reset();$('mongo-collection-name').textContent=name;$('mongo-collection-detail').hidden=false;void loadMongoDetail('documents',1)}
+async function loadMongoDetail(mode,page=1){if(!mongoCollection)return;const gen=++mongoGeneration;mongoExport=null;$('mongo-pagination').hidden=true;$('mongo-result').textContent='';$('mongo-result-note').textContent='Consultando…';$('mongo-filter-form').hidden=mode!=='documents';
+  try{const params=new URLSearchParams({collection:mongoCollection,operation:mode,page:String(page),...mongoFilter});const data=await api('/api/mongo/inspect?'+params,'GET',undefined,{timeoutMs:15000});if(gen!==mongoGeneration||currentAppRoute!=='mongo')return;$('mongo-result').textContent=JSON.stringify(data.result,null,2);$('mongo-result-note').textContent=mode==='documents'?`Página ${page} · ${data.result.length} documento(s)${data.truncated?' · Limite de tamanho atingido':''}`:'Consulta concluída.';if(mode==='documents'){mongoPage=page;mongoExport=data.result;$('mongo-pagination').hidden=false;$('mongo-prev').disabled=page<=1;$('mongo-next').disabled=!data.hasNext}}catch(e){if(gen===mongoGeneration)$('mongo-result-note').textContent=e.message}
+}
+$('mongo-documents').addEventListener('click',()=>loadMongoDetail('documents',1));$('mongo-indexes').addEventListener('click',()=>loadMongoDetail('indexes'));$('mongo-stats').addEventListener('click',()=>loadMongoDetail('stats'));
+$('mongo-filter-form').addEventListener('submit',e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget));mongoFilter=f.field.trim()?{field:f.field.trim(),value:f.value}:{};void loadMongoDetail('documents',1)})
+$('mongo-prev').addEventListener('click',()=>loadMongoDetail('documents',mongoPage-1));$('mongo-next').addEventListener('click',()=>loadMongoDetail('documents',mongoPage+1));
+$('mongo-export').addEventListener('click',()=>{if(!mongoExport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(mongoExport,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='mongo-documentos-pagina-'+mongoPage+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})
+$('mongo-refresh').addEventListener('click',refreshMongoPage)
+for(const b of document.querySelectorAll('[data-module-database]'))b.addEventListener('click',()=>{$('database-panel').open=true;$('database-panel').scrollIntoView({block:'start'})})
 $('vault-refresh').addEventListener('click',()=>{if(!vaultBusy)vaultRefresh()})
-vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultReset()})
-for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));form.elements.namedItem(field).value='';if(form===vaultConfig)form.elements.namedItem('password').value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
+vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultReset();if(currentAppRoute==='apis')void refreshApisPage()})
+for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));if(form===vaultCredential)payload.provider=selectedVaultProvider;form.elements.namedItem(field).value='';if(form===vaultConfig)form.elements.namedItem('password').value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
 
 // Ações autenticadas: sem compilação local e sem expor o token do cofre.
 async function loadGithubActions(project,box,button){
   if(button.disabled)return;button.disabled=true;box.replaceChildren(node('p','Consultando GitHub Actions…','small'))
-  const base=`/api/vault/github/projects/${project.id}`
+  const base=githubBase(project)
   try{
     const data=await api(base+'/actions','GET',undefined,{timeoutMs:20000});box.replaceChildren(node('h3','Workflows'))
     if(!data.workflows.length)box.append(node('p','Nenhum workflow acessível.','small'))
@@ -4282,7 +4316,7 @@ async function loadGithubActions(project,box,button){
       box.append(panel)
     }
     box.append(node('h3','Execuções recentes'));if(!data.runs.length)box.append(node('p','Nenhuma execução encontrada.','small'))
-    for(const r of data.runs){const panel=node('div','','panel');panel.append(node('p',r.name||`Execução ${r.id}`),node('p',`${r.branch} · ${r.status}${r.conclusion?' · '+r.conclusion:''}`,'small'),developmentLink(r.url,'Abrir execução, logs e artefatos no GitHub'));box.append(panel)}
+    for(const r of data.runs){const panel=node('div','','panel');panel.append(node('p',r.name||`Execução ${r.id}`),node('p',`${r.branch} · ${r.status}${r.conclusion?' · '+r.conclusion:''}`,'small'),developmentLink(r.url,'Abrir execução, logs e artefatos no GitHub'));if(['queued','in_progress','waiting','requested','pending'].includes(r.status)){const status=node('p','','small');const cancel=developmentButton('Cancelar execução',async()=>{if(cancel.disabled)return;if(!await confirmAction(`Cancelar a execução ${r.id} em ${project.repo}?`,'Cancelar execução'))return;cancel.disabled=true;try{await api(base+'/cancel','POST',{runId:r.id});status.textContent='Cancelamento solicitado. Atualize para conferir.'}catch(e){status.textContent=e.message;cancel.disabled=false}});panel.append(cancel,status)}box.append(panel)}
     box.append(node('p','Até 30 workflows e 20 execuções. Para logs e arquivos privados, entre no GitHub pelo navegador.','small muted'))
   }catch(e){box.replaceChildren(node('p',e.message,'small error'))}finally{button.disabled=false}
 }

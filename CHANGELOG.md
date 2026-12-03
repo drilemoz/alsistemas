@@ -1,3 +1,11 @@
+## 3.0.11 — Explorador MongoDB e operações diretas GitHub
+
+MongoDB: lista de coleções autorizadas no banco alsistemas, documentos paginados, consulta por igualdade de valor JSON simples, índices, estatísticas e exportação da página. Coleções reservadas e operações de escrita bloqueadas. GitHub: navegação e operações de Actions e Releases diretamente pelos repositórios retornados pelo token; cancelamento de execução com confirmação. Downloads usam links GitHub (privados exigem sessão GitHub). Upload de ZIP, gateway de IA e medição de consumo continuam pendentes. Nginx, portal e atualizador preservados.
+
+## 3.0.10 — Navegação modular e conexões
+
+Barra inferior: Início, Projetos, Domínios, Módulos, Mais. Módulos reais em grade com ícones. GitHub e APIs em páginas próprias, cadastro de projetos e conexão de cada provedor em pop-ups. MongoDB verifica conexão; exploração de dados prevista para 3.0.11. DNS legado permanece separado. Não alterados Nginx, portal, atualizador ou armazenamento de chaves.
+
 ## 3.0.9 — Importação MongoDB Atlas e área de transferência
 
 - Central de APIs: importar URI Atlas ou arquivo `.env` (até 64 KiB) localmente no navegador, sem executar comandos ou enviar o arquivo original.

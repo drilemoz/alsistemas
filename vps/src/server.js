@@ -34,7 +34,7 @@ import { listProjects as listDevelopmentProjects, getProject as getDevelopmentPr
 import { createVault } from './vault/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.9'
+const VERSION = '3.0.11'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -338,18 +338,26 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         }
         return fail(res,405,'Método não permitido')
       }
+      if (path.startsWith('/api/mongo/')) {
+        if(req.method!=='GET')return fail(res,405,'Somente leitura.');
+        if(!limit(ip,'mongo-browser',80))return fail(res,429,'Limite de consultas atingido.');
+        try{if(path==='/api/mongo/collections')return json(res,200,await vault.mongoCollections());if(path==='/api/mongo/inspect')return json(res,200,await vault.mongoInspect(new URL(req.url,origin).searchParams));return fail(res,404,'Operação desconhecida.')}catch(e){return fail(res,e.status||503,e.status?e.message:'MongoDB indisponível.')}
+      }
       if (path.startsWith('/api/vault/')) {
-        if (!limit(ip,'api-vault',20)) return fail(res,429,'Limite de consultas do cofre atingido.')
+        if (!limit(ip,'api-vault',100)) return fail(res,429,'Limite de consultas do cofre atingido.')
         try {
           if(path==='/api/vault/status' && req.method==='GET') return json(res,200,vault.status())
           if(path==='/api/vault/driver' && req.method==='GET') return json(res,200,await taskRunner({action:'mongo_driver_status'}))
           if(path==='/api/vault/driver' && req.method==='POST'){if(Object.keys(await body(req)).length)return fail(res,400,'Operação inválida');if(vault.status().driver)return fail(res,409,'Driver já instalado');return json(res,202,await taskRunner({action:'mongo_driver_install'}))}
           if(path==='/api/vault/github/repos' && req.method==='GET'){const page=new URL(req.url,origin).searchParams.get('page')||'1';return json(res,200,await vault.githubRepos(page))}
-          const gitProject=path.match(/^\/api\/vault\/github\/projects\/([a-f0-9]{24})\/(actions|dispatch|release)$/)
-          if(gitProject){
-            const project=getDevelopmentProject(gitProject[1]), operation=gitProject[2]
+          const gitProject=path.match(/^\/api\/vault\/github\/projects\/([a-f0-9]{24})\/(actions|dispatch|release|cancel)$/)
+          const directRepo=path.match(/^\/api\/vault\/github\/repositories\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(actions|dispatch|release|cancel)$/)
+          if(gitProject||directRepo){
+            const project=gitProject?getDevelopmentProject(gitProject[1]):{repo:directRepo[1]+'/'+directRepo[2],name:directRepo[2].slice(0,80),type:'other',packageId:'',installed:'',channel:'preview'}, operation=gitProject?gitProject[2]:directRepo[3]
+            if(!validateRepo(project.repo))return fail(res,400,'Repositório inválido.')
             if(operation==='actions'&&req.method==='GET')return json(res,200,await vault.githubActions(project.repo))
             if(operation==='release'&&req.method==='GET')return json(res,200,await vault.githubRelease(project))
+            if(operation==='cancel'&&req.method==='POST'){if(!limit(ip,'github-cancel',10))return fail(res,429,'Limite de cancelamentos atingido.');const result=await vault.githubCancel(project.repo,await body(req));audit('github_workflow_cancelled',{ip,name:project.repo,success:true});return json(res,202,result)}
             if(operation==='dispatch'&&req.method==='POST'){
               if(!limit(ip,'github-dispatch',5))return fail(res,429,'Limite de disparos atingido.')
               const result=await vault.githubDispatch(project.repo,await body(req));audit('github_workflow_dispatched',{ip,name:project.repo,success:true});return json(res,202,result)

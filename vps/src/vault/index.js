@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dataPath, readJson, writeJson } from '../store.js'
 import { validateRepo, readReleaseBytes } from '../updates.js'
+import { mongoCollections, inspectMongo } from './mongo-browser.js'
 import { lookupCatalogRelease } from '../catalog/index.js'
 
 const CONFIG='api-vault-mongo.json', KEY='api-vault.key', DB='alsistemas'
@@ -77,6 +78,9 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
   function repoPath(repo){if(!validateRepo(repo)||repo.split('/')[1]==='.')throw error('Repositório inválido.',400);return '/repos/'+repo}
   function resultList(data,key){if(!Array.isArray(data?.[key])||data[key].length>30)throw error('Resposta GitHub inválida.',502);return data[key]}
   return {
+    async mongoCollections(){return use(current(),mongoCollections)},
+    async mongoInspect(params){return use(current(),db=>inspectMongo(db,params))},
+    async githubCancel(repo,input){const base=repoPath(repo);if(!input||Object.keys(input).join(',')!=='runId'||!validId(input.runId))throw error('Execução inválida.',400);return githubRequest(await githubToken(),base+'/actions/runs/'+input.runId+'/cancel',{})},
     async githubActions(repo){
       const base=repoPath(repo),token=await githubToken()
       const [workflows,runs]=await Promise.all([githubRequest(token,base+'/actions/workflows?per_page=30'),githubRequest(token,base+'/actions/runs?per_page=20')])
