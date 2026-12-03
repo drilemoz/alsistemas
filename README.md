@@ -1,3 +1,9 @@
+## 3.0.3 — AL Sistemas: migração institucional e cofre MongoDB
+
+- Migração explícita de página provisória gerenciada: diagnóstico de conflitos, backup do vhost, certificado existente, verificação HTTPS e recuperação em caso de falha.
+- Cofre privado em APIs e Integrações: URI local/Atlas criptografada, driver oficial opcional, cadastro de tokens criptografados no MongoDB, sem .env e sem devolver chaves ao navegador.
+- Acesso aos provedores e quotas ainda não implementados; driver instalado separadamente. Atualizador 3.0.2 e workflow único preservados. Consulte [PORTAL-COFRE-3.0.3.md](vps/docs/PORTAL-COFRE-3.0.3.md).
+
 ## 3.0.2 — AL Sistemas: atualização e recuperação do Systemd
 
 - Sondagem real de serviço transitório em `system.slice` antes de alterar o núcleo; bloqueio seguro se falhar.

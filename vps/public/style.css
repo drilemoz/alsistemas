@@ -1252,3 +1252,6 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .development-card .dialog-actions{flex-wrap:wrap;justify-content:flex-start}
 .development-card h3{margin:.25rem 0}
 #development-form{margin:.75rem 0}
+
+/* 3.0.3: controles condicionais da migração e do cofre */
+#institutional-migrate[hidden],#vault-credential[hidden]{display:none!important}

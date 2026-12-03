@@ -680,7 +680,7 @@ def execute_task(task, root=PROJECTS, available=SITES_AVAILABLE, enabled=SITES_E
     if action in ('list_domain_redirects', 'save_domain_redirect', 'delete_domain_redirect'):
         return execute_redirect(task, available, enabled, runner)
     if action == 'institutional_portal':
-        return institutional_portal(task, available, enabled, runner)
+        return institutional_portal(task, available, enabled, runner, root=root, nginx_config=nginx_config)
     if action == 'database_inventory':
         if set(task) != {'action'}: raise TaskError('Consulta MariaDB inválida.')
         return database_inventory(runner)

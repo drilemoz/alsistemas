@@ -31,9 +31,10 @@ import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 import { connectivity } from './node_connectivity.js'
 
 import { listProjects as listDevelopmentProjects, getProject as getDevelopmentProject, saveProject as saveDevelopmentProject, removeProject as removeDevelopmentProject, lookupCatalogRelease } from './catalog/index.js'
+import { createVault } from './vault/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.2'
+const VERSION = '3.0.3'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -226,7 +227,7 @@ const snapshotMessages={
 export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosticOptions,
   hostingCatalog = () => projects(undefined,{withDomains:false}), retryDelay,
   hostStatus = hostRebootStatus, hostMonitor = hostOverview, siteHealth = hostSites, releaseLookup = checkRelease, projectReleaseLookup = lookupProjectRelease,
-  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory, tlsInventory = createTlsInventory(), nodeEnvironmentReader = nodeEnvironment, catalogReleaseLookup = lookupCatalogRelease } = {}) {
+  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory, tlsInventory = createTlsInventory(), nodeEnvironmentReader = nodeEnvironment, catalogReleaseLookup = lookupCatalogRelease, vault = createVault() } = {}) {
   const releaseCache = createReleaseCache({load:releaseLookup})
   const readHost = createReadCache(() => hostMonitor({transfers:0}), 3000)
   const readSites = createReadCache(siteHealth, 10000)
@@ -337,13 +338,23 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         }
         return fail(res,405,'Método não permitido')
       }
+      if (path.startsWith('/api/vault/')) {
+        if (!limit(ip,'api-vault',20)) return fail(res,429,'Limite de consultas do cofre atingido.')
+        try {
+          if(path==='/api/vault/status' && req.method==='GET') return json(res,200,vault.status())
+          if(path==='/api/vault/configure' && req.method==='POST'){const result=await vault.configure(await body(req));audit('api_vault_configured',{ip,success:true});return json(res,200,result)}
+          if(path==='/api/vault/credentials' && req.method==='GET')return json(res,200,await vault.list())
+          if(path==='/api/vault/credentials' && req.method==='POST'){const result=await vault.save(await body(req));audit('api_vault_saved',{ip,name:result.provider,success:true});return json(res,200,result)}
+          return fail(res,405,'Operação não permitida')
+        }catch(e){return fail(res,e.status||503,e.status?e.message:'Cofre indisponível.')}
+      }
       if (path === '/api/institutional/content' && req.method === 'GET') return json(res,200,getContent())
       if (path === '/api/institutional/content' && req.method === 'POST') {
         const content = saveContent(await body(req, 60 * 1024)); audit('institutional_content_saved',{ip,success:true}); return json(res,200,content)
       }
       if (path === '/api/institutional/publication' && ['GET','POST'].includes(req.method)) {
         const input = req.method === 'POST' ? await body(req) : {}
-        if (req.method === 'POST' && (Object.keys(input).join(',') !== 'operation' || !['prepare','publish'].includes(input.operation))) return fail(res,400,'Operação inválida')
+        if (req.method === 'POST' && (Object.keys(input).join(',') !== 'operation' || !['prepare','publish','migrate'].includes(input.operation))) return fail(res,400,'Operação inválida')
         if (req.method === 'POST' && !limit(ip,'institutional-publication',6)) return fail(res,429,'Limite de tentativas atingido')
         try { const result = await taskRunner({action:'institutional_portal',operation:input.operation || 'status'}); if(req.method==='POST') audit('institutional_publication',{ip,action:input.operation,success:true}); return json(res,200,result) }
         catch(error) { return fail(res,422,error.message) }

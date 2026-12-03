@@ -19,7 +19,7 @@ test('portal e painel em listeners separados, autenticação e CSRF no editor',a
  try{
   assert.equal((await fetch(u+'/')).status,200)
   assert.equal((await fetch(u+'/api/content')).status,200)
-  for(const route of ['/api/status','/api/session','/api/projects','/api/institutional/content','/api/updates','/app.js','/tutorial-instalacao.html','/constructor','/../store.js'])assert.equal((await fetch(u+route,{headers})).status,404,route)
+  for(const route of ['/api/vault/status','/api/vault/credentials','/api/status','/api/session','/api/projects','/api/institutional/content','/api/updates','/app.js','/tutorial-instalacao.html','/constructor','/../store.js'])assert.equal((await fetch(u+route,{headers})).status,404,route)
   assert.equal((await fetch(u+'/api/content',{method:'POST',headers,body:JSON.stringify(content)})).status,405)
   assert.equal((await fetch(p+'/api/institutional/content')).status,401)
   assert.equal((await fetch(p+'/api/institutional/content',{method:'POST',headers:{...headers,'X-CSRF-Token':'wrong'},body:JSON.stringify(content)})).status,403)
