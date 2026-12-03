@@ -1,3 +1,9 @@
+## 3.0.8 — Central de APIs direta e GitHub Actions
+
+- Atalho Central de APIs no menu Mais e na navegação desktop, com configuração Atlas e credenciais separadas. Integrações legadas preservadas. Aplicativos e consumo claramente identificados como indisponíveis até o gateway.
+- GitHub autenticado: workflows e execuções recentes dos projetos cadastrados, disparo mediante confirmação e referência explícita, e consulta de Releases privadas. Logs e arquivos são acessados por links oficiais, sem proxy de downloads e sem repassar o token ao navegador.
+- Token do cofre, sessão administrativa, CSRF, limites de requisições e auditoria de disparos. Sem alteração no atualizador, portal, MariaDB ou dependências. Consulte [GITHUB-3.0.8.md](vps/docs/GITHUB-3.0.8.md).
+
 ## 3.0.7 — Configuração guiada MongoDB Atlas
 
 - Central de APIs: modo Atlas padrão com string Drivers/hostname, usuário e senha separados; mantém URI completa para compatibilidade Atlas/local.

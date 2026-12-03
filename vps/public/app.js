@@ -4189,18 +4189,21 @@ function developmentRender(){
     appendLine(card,'Versão local',p.installed||'Não registrada');appendLine(card,'Canal',p.channel==='stable'?'Estável':'Inclui pré-Releases')
     const result=node('div','','hosting-stages');result.setAttribute('role','status')
     const actions=node('div','','dialog-actions')
-    const check=developmentButton('Consultar Release',async()=>{
-      check.disabled=true;result.replaceChildren(node('p','Consultando GitHub…','small'))
-      try{const r=await api(`/api/development/projects/${p.id}/release`,'GET',undefined,{timeoutMs:15000});result.replaceChildren()
+    const releaseCheck=async(authenticated=false)=>{
+      check.disabled=true;privateCheck.disabled=true;result.replaceChildren(node('p','Consultando GitHub…','small'))
+      try{const r=await api(authenticated?`/api/vault/github/projects/${p.id}/release`:`/api/development/projects/${p.id}/release`,'GET',undefined,{timeoutMs:15000});result.replaceChildren()
         if(r.status!=='published'){result.append(node('p',r.message,'small'));return}
         appendLine(result,'Release',r.tag+(r.prerelease?' (pré-Release)':''));appendLine(result,'Publicada',new Date(r.publishedAt).toLocaleString('pt-BR'));appendLine(result,'Comparação',({same:'Igual à versão registrada',different:'Tag diferente da versão registrada',unknown:'Sem versão local'})[r.comparison]);result.append(developmentLink(r.url,'Abrir Release no GitHub'))
         const apks=r.assets.filter(a=>a.apk);if(p.type==='android')result.append(node('p',apks.length?`${apks.length} APK(s) listado(s)`:'Nenhum APK listado nesta Release.','small'))
         for(const a of (p.type==='android'?apks:r.assets)){const row=node('p','','small');row.append(developmentLink(a.url,a.name),document.createTextNode(` · ${(a.bytes/1048576).toFixed(2)} MB`));result.append(row)}
         result.append(node('p','Metadados declarados pelo GitHub; arquivos e assinaturas não verificados.','small muted'))
-      }catch(e){result.replaceChildren(node('p',e.message,'small error'))}finally{check.disabled=false}
-    })
-    actions.append(check,developmentButton('Editar',()=>{if(!developmentBusy)developmentFormState(p)}),developmentButton('Remover',async()=>{if(developmentBusy)return;if(!await confirmAction(`Remover ${p.name} apenas do catálogo? O GitHub não será alterado.`,'Remover'))return;try{developmentBusy=true;await api(`/api/development/projects/${p.id}`,'DELETE');if(developmentEdit===p.id){developmentForm.classList.add('hidden');developmentEdit=null}await developmentLoad();developmentFeedback('Projeto removido do catálogo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false}}))
-    card.append(actions,result);list.append(card)
+      }catch(e){result.replaceChildren(node('p',e.message,'small error'))}finally{check.disabled=false;privateCheck.disabled=false}
+    }
+    const check=developmentButton('Release pública',()=>releaseCheck(false)),privateCheck=developmentButton('Release autenticada',()=>releaseCheck(true))
+    const workflowBox=node('div','','hosting-stages')
+    const workflows=developmentButton('Workflows e compilações',()=>loadGithubActions(p,workflowBox,workflows))
+    actions.append(check,privateCheck,workflows,developmentButton('Editar',()=>{if(!developmentBusy)developmentFormState(p)}),developmentButton('Remover',async()=>{if(developmentBusy)return;if(!await confirmAction(`Remover ${p.name} apenas do catálogo? O GitHub não será alterado.`,'Remover'))return;try{developmentBusy=true;await api(`/api/development/projects/${p.id}`,'DELETE');if(developmentEdit===p.id){developmentForm.classList.add('hidden');developmentEdit=null}await developmentLoad();developmentFeedback('Projeto removido do catálogo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false}}))
+    card.append(actions,result,workflowBox);list.append(card)
   }
 }
 async function developmentLoad(){const gen=++developmentGeneration;try{const items=await api('/api/development/projects');if(gen!==developmentGeneration)return;developmentItems=items;developmentRender();developmentFeedback(`${items.length} projeto(s) cadastrado(s).`)}catch(e){if(gen===developmentGeneration)developmentFeedback(e.message)}}
@@ -4226,13 +4229,13 @@ $('vault-mode').addEventListener('change',()=>{vaultConfig.elements.namedItem('p
 async function vaultRefresh(){
   clearTimeout(driverTimer)
   vaultConfig.querySelector('button').disabled=true;const status=$('vault-status'),list=$('vault-list'),box=$('vault-driver-box'),install=$('vault-driver-install'),detail=$('vault-driver-state')
-  list.replaceChildren();vaultCredential.hidden=true;box.hidden=true
+  list.replaceChildren();vaultCredential.hidden=true;$('vault-credentials-hint').hidden=false;box.hidden=true
   try{
     const state=await api('/api/vault/status')
     status.textContent=state.driver?(state.configured?'MongoDB configurado · verificando conexão':'MongoDB não configurado'):'Driver MongoDB necessário para conectar ao cofre.'
     vaultConfig.querySelector('button').disabled=!state.driver
     if(!state.driver){box.hidden=false;install.disabled=true;try{const job=await api('/api/vault/driver');const starting=job.busy||Date.now()<driverPendingUntil;install.disabled=starting;detail.textContent=starting?'Instalação em andamento…':job.activeState==='failed'?'Instalação falhou. Código '+job.exitCode+'. Consulte os logs do serviço alsistemas-mongo-driver-install.':'Instalação sob demanda; nenhum servidor MongoDB será instalado.';if(starting&&vaultDialog.open)driverTimer=setTimeout(vaultRefresh,15000)}catch(e){detail.textContent=e.message}}
-    if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;for(const item of items)appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
+    if(state.configured&&state.driver){const items=await api('/api/vault/credentials');status.textContent='MongoDB conectado · '+items.length+' credencial(is)';vaultCredential.hidden=false;$('vault-credentials-hint').hidden=true;for(const item of items)appendLine(list,item.provider,'Cadastrada · '+new Date(item.updatedAt).toLocaleString('pt-BR'))}
   }catch(e){status.textContent=e.message}
 }
 $('vault-driver-install').addEventListener('click',async()=>{if(vaultBusy)return;if(!await confirmAction('Instalar somente o driver Node.js oficial do MongoDB? Não será instalado um servidor de banco.','Instalar'))return;vaultBusy=true;$('vault-driver-install').disabled=true;try{await api('/api/vault/driver','POST',{}, {timeoutMs:30000});driverPendingUntil=Date.now()+30000;$('vault-feedback').textContent='Instalação solicitada. Consulte o andamento acima.'}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;await vaultRefresh()}})
@@ -4243,7 +4246,32 @@ $('github-list').addEventListener('click',()=>githubList(1))
 $('github-prev').addEventListener('click',()=>githubList(githubPage-1))
 $('github-next').addEventListener('click',()=>githubList(githubPage+1))
 $('github-hide').addEventListener('click',()=>{$('github-results').hidden=true})
-$('vault-open').addEventListener('click',()=>{vaultReset();$('vault-feedback').textContent='';vaultDialog.showModal();vaultRefresh()})
+for(const button of document.querySelectorAll('[data-vault-open]'))button.addEventListener('click',()=>{if(vaultDialog.open)return;if($('more-dialog').open)$('more-dialog').close();vaultReset();$('vault-feedback').textContent='';$('vault-atlas-section').open=true;vaultDialog.showModal();vaultRefresh()})
 $('vault-refresh').addEventListener('click',()=>{if(!vaultBusy)vaultRefresh()})
 vaultDialog.addEventListener('close',()=>{clearTimeout(driverTimer);vaultReset()})
 for(const [form,route,field,message] of [[vaultConfig,'configure','uri','Testar e substituir a conexão do cofre? O banco anterior não será alterado.'],[vaultCredential,'credentials','secret','Salvar ou substituir a chave deste provedor?']])form.addEventListener('submit',async e=>{e.preventDefault();if(vaultBusy)return;if(!await confirmAction(message,'Confirmar'))return;vaultBusy=true;const button=form.querySelector('button');button.disabled=true;try{const payload=Object.fromEntries(new FormData(form));form.elements.namedItem(field).value='';if(form===vaultConfig)form.elements.namedItem('password').value='';await api('/api/vault/'+route,'POST',payload,{timeoutMs:20000});$('vault-feedback').textContent='Salvo com sucesso.';await vaultRefresh()}catch(e){$('vault-feedback').textContent=e.message}finally{vaultBusy=false;button.disabled=false}})
+
+// Ações autenticadas: sem compilação local e sem expor o token do cofre.
+async function loadGithubActions(project,box,button){
+  if(button.disabled)return;button.disabled=true;box.replaceChildren(node('p','Consultando GitHub Actions…','small'))
+  const base=`/api/vault/github/projects/${project.id}`
+  try{
+    const data=await api(base+'/actions','GET',undefined,{timeoutMs:20000});box.replaceChildren(node('h3','Workflows'))
+    if(!data.workflows.length)box.append(node('p','Nenhum workflow acessível.','small'))
+    for(const w of data.workflows){
+      const panel=node('div','','panel');panel.append(node('p',w.name||`Workflow ${w.id}`),node('p',w.state,'small muted'))
+      if(w.state==='active'){
+        const label=node('label','Branch ou tag'),ref=node('input');ref.type='text';ref.placeholder='main';ref.maxLength=150;label.append(ref)
+        const run=developmentButton('Solicitar compilação',async()=>{
+          if(run.disabled)return;const branch=ref.value.trim();if(!branch){feedback.textContent='Informe a branch ou tag.';return}
+          run.disabled=true
+          try{if(!await confirmAction(`Disparar ${w.name||w.id} em ${project.repo}, referência ${branch}? A execução pode consumir minutos e realizar publicação conforme o workflow.`,'Disparar'))return;await api(base+'/dispatch','POST',{workflowId:w.id,ref:branch},{timeoutMs:20000});feedback.textContent='Solicitação aceita pelo GitHub. Atualize a lista para acompanhar a execução.'}catch(e){feedback.textContent=e.message}finally{run.disabled=false}
+        });const feedback=node('p','','small');feedback.setAttribute('role','status');panel.append(label,run,feedback)
+      }
+      box.append(panel)
+    }
+    box.append(node('h3','Execuções recentes'));if(!data.runs.length)box.append(node('p','Nenhuma execução encontrada.','small'))
+    for(const r of data.runs){const panel=node('div','','panel');panel.append(node('p',r.name||`Execução ${r.id}`),node('p',`${r.branch} · ${r.status}${r.conclusion?' · '+r.conclusion:''}`,'small'),developmentLink(r.url,'Abrir execução, logs e artefatos no GitHub'));box.append(panel)}
+    box.append(node('p','Até 30 workflows e 20 execuções. Para logs e arquivos privados, entre no GitHub pelo navegador.','small muted'))
+  }catch(e){box.replaceChildren(node('p',e.message,'small error'))}finally{button.disabled=false}
+}

@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dataPath, readJson, writeJson } from '../store.js'
 import { validateRepo, readReleaseBytes } from '../updates.js'
+import { lookupCatalogRelease } from '../catalog/index.js'
 
 const CONFIG='api-vault-mongo.json', KEY='api-vault.key', DB='alsistemas'
 const providers=['gemini','github','openai','groq','anthropic','cloudflare','spaceship']
@@ -49,12 +50,46 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
   let busy=false
   async function use(uri,fn){if(busy)throw error('Outra operação do cofre está em andamento.',409);busy=true;let client;try{client=clientFactory(uri);await client.connect();return await fn(client.db(DB))}catch(e){if(e.status)throw e;throw error('MongoDB indisponível ou sem permissão. Confira a URI, rede e usuário.',503)}finally{try{await client?.close()}catch{}busy=false}}
   function current(){const c=readJson(CONFIG);if(!c)throw error('Configure o MongoDB primeiro.',409);return open(c,'mongo-bootstrap')}
+  async function githubToken(){return use(current(),async db=>{const doc=await db.collection('api_credentials').findOne({_id:'github'});if(!doc?.encrypted)throw error('Cadastre o token GitHub na Central de APIs.',409);return open(doc.encrypted,'provider:github')})}
+  async function githubRequest(token, endpoint, payload){
+    try{
+      const response=await fetcher('https://api.github.com'+endpoint,{method:payload?'POST':'GET',headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','User-Agent':'AL-Sistemas','X-GitHub-Api-Version':'2022-11-28',...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),redirect:'error',signal:AbortSignal.timeout(10000)})
+      if(response.status===401)throw error('Token GitHub inválido ou expirado.',422)
+      if(response.status===403)throw error('GitHub recusou a operação. Confira as permissões Actions e os limites.',403)
+      if(response.status===404)throw error('Repositório ou workflow inacessível. Confira as permissões do token.',404)
+      if(response.status===422)throw error('GitHub rejeitou a solicitação. Confira a branch, os parâmetros obrigatórios e workflow_dispatch.',422)
+      if(response.status===429)throw error('Limite de consultas GitHub atingido.',429)
+      if(!response.ok)throw error(`GitHub: HTTP ${response.status}.`,502)
+      if(payload){try{await response.body?.cancel()}catch{};return {accepted:true}}
+      return JSON.parse((await readReleaseBytes(response,1024*1024)).toString('utf8'))
+    }catch(e){if(e.status)throw e;throw error(payload?'Não foi possível confirmar o disparo. Confira as execuções no GitHub antes de tentar novamente.':'Falha na consulta autenticada ao GitHub.',502)}
+  }
+  const validId=id=>Number.isSafeInteger(id)&&id>0
+  const safeText=(v,max=160)=>typeof v==='string'?v.slice(0,max):''
+  function repoPath(repo){if(!validateRepo(repo)||repo.split('/')[1]==='.')throw error('Repositório inválido.',400);return '/repos/'+repo}
+  function resultList(data,key){if(!Array.isArray(data?.[key])||data[key].length>30)throw error('Resposta GitHub inválida.',502);return data[key]}
   return {
+    async githubActions(repo){
+      const base=repoPath(repo),token=await githubToken()
+      const [workflows,runs]=await Promise.all([githubRequest(token,base+'/actions/workflows?per_page=30'),githubRequest(token,base+'/actions/runs?per_page=20')])
+      return {workflows:resultList(workflows,'workflows').filter(w=>w&&validId(w.id)).map(w=>({id:w.id,name:safeText(w.name),state:safeText(w.state,40)})),runs:resultList(runs,'workflow_runs').filter(r=>r&&validId(r.id)).map(r=>({id:r.id,name:safeText(r.name),branch:safeText(r.head_branch),status:safeText(r.status,40),conclusion:safeText(r.conclusion,40),createdAt:safeText(r.created_at,40),url:`https://github.com/${repo}/actions/runs/${r.id}`}))}
+    },
+    async githubDispatch(repo,input){
+      const base=repoPath(repo)
+      if(!input||Object.keys(input).sort().join(',')!=='ref,workflowId'||!validId(input.workflowId)||typeof input.ref!=='string'||input.ref.length>150||! /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(input.ref)||input.ref.includes('..')||input.ref.includes('//')||input.ref.endsWith('/'))throw error('Workflow ou branch inválidos.',400)
+      const token=await githubToken()
+      return githubRequest(token,base+'/actions/workflows/'+input.workflowId+'/dispatches',{ref:input.ref})
+    },
+    async githubRelease(project){
+      repoPath(project.repo)
+      const token=await githubToken()
+      return lookupCatalogRelease(project,(url,options)=>fetcher(url,{...options,headers:{...options.headers,Authorization:`Bearer ${token}`,'X-GitHub-Api-Version':'2022-11-28'}}))
+    },
     status(){return {configured:!!readJson(CONFIG),driver:driverReady(),database:DB,providers}},
     async configure(input){const uri=connectionUri(input);return use(uri,async db=>{await db.command({ping:1});await db.collection('api_credentials').findOne({}, {projection:{_id:1}});writeJson(CONFIG,seal(uri,'mongo-bootstrap',true));return {configured:true,connected:true}})},
     async githubRepos(page='1') {
       if(typeof page!=='string'||!/^([1-9]|[1-9][0-9]|100)$/.test(page))throw error('Página inválida.',400)
-      const token=await use(current(),async db=>{const doc=await db.collection('api_credentials').findOne({_id:'github'});if(!doc?.encrypted)throw error('Cadastre o token GitHub na Central de APIs.',409);return open(doc.encrypted,'provider:github')})
+      const token=await githubToken()
       // Never follow redirects or expose provider response bodies/authorization headers.
       let response, repos
       try{response=await fetcher(`https://api.github.com/user/repos?per_page=50&page=${page}&sort=updated&direction=desc`,{headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','User-Agent':'AL-Sistemas','X-GitHub-Api-Version':'2022-11-28'},redirect:'error',signal:AbortSignal.timeout(10000)})

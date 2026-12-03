@@ -18,9 +18,9 @@ test('Domínios usa o quarto atalho no celular e Atualizar abre o módulo por Ma
 
 test('Outros módulos é uma lista em uma coluna e todos os itens têm ícone', () => {
   const rows = [...more.matchAll(/<li>(.*?)<\/li>/g)]
-  assert.equal(rows.length, 10)
+  assert.equal(rows.length, 11)
   assert.match(more, /data-development-open[^>]*><svg[^>]*><use href="#i-code"/)
-  for (const [,row] of rows) assert.match(row, /<button.*(?:data-tab=|data-institutional-open|data-development-open).*<svg.*<use href="#i-.*<\/button>$/)
+  for (const [,row] of rows) assert.match(row, /<button.*(?:data-tab=|data-institutional-open|data-development-open|data-vault-open).*<svg.*<use href="#i-.*<\/button>$/)
   assert.match(css, /\.more-links\{[^}]*grid-template-columns:minmax\(0,1fr\)[^}]*overflow-y:auto/)
   assert.doesNotMatch(css, /\.more-links\{[^}]*grid-template-columns:1fr 1fr/)
 })
