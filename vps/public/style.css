@@ -1246,3 +1246,9 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .update-state-error,.update-step-list li.step-failed{color:var(--danger,#b42318);font-weight:700}.update-step-list li.step-failed{border-color:var(--danger,#b42318)}
 
 .institutional-project{margin:8px 0;padding:10px;display:grid;gap:6px} #institutional-dialog .popup-scroll{display:grid;gap:12px} #institutional-form{display:grid;gap:8px}
+
+/* Catálogo privado: ações compactas e nomes longos sem rolagem horizontal. */
+.development-card{min-width:0;overflow-wrap:anywhere;margin:0 0 .5rem}
+.development-card .dialog-actions{flex-wrap:wrap;justify-content:flex-start}
+.development-card h3{margin:.25rem 0}
+#development-form{margin:.75rem 0}

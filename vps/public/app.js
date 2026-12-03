@@ -4139,3 +4139,54 @@ $('institutional-add').addEventListener('click',()=>institutionalProject())
 $('institutional-refresh').addEventListener('click',institutionalStatus)
 institutionalForm.addEventListener('submit',async event=>{event.preventDefault();const button=$('institutional-save');button.disabled=true;try{const content=Object.fromEntries(['headline','description','contact'].map(key=>[key,institutionalForm.elements.namedItem(key).value]));content.projects=[...$('institutional-projects').children].map(row=>Object.fromEntries([...row.querySelectorAll('input')].map(input=>[input.name,input.value])));await api('/api/institutional/content','POST',content);institutionalFeedback('Conteúdo salvo. Já estará disponível se o portal estiver publicado.')}catch(e){institutionalFeedback(e.message)}finally{button.disabled=false}})
 for(const [id,operation] of [['institutional-prepare','prepare'],['institutional-publish','publish']])$(id).addEventListener('click',async()=>{if(institutionalBusy)return;if(!await confirmAction(operation==='prepare'?'Criar somente o vhost HTTP de validação do domínio institucional?':'Publicar o portal institucional em HTTPS? O certificado poderá ser solicitado ao Let’s Encrypt.','Confirmar'))return;institutionalBusy=true;$('institutional-prepare').disabled=true;$('institutional-publish').disabled=true;institutionalFeedback('Executando. Caso a conexão expire, verifique o estado antes de repetir.');try{await api('/api/institutional/publication','POST',{operation},{timeoutMs:135000});institutionalFeedback('Operação concluída. Confira o estado e o acesso externo.')}catch(e){institutionalFeedback(e.message+' Verifique novamente antes de repetir.')}finally{institutionalBusy=false;await institutionalStatus()}})
+
+// Central privada de desenvolvimento; consultas públicas e explícitas ao GitHub.
+const developmentDialog=$('development-dialog'), developmentForm=$('development-form')
+let developmentItems=[],developmentEdit=null,developmentBusy=false,developmentGeneration=0
+const developmentFields=['name','repo','type','packageId','installed','channel']
+const developmentTypes={android:'Android',web:'Web',service:'Serviço',other:'Outro'}
+function developmentFeedback(message){$('development-feedback').textContent=message}
+function developmentFormState(project=null){
+  developmentEdit=project?.id??null
+  developmentForm.reset()
+  for(const key of developmentFields) if(project) developmentForm.elements.namedItem(key).value=project[key]
+  $('development-form-title').textContent=project?'Editar projeto':'Novo projeto'
+  developmentForm.classList.remove('hidden');developmentPackageState();developmentForm.elements.namedItem('name').focus()
+}
+function developmentPackageState(){const f=developmentForm.elements;f.namedItem('packageId').disabled=f.namedItem('type').value!=='android';if(f.namedItem('packageId').disabled)f.namedItem('packageId').value=''}
+function developmentLink(url,label){const a=node('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
+function developmentButton(label,callback){const b=node('button',label,'outline');b.type='button';b.addEventListener('click',callback);return b}
+function developmentRender(){
+  const list=$('development-list');list.replaceChildren()
+  const query=$('development-filter').value.trim().toLowerCase()
+  const items=developmentItems.filter(p=>[p.name,p.repo,p.packageId].some(v=>v.toLowerCase().includes(query)))
+  if(!items.length){list.append(node('p',query?'Nenhum projeto encontrado.':'Nenhum projeto cadastrado.','small muted'));return}
+  for(const p of items){
+    const card=node('article','','panel');card.classList.add('development-card')
+    card.append(node('h3',p.name),node('p',`${developmentTypes[p.type]} • ${p.repo}`,'small muted'))
+    if(p.packageId)card.append(node('p',p.packageId,'small'))
+    appendLine(card,'Versão local',p.installed||'Não registrada');appendLine(card,'Canal',p.channel==='stable'?'Estável':'Inclui pré-Releases')
+    const result=node('div','','hosting-stages');result.setAttribute('role','status')
+    const actions=node('div','','dialog-actions')
+    const check=developmentButton('Consultar Release',async()=>{
+      check.disabled=true;result.replaceChildren(node('p','Consultando GitHub…','small'))
+      try{const r=await api(`/api/development/projects/${p.id}/release`,'GET',undefined,{timeoutMs:15000});result.replaceChildren()
+        if(r.status!=='published'){result.append(node('p',r.message,'small'));return}
+        appendLine(result,'Release',r.tag+(r.prerelease?' (pré-Release)':''));appendLine(result,'Publicada',new Date(r.publishedAt).toLocaleString('pt-BR'));appendLine(result,'Comparação',({same:'Igual à versão registrada',different:'Tag diferente da versão registrada',unknown:'Sem versão local'})[r.comparison]);result.append(developmentLink(r.url,'Abrir Release no GitHub'))
+        const apks=r.assets.filter(a=>a.apk);if(p.type==='android')result.append(node('p',apks.length?`${apks.length} APK(s) listado(s)`:'Nenhum APK listado nesta Release.','small'))
+        for(const a of (p.type==='android'?apks:r.assets)){const row=node('p','','small');row.append(developmentLink(a.url,a.name),document.createTextNode(` · ${(a.bytes/1048576).toFixed(2)} MB`));result.append(row)}
+        result.append(node('p','Metadados declarados pelo GitHub; arquivos e assinaturas não verificados.','small muted'))
+      }catch(e){result.replaceChildren(node('p',e.message,'small error'))}finally{check.disabled=false}
+    })
+    actions.append(check,developmentButton('Editar',()=>{if(!developmentBusy)developmentFormState(p)}),developmentButton('Remover',async()=>{if(developmentBusy)return;if(!await confirmAction(`Remover ${p.name} apenas do catálogo? O GitHub não será alterado.`,'Remover'))return;try{developmentBusy=true;await api(`/api/development/projects/${p.id}`,'DELETE');if(developmentEdit===p.id){developmentForm.classList.add('hidden');developmentEdit=null}await developmentLoad();developmentFeedback('Projeto removido do catálogo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false}}))
+    card.append(actions,result);list.append(card)
+  }
+}
+async function developmentLoad(){const gen=++developmentGeneration;try{const items=await api('/api/development/projects');if(gen!==developmentGeneration)return;developmentItems=items;developmentRender();developmentFeedback(`${items.length} projeto(s) cadastrado(s).`)}catch(e){if(gen===developmentGeneration)developmentFeedback(e.message)}}
+for(const b of document.querySelectorAll('[data-development-open]'))b.addEventListener('click',()=>{if(!developmentDialog.open){if($('more-dialog').open)$('more-dialog').close();developmentDialog.showModal();developmentItems=[];developmentRender();developmentForm.classList.add('hidden');developmentEdit=null;developmentFeedback('Carregando…');developmentLoad()}})
+$('development-new').addEventListener('click',()=>{if(!developmentBusy)developmentFormState()})
+$('development-refresh').addEventListener('click',()=>{if(!developmentBusy)developmentLoad()})
+$('development-filter').addEventListener('input',developmentRender)
+$('development-cancel').addEventListener('click',()=>{if(!developmentBusy){developmentEdit=null;developmentForm.classList.add('hidden')}})
+developmentForm.elements.namedItem('type').addEventListener('change',developmentPackageState)
+developmentForm.addEventListener('submit',async e=>{e.preventDefault();if(developmentBusy)return;developmentBusy=true;$('development-save').disabled=true;const id=developmentEdit;try{const payload=Object.fromEntries(developmentFields.map(key=>[key,developmentForm.elements.namedItem(key).value]));await api(`/api/development/projects${id?'/'+id:''}`,id?'PUT':'POST',payload);developmentForm.classList.add('hidden');developmentEdit=null;await developmentLoad();developmentFeedback('Projeto salvo.')}catch(e){developmentFeedback(e.message)}finally{developmentBusy=false;$('development-save').disabled=false}})

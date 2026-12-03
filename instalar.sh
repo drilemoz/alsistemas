@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AL Sistemas 3.0.0: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
+# AL Sistemas 3.0.1: instalador Ubuntu 24.04 (uma VPS, sem multisservidor)
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 umask 027

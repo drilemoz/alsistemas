@@ -30,9 +30,10 @@ import { hostingWorkflow, ipv4Hint, validateHosting } from './hosting.js'
 import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 import { connectivity } from './node_connectivity.js'
 
+import { listProjects as listDevelopmentProjects, getProject as getDevelopmentProject, saveProject as saveDevelopmentProject, removeProject as removeDevelopmentProject, lookupCatalogRelease } from './catalog/index.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.0'
+const VERSION = '3.0.1'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -225,7 +226,7 @@ const snapshotMessages={
 export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosticOptions,
   hostingCatalog = () => projects(undefined,{withDomains:false}), retryDelay,
   hostStatus = hostRebootStatus, hostMonitor = hostOverview, siteHealth = hostSites, releaseLookup = checkRelease, projectReleaseLookup = lookupProjectRelease,
-  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory, tlsInventory = createTlsInventory(), nodeEnvironmentReader = nodeEnvironment } = {}) {
+  ec2Reader = createEc2Reader(), ebsSnapshots = createEbsSnapshots({readEc2:ec2Reader}), terminalOptions = {}, timersReader = timerInventory, tlsInventory = createTlsInventory(), nodeEnvironmentReader = nodeEnvironment, catalogReleaseLookup = lookupCatalogRelease } = {}) {
   const releaseCache = createReleaseCache({load:releaseLookup})
   const readHost = createReadCache(() => hostMonitor({transfers:0}), 3000)
   const readSites = createReadCache(siteHealth, 10000)
@@ -316,6 +317,26 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
       const sess = sessionFrom(req)
       if (!sess) return fail(res, 401, 'Autenticação necessária')
       if (!csrfSafe.has(req.method) && !constantEquals(req.headers['x-csrf-token'], sess.csrf)) return fail(res, 403, 'CSRF inválido')
+      if (path === '/api/development/projects' && req.method === 'GET') return json(res,200,listDevelopmentProjects())
+      if (path === '/api/development/projects' && req.method === 'POST') {
+        if (!limit(ip,'development-write',40)) return fail(res,429,'Limite de alterações atingido.')
+        const saved=saveDevelopmentProject(await body(req)); audit('development_project_created',{ip,name:saved.name,success:true}); return json(res,201,saved)
+      }
+      const developmentRoute=/^\/api\/development\/projects\/([a-f0-9]{24})(\/release)?$/.exec(path)
+      if (developmentRoute) {
+        const [,id,release]=developmentRoute
+        if (release && req.method==='GET') {
+          if (!limit(ip,'development-release',20)) return fail(res,429,'Limite de consultas atingido.')
+          const project=getDevelopmentProject(id)
+          try {return json(res,200,await catalogReleaseLookup(project))} catch(error){return fail(res,error.status||502,error.status?error.message:'Não foi possível consultar o GitHub.')}
+        }
+        if (!release && ['PUT','DELETE'].includes(req.method)) {
+          if (!limit(ip,'development-write',40)) return fail(res,429,'Limite de alterações atingido.')
+          if(req.method==='PUT'){const saved=saveDevelopmentProject(await body(req),id);audit('development_project_updated',{ip,name:saved.name,success:true});return json(res,200,saved)}
+          const project=getDevelopmentProject(id);removeDevelopmentProject(id);audit('development_project_removed',{ip,name:project.name,success:true});return json(res,200,{ok:true})
+        }
+        return fail(res,405,'Método não permitido')
+      }
       if (path === '/api/institutional/content' && req.method === 'GET') return json(res,200,getContent())
       if (path === '/api/institutional/content' && req.method === 'POST') {
         const content = saveContent(await body(req, 60 * 1024)); audit('institutional_content_saved',{ip,success:true}); return json(res,200,content)

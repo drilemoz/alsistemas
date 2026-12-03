@@ -1,3 +1,10 @@
+## 3.0.1 — AL Sistemas: central privada de desenvolvimento
+
+- Cadastro, edição, remoção local e filtro de projetos GitHub; identificador Android e versão local declarada.
+- Consulta explícita de Releases públicas, incluindo pré-Releases, com APKs e links de download. Sem tokens, instalação automática ou alterações remotas.
+- API autenticada, CSRF, limitação de consultas, armazenamento persistente privado e isolamento do portal.
+- Atualizador, hospedagem, MariaDB e workflow único preservados. Consulte [DESENVOLVIMENTO-3.0.1.md](vps/docs/DESENVOLVIMENTO-3.0.1.md).
+
 ## 3.0.0 — AL Sistemas: início da unificação
 
 - Identidade oficial AL Sistemas; base 2.1.6 e contratos de atualização preservados.
