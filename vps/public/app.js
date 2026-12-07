@@ -1,13 +1,14 @@
 'use strict'
 const $ = id => document.getElementById(id)
 let csrf = ''
+let devicesGeneration = 0
 let updateMethod = 'github'
 let bootstrap = ''
 let challenge = ''
 let noticeTimeout = null
 let auditEvents = []
 let auditFilter = 'all'
-const shown = name => { if(name!=='dashboard') syncClear(); for (const id of ['setup', 'login', 'dashboard']) $(id).classList.toggle('hidden', id !== name) }
+const shown = name => { if(name!=='dashboard') { syncClear(); devicesClear(); } for (const id of ['setup', 'login', 'dashboard']) $(id).classList.toggle('hidden', id !== name) }
 function notice(text, error = false) {
   if (noticeTimeout) clearTimeout(noticeTimeout)
   $('message').textContent = text
@@ -633,7 +634,7 @@ const projectOverviewCache = new Map()
 const projectOverviewTtlMs = 30_000
 const projectNumber = new Intl.NumberFormat('pt-BR')
 let currentAppRoute = 'overview'
-const mainTabs = new Set(['overview', 'projects', 'services', 'terminal', 'backups', 'updates', 'dependencies', 'integrations', 'domains', 'security', 'audit', 'help', 'modules', 'apis', 'mongo', 'github', 'vercel', 'sync'])
+const mainTabs = new Set(['overview', 'projects', 'services', 'terminal', 'backups', 'updates', 'dependencies', 'integrations', 'domains', 'security', 'audit', 'help', 'modules', 'apis', 'mongo', 'github', 'vercel', 'sync', 'devices'])
 const projectSections = new Set(['diagnostics', 'permissions', 'updates', 'backups', 'logs', 'progress'])
 function appRouteFromUrl() {
   try { return decodeURIComponent(location.hash.replace(/^#/, '')) || 'overview' }
@@ -655,6 +656,7 @@ function showAppRoute(route, { keepPopup = null } = {}) {
     closePanelPopups(keepPopup)
   }
   if (currentAppRoute==='terminal' && route!=='terminal') terminalSetExpanded(false)
+  if (currentAppRoute === 'devices' && route !== 'devices') devicesClear()
   currentAppRoute = route
   const genericPermissions = /^project\/([A-Za-z0-9][A-Za-z0-9._-]{0,79})\/permissions$/.exec(route)
   const genericInformation = /^project\/([A-Za-z0-9][A-Za-z0-9._-]{0,79})\/(insights|activity|runtime-logs|backup-center)$/.exec(route)
@@ -694,6 +696,7 @@ function showAppRoute(route, { keepPopup = null } = {}) {
     void refreshRelease()
   }
   paintRelease()
+  if (route === 'devices') void devicesRefresh()
   if (route === 'sync') void syncRefresh()
   if (route === 'apis') void refreshApisPage()
   if (route === 'vercel') void vercelRefresh()
@@ -4495,3 +4498,65 @@ async function syncBackups(app){
  }catch(e){if(active())note.textContent=e.message}
 }
 $('sync-backup-dialog').addEventListener('close',()=>{syncBackupGeneration++;$('sync-backup-items').replaceChildren();$('sync-backup-note').textContent='';$('sync-backup-create').onclick=null;$('sync-backup-create').disabled=true});
+
+// Aparelhos: visualização administrativa dos vínculos existentes, sem nova coleta.
+function devicesClear() {
+  devicesGeneration++
+  for (const id of ['devices-summary','devices-list']) $(id).replaceChildren()
+  $('devices-note').textContent = ''
+}
+function devicesDate(value) {
+  const date = value ? new Date(value) : null
+  return date && Number.isFinite(date.getTime()) ? date.toLocaleString('pt-BR') : 'Não informado'
+}
+function devicesRender(data) {
+  const summary = $('devices-summary'), list = $('devices-list')
+  const rows = data.devices, apps = new Map(data.applications.map(a => [a._id,a.name]))
+  summary.replaceChildren(); list.replaceChildren()
+  const recent = rows.filter(d => d.status === 'recente').length
+  const alerts = rows.reduce((total,d) => total + (d.alerts || []).length,0)
+  for (const [label,value] of [['Vínculos listados',rows.length],['Recentes (10 min)',recent],['Alertas',alerts]]) {
+    const stat = node('div','','stat'); stat.append(node('div',label),node('strong',String(value))); summary.append(stat)
+  }
+  const statuses = {recente:'Recente','sem comunicação':'Sem comunicação',aguardando:'Aguardando relatório','pareamento pendente':'Pareamento pendente',expirado:'Expirado',revogado:'Revogado'}
+  const nets = {wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'}
+  const alertNames = {no_recent_report:'Sem relatório recente',low_battery:'Bateria baixa',sync_error:'Erro de sincronização'}
+  for (const d of rows) {
+    const card = node('article','','panel device-card'), header = node('div','','device-card-heading'), identity = node('div','','device-identity')
+    const icon = document.createElementNS('http://www.w3.org/2000/svg','svg'); icon.setAttribute('class','icon device-glyph'); icon.setAttribute('aria-hidden','true'); const use = document.createElementNS('http://www.w3.org/2000/svg','use'); use.setAttribute('href','#i-smartphone'); icon.append(use)
+    identity.append(node('h3',d.label),node('p',apps.get(d.appId) || d.appId,'small muted'))
+    header.append(icon,identity,node('span',statuses[d.status] || 'Indeterminado','pill'+(d.status==='recente'?' good':''))); card.append(header)
+    const t = d.revokedAt || d.status === 'expirado' ? null : d.telemetry
+    const metrics = node('div','','device-metrics')
+    for (const [label,value] of [['Bateria',Number.isInteger(t?.batteryPercent)?`${t.batteryPercent}%`:'—'],['Rede',nets[t?.network] || '—'],['Pendências',d.report && !d.revokedAt && d.status!=='expirado'?String(d.report.pending):'—']]) {
+      const metric=node('div','','device-metric'); metric.append(node('span',label,'small muted'),node('strong',value)); metrics.append(metric)
+    }
+    card.append(metrics)
+    appendLine(card,'Último relatório',devicesDate(d.lastSeen))
+    if(t) {
+      appendLine(card,'Amostra de telemetria',devicesDate(t.serverTime))
+      appendLine(card,'Temperatura da bateria',Number.isFinite(t.batteryTemperatureC)?`${t.batteryTemperatureC} °C`:'Não informada')
+      appendLine(card,'Carregamento',typeof t.charging==='boolean'?(t.charging?'Carregando':'Não carregando'):'Não informado')
+    } else card.append(node('p','Telemetria indisponível ou não autorizada.','small muted'))
+    if(d.report && !d.revokedAt && d.status!=='expirado') appendLine(card,'Versão do aplicativo',String(d.report.appVersion))
+    for(const alert of d.alerts || []) card.append(node('p',alertNames[alert] || 'Alerta de sincronização','small bad'))
+    list.append(card)
+  }
+  if(!rows.length) list.append(node('p','Nenhum aparelho vinculado. Use Gerenciar vínculos para cadastrar um aplicativo e vincular um dispositivo.','panel muted'))
+}
+async function devicesRefresh() {
+  const session=csrf; devicesClear(); const generation=devicesGeneration
+  const active=()=>!!session && csrf===session && generation===devicesGeneration && currentAppRoute==='devices'
+  if(!active()) return
+  $('devices-note').textContent='Consultando Atlas…'
+  try {
+    const data=await api('/api/sync/admin/overview','GET',undefined,{timeoutMs:15000})
+    if(!active()) return
+    devicesRender(data)
+    $('devices-note').textContent='Últimas informações declaradas pelos aplicativos. Comunicação recente não comprova presença online. Lista limitada a 200 vínculos.'
+  } catch(error) {
+    if(!active()) return
+    devicesClear(); $('devices-note').textContent='Não foi possível consultar os aparelhos. '+error.message+' Tente atualizar ou confira a conexão Atlas em Sincronização.'
+  }
+}
+$('devices-refresh').addEventListener('click',()=>void devicesRefresh())

@@ -7,18 +7,18 @@ const html = read('index.html'), css = read('style.css'), app = read('app.js'), 
 const nav = html.match(/<nav[^>]+class="bottom-nav">[\s\S]*?<\/nav>/)?.[0]
 const more = html.match(/<ul class="more-links"[^>]*>[\s\S]*?<\/ul>/)?.[0]
 
-test('Domínios usa o quarto atalho no celular e Atualizar abre o módulo por Mais', () => {
-  assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map(match => match[1]), ['overview','projects','domains','modules'])
-  assert.match(nav, /data-tab="domains"[^>]*><svg[^>]*><use href="#i-globe"><\/use><\/svg>Domínios/)
+test('Aparelhos ocupa o terceiro atalho e Domínios e Atualizar ficam em Mais', () => {
+  assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map(match => match[1]), ['overview','projects','devices','modules'])
+  assert.match(nav, /data-tab="devices"[^>]*><svg[^>]*><use href="#i-smartphone"><\/use><\/svg>Aparelhos/)
   assert.match(nav, /aria-controls="more-dialog"/)
   assert.match(more, /data-tab="updates"[^>]*><svg[^>]*><use href="#i-updates"/)
-  assert.doesNotMatch(more, /data-tab="domains"/)
+  assert.match(more, /data-tab="domains"/)
   assert.match(app, /more-links \[aria-current="page"\]/)
 })
 
 test('Outros módulos é uma lista em uma coluna e todos os itens têm ícone', () => {
   const rows = [...more.matchAll(/<li>(.*?)<\/li>/g)]
-  assert.equal(rows.length, 4)
+  assert.equal(rows.length, 5)
   assert.match(nav, /data-tab="modules"[^>]*><svg[^>]*><use href="#i-grid"/)
   for (const [,row] of rows) assert.match(row, /<button.*(?:data-tab=|data-institutional-open|data-development-open|data-vault-open).*<svg.*<use href="#i-.*<\/button>$/)
   assert.match(css, /\.more-links\{[^}]*grid-template-columns:minmax\(0,1fr\)[^}]*overflow-y:auto/)

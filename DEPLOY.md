@@ -1,3 +1,13 @@
+## 3.0.43 — Painel administrativo: módulos compactos e Aparelhos (3.0.42–3.0.43 agrupadas)
+
+- Grade principal de módulos com três colunas, cartões compactos, nomes e dicas acessíveis; grade interna de APIs preservada. Aparelhos na navegação móvel e lateral, Domínios em Mais no celular.
+- Consulta administrativa dos vínculos existentes, contadores de comunicação recente e alertas, última telemetria autorizada e estado de sincronização. Sem coleta adicional, sem migração e sem mudança de API ou workflow. Consulte `vps/docs/APARELHOS-3.0.43.md`.
+
+## 3.0.41 — Portal institucional: renovação visual e responsividade (3.0.40–3.0.41 agrupadas)
+
+- Portal público com identidade visual, ilustração vetorial local, destaque institucional, cartões de projetos, contato e navegação responsiva. Tema claro/escuro pelo sistema, foco visível, navegação por teclado e redução de movimento.
+- Contagem real dos projetos, estado vazio e recuperação de falha de carregamento. Conteúdo existente e editor administrativo preservados. Sem dependências novas, mudanças de CSP, API, banco, Nginx, atualizador ou sincronização. Consulte `vps/docs/PORTAL-VISUAL-3.0.41.md`.
+
 ## 3.0.39 — Central de Sincronização: backups e alertas (3.0.38–3.0.39 agrupadas)
 
 - Backups administrativos das preferências autorizadas, até 10 por aplicativo, com restauração condicional, exclusão explícita e estimativa de bytes JSON. Sem cópia de segredos ou dados arbitrários.

@@ -1333,3 +1333,15 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .apis-header-actions{margin-left:auto;display:flex;gap:6px;min-width:0}.apis-header-actions button{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:9px 8px;min-width:0;white-space:nowrap;font-size:.8rem}.apis-header-actions .icon{width:16px;height:16px}.api-configured span{color:var(--accent,#1766bb);font-weight:600}.apis-check{display:flex;gap:8px;align-items:center;justify-content:flex-start;margin:8px 0}.apis-check input[type=checkbox]{width:auto;min-width:20px;flex:none}.apis-check [hidden],#apis-import-dialog [hidden],#apis-export-dialog [hidden]{display:none!important}@media(max-width:360px){#page-apis .module-heading{gap:6px}.apis-header-actions{gap:4px}.apis-header-actions button{padding:8px 5px;font-size:.72rem}.apis-header-actions .icon{width:14px;height:14px}}
 
 #page-apis .api-failed span{color:#d14343;font-weight:600}
+
+/* 3.0.43 — grade compacta exclusivamente em Módulos e visão Aparelhos. */
+#page-modules .module-grid-compact{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+#page-modules .module-tile.outline{min-height:86px;padding:10px 4px;gap:7px;background:var(--surface);font-size:clamp(.67rem,2.7vw,.87rem);line-height:1.2}
+#page-modules .module-tile .icon{width:25px;height:25px}
+#page-modules .module-tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#page-modules [data-tab="mongo"] .icon,#page-modules [data-tab="services"] .icon{color:var(--success)}
+#page-modules [data-tab="github"] .icon,#page-modules [data-tab="vercel"] .icon,#page-modules [data-tab="terminal"] .icon{color:var(--text)}
+#page-modules [href="/personal-vault.html"] .icon{color:var(--accent)}
+.devices-heading{justify-content:space-between}.devices-actions{margin-bottom:12px}.devices-actions button{gap:6px}
+.devices-summary,.device-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.devices-summary .stat{padding:9px;overflow-wrap:anywhere}.device-card-heading{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.device-card-heading .device-glyph{color:var(--accent);width:30px;height:30px;flex:none}.device-identity{flex:1;min-width:0;overflow-wrap:anywhere}.device-identity h3,.device-identity p{margin:0}.device-card-heading .pill{max-width:100%;overflow-wrap:anywhere}.device-metric{min-width:0;background:var(--bg);border-radius:9px;text-align:center;padding:8px 3px;overflow-wrap:anywhere}.device-metric strong{display:block;margin-top:4px;font-size:.9rem}.device-card .line{font-size:.85rem}.device-card .line>div{min-width:0;overflow-wrap:anywhere}
