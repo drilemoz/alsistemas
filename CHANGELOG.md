@@ -1,3 +1,17 @@
+## 3.0.67 — GitHub: explorador de arquivos (3.0.66–3.0.67 agrupadas)
+
+- Explorador somente leitura de árvores Git por branch, navegação de pastas, pesquisa local, README e prévia UTF-8 sem execução; download autenticado de arquivos de até 1 MiB com verificação do hash Git. Prévia até 256 KiB, até 1.000 itens por pasta, objetos especiais não abertos. Sem dependências ou migração; consulte `vps/docs/GITHUB-ARQUIVOS-3.0.67.md`.
+
+## 3.0.65 — GitHub: visão geral e commits (3.0.64–3.0.65 agrupadas)
+
+- Visão geral por ícone de informação: descrição, linguagem, visibilidade, branch padrão, atualização e último push. Consulta explícita; seleção e paginação de branches, histórico de commits por branch e link individual.
+- Comparação de tag publicada com a versão registrada no catálogo, sem inferir ordem ou instalação real. Rota de commits GET autenticada e limitada; sem novas dependências, migração ou mudanças no workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.65.md`.
+
+## 3.0.63 — GitHub: revisão e publicação ZIP (3.0.62–3.0.63 agrupadas)
+
+- Fluxo de publicação em três etapas: branch de destino, ZIP e revisão. Resumo de arquivos novos, modificados, iguais e ignorados; pesquisa e filtros locais, caminhos paginados em grupos de 100; versão, versionCode e pacote extraídos do ZIP quando identificáveis.
+- Prévia invalidada ao mudar arquivo, branch ou opção de pasta raiz; confirmação explícita e controle de operações concorrentes no formulário. Histórico de até 20 publicações observadas na sessão, sem armazenamento permanente nem consultas adicionais. Sem alteração de endpoints, dependências, banco ou workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.63.md`.
+
 ## 3.0.61 — GitHub: favoritos persistentes e arquivos (3.0.60–3.0.61 agrupadas)
 
 - Favoritos persistidos em arquivo privado da VPS, até 200 nomes normalizados, sem credenciais e sem Atlas. Rotas administrativas com sessão, CSRF para alterações e limite de requisições. Atualização por item; estado em memória limpo ao sair.

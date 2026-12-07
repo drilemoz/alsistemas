@@ -9,6 +9,7 @@ const shaOk=s=>typeof s==='string'&&/^[a-f0-9]{40}$/.test(s)
 const idOk=n=>Number.isSafeInteger(n)&&n>0
 const branchOk=s=>typeof s==='string'&&s.length<=150&&/^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(s)&&!s.includes('..')&&!s.includes('//')&&!s.endsWith('/')&&!s.endsWith('.')&&s.split('/').every(p=>!p.startsWith('.')&&!p.endsWith('.lock'))
 const text=(s,max=200)=>typeof s==='string'?s.slice(0,max):''
+const date=s=>typeof s==='string'&&Number.isFinite(Date.parse(s))?new Date(s).toISOString():null
 const hash=b=>crypto.createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex')
 const repoBase=r=>{if(!validateRepo(r)||r.split('/').some(p=>p==='.'||p==='..'))throw err('Repositório inválido.');return '/repos/'+r}
 const encodedBranch=s=>s.split('/').map(encodeURIComponent).join('/')
@@ -51,14 +52,41 @@ export function createGithubManager({token,fetcher=fetch,parse=async(file,strip)
       job.commit=c.sha;job.progress=100;job.state='completed'
     }catch(e){job.error=e.status?e.message:'Falha na publicação. Confira a branch no GitHub.';job.state='failed'}finally{job.files=[];expire(job)}
   }
+  // Read immutable Git objects, never follow URLs or execute repository content.
+  async function readBlob(repo,sha){
+    const b=repoBase(repo);if(!shaOk(sha))throw err('Hash inválido.');
+    const t=await token(),v=await request(t,b+'/git/blobs/'+sha);
+    if(!Number.isSafeInteger(v.size)||v.size<0||v.size>1048576)throw err('Arquivo acima do limite de 1 MiB.',413);
+    if(v.encoding!=='base64'||typeof v.content!=='string')throw err('Conteúdo GitHub inválido.',502);
+    const encoded=v.content.replace(/\s/g,'');
+    if(!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))throw err('Conteúdo GitHub inválido.',502);
+    const bytes=Buffer.from(encoded,'base64');if(bytes.length!==v.size||hash(bytes)!==sha)throw err('Integridade do arquivo não confirmada.',502);
+    return bytes;
+  }
   return {
+    async tree(repo,branch,treeSha=null){
+      const b=repoBase(repo);if(treeSha!==null?!shaOk(treeSha):!branchOk(branch))throw err('Branch ou árvore inválida.');
+      const t=await token();let sha=treeSha,commit=null;
+      if(sha===null){commit=await head(t,b,branch);const c=await request(t,b+'/git/commits/'+commit);sha=c.tree?.sha;if(!shaOk(sha))throw err('Árvore inválida.',502)}
+      const v=await request(t,b+'/git/trees/'+sha);if(!Array.isArray(v.tree))throw err('Árvore inválida.',502);
+      const items=v.tree.filter(x=>typeof x.path==='string'&&x.path.length>0&&x.path.length<=255&&!/[\x00-\x1f\x7f/]/.test(x.path)&&x.path!=='.'&&x.path!=='..'&&shaOk(x.sha)).map(x=>({name:x.path,sha:x.sha,type:x.type==='tree'&&x.mode==='040000'?'dir':x.type==='blob'&&['100644','100755'].includes(x.mode)?'file':'special',size:Number.isSafeInteger(x.size)&&x.size>=0?x.size:null}));
+      items.sort((a,b)=>(a.type==='dir'?0:1)-(b.type==='dir'?0:1)||a.name.localeCompare(b.name));
+      return {sha,commit,items:items.slice(0,1000),truncated:v.truncated!==false||items.length!==v.tree.length||items.length>1000};
+    },
+    async file(repo,sha){const bytes=await readBlob(repo,sha);let content=null;if(bytes.length<=262144&&!bytes.includes(0)){try{content=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{}}return {size:bytes.length,content}},
+    async fileDownload(repo,sha){return readBlob(repo,sha)},
     async preview(repo,session,branch,file,strip){const b=repoBase(repo);if(!branchOk(branch))throw err('Branch inválida.');if(busy||active?.state==='running')throw err('Outra publicação em andamento.',409);busy=true;try{const t=await token(),h=await head(t,b,branch),c=await request(t,b+'/git/commits/'+h);if(!shaOk(c.tree?.sha))throw err('Árvore inválida.',502);const tree=await request(t,b+'/git/trees/'+c.tree.sha+'?recursive=1');if(tree.truncated!==false)throw err('Árvore GitHub truncada; não é seguro comparar.',422);const old=new Map(list(tree.tree,50000).map(x=>[x.path,x]));const source=await parse(file,strip),changes=[],files=[];let unchanged=0
       for(const f of source.files){const existing=old.get(f.path);if(existing&&existing.type!=='blob')throw err('Conflito arquivo/pasta: '+f.path,409);if(existing&& !['100644','100755'].includes(existing.mode))throw err('Conflito com link ou arquivo especial: '+f.path,409);const parts=f.path.split('/');for(let i=1;i<parts.length;i++){const p=old.get(parts.slice(0,i).join('/'));if(p&&p.type!=='tree')throw err('Conflito de caminho: '+f.path,409)}const sha=hash(Buffer.from(f.data,'base64'));if(existing?.sha===sha&&existing.mode===f.mode){unchanged++;continue}changes.push({path:f.path,operation:existing?'modified':'added'});files.push(f)}
       clear();active={id:crypto.randomBytes(24).toString('hex'),repo,session,branch,head:h,tree:c.tree.sha,changes,files,ignored:source.ignored,bytes:source.bytes,metadata:metadata(source.files),unchanged,state:'preview'};expire(active);return summary(active)
     }finally{busy=false}},
     start(repo,session,input){if(busy)throw err('Outra prévia em andamento.',409);const j=jobFor(repo,session,input.id);if(j.state!=='preview'||!j.files.length||typeof input.message!=='string'||!input.message.trim()||input.message.length>250||input.confirm!==j.branch)throw err('Confirme a branch e informe a mensagem de commit.');j.state='running';clearTimeout(j.timer);void commit(j,input.message.trim());return summary(j)},
     status(repo,session,id){return summary(jobFor(repo,session,id))},
-    async info(repo,page='1'){const t=await token(),b=repoBase(repo),p=validPage(page);const [r,branches]=await Promise.all([request(t,b),request(t,b+'/branches?per_page=30&page='+p)]);return {defaultBranch:text(r.default_branch),archived:r.archived===true,private:r.private===true,branches:list(branches,30).filter(x=>branchOk(x.name)).map(x=>({name:x.name,protected:x.protected===true,sha:shaOk(x.commit?.sha)?x.commit.sha:null})),hasNext:branches.length===30}},
+    async info(repo,page='1'){const t=await token(),b=repoBase(repo),p=validPage(page);const [r,branches]=await Promise.all([request(t,b),request(t,b+'/branches?per_page=30&page='+p)]);return {description:text(r.description,500),language:text(r.language,80),updatedAt:date(r.updated_at),pushedAt:date(r.pushed_at),defaultBranch:text(r.default_branch),archived:r.archived===true,private:r.private===true,branches:list(branches,30).filter(x=>branchOk(x.name)).map(x=>({name:x.name,protected:x.protected===true,sha:shaOk(x.commit?.sha)?x.commit.sha:null})),hasNext:branches.length===30}},
+    async commits(repo,branch,page='1'){
+      const b=repoBase(repo),p=validPage(page);if(!branchOk(branch))throw err('Branch inválida.');const t=await token();
+      const rows=list(await request(t,b+'/commits?'+new URLSearchParams({sha:branch,per_page:'20',page:p})),20);
+      return {items:rows.filter(x=>shaOk(x.sha)).map(x=>({sha:x.sha,message:text(x.commit?.message,500),author:text(x.commit?.author?.name,120),date:date(x.commit?.committer?.date)})),hasNext:rows.length===20};
+    },
     async branch(repo,input){const b=repoBase(repo);if(!branchOk(input.name)||!branchOk(input.from))throw err('Nome ou branch de origem inválida.');const t=await token(),h=await head(t,b,input.from);const ref=await request(t,b+'/git/refs','POST',{ref:'refs/heads/'+input.name,sha:h});return {created:ref.ref==='refs/heads/'+input.name}},
     async releases(repo,page='1'){const t=await token(),b=repoBase(repo),p=validPage(page),rows=list(await request(t,b+'/releases?per_page=20&page='+p),20);return {releases:rows.filter(x=>idOk(x.id)).map(x=>({id:x.id,tag:text(x.tag_name),draft:x.draft===true,prerelease:x.prerelease===true,assets:list(x.assets||[],200).filter(a=>idOk(a.id)).map(a=>({id:a.id,name:text(a.name),bytes:Number.isSafeInteger(a.size)?a.size:0}))})),hasNext:rows.length===20}},
     async artifacts(repo,runId){if(!idOk(runId))throw err('Execução inválida.');const t=await token(),b=repoBase(repo),r=await request(t,b+'/actions/runs/'+runId+'/artifacts?per_page=100');return {artifacts:list(r.artifacts,100).filter(a=>idOk(a.id)).map(a=>({id:a.id,name:text(a.name),expired:a.expired===true,bytes:Number.isSafeInteger(a.size_in_bytes)?a.size_in_bytes:0}))}},

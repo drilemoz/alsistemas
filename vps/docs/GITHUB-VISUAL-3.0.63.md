@@ -1,0 +1,5 @@
+# GitHub — 3.0.63
+
+O fluxo ZIP tem três etapas: branch de destino, seleção do arquivo e revisão. Branches carregadas continuam limitadas a 30. A prévia apresenta contagens e caminhos, não diferenças linha por linha. Metadados identificados são os declarados no ZIP, não uma verificação da versão instalada; valores múltiplos exigem revisão. Arquivos ausentes são preservados. Limites e validações do backend permanecem iguais. Mudar a branch, arquivo ou opção de pasta raiz invalida a prévia local. O servidor confirma a referência e rejeita alterações concorrentes da branch.
+
+O histórico apresenta até 20 publicações observadas, em memória da sessão, com horário da observação, branch e estado recebido; não é uma auditoria completa do GitHub. A consulta do último envio depende do ID e da validade do trabalho no servidor (15 minutos após o término); uma prévia posterior pode substituir o trabalho anterior. Fechar a janela interrompe a consulta, não a publicação já solicitada. Não há repetição automática de commit. Em erro de rede, consulte o último envio e confira o GitHub antes de repetir. Não foram alteradas as rotas, o cofre, o banco ou o workflow.

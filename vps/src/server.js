@@ -38,7 +38,7 @@ import { createVault } from './vault/index.js'
 import { getPersonalVault, savePersonalVault, MAX_VAULT_BYTES } from './vault/personal.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.61'
+const VERSION = '3.0.67'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -395,6 +395,14 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           if(op==='source-commit'&&req.method==='POST'){const result=manager.start(repo,sess.key,await body(req));audit('github_source_requested',{ip,name:repo,success:true});return json(res,202,result)}
           if(op==='source-status'&&req.method==='GET')return json(res,200,manager.status(repo,sess.key,q.get('id')))
           if(op==='info'&&req.method==='GET')return json(res,200,await manager.info(repo,q.get('page')||'1'))
+          if(op==='tree'&&req.method==='GET')return json(res,200,await manager.tree(repo,q.get('branch'),q.get('sha')),{'cache-control':'no-store'})
+          if(op==='file'&&req.method==='GET')return json(res,200,await manager.file(repo,q.get('sha')),{'cache-control':'no-store'})
+          if(op==='file-download'&&req.method==='GET'){
+            const bytes=await manager.fileDownload(repo,q.get('sha')),name=q.get('name')||'arquivo';
+            const safe=name.replace(/[^a-zA-Z0-9._-]/g,'_').slice(0,150).replace(/^\.+/,'')||'arquivo';
+            res.writeHead(200,{'content-type':'application/octet-stream','content-disposition':`attachment; filename="${safe}"`,'content-length':bytes.length,'cache-control':'no-store','x-content-type-options':'nosniff'});return res.end(bytes)
+          }
+          if(op==='commits'&&req.method==='GET')return json(res,200,await manager.commits(repo,q.get('branch'),q.get('page')||'1'),{'cache-control':'no-store'})
           if(op==='branches'&&req.method==='POST'){const r=await manager.branch(repo,await body(req));audit('github_branch_created',{ip,name:repo,success:true});return json(res,201,r)}
           if(op==='releases'&&req.method==='GET')return json(res,200,await manager.releases(repo,q.get('page')||'1'))
           if(op==='artifacts'&&req.method==='GET')return json(res,200,await manager.artifacts(repo,Number(q.get('run'))))
