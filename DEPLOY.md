@@ -1,3 +1,8 @@
+## 3.0.57 — GitHub: acompanhamento, filtros e APKs (3.0.56–3.0.57 agrupadas)
+
+- Filtro local por estado das últimas 20 execuções; atualização manual preserva formulário de workflows. Acompanhamento opcional a cada 60 segundos apenas na seção Builds do diálogo aberto, visível, com sessão válida; pausa em falhas e encerra ao trocar seção. Avisos locais das transições observadas para concluído (até 10), sem push.
+- APKs agrupados pela arquitetura identificada no nome, sem presumir arquitetura ausente; nomes e downloads originais preservados. Seleção ZIP informa nome e tamanho, publicação mostra progresso retornado pelo servidor. Sem novos endpoints, dependências, migração ou workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.57.md`.
+
 ## 3.0.55 — GitHub: pesquisa, builds e downloads compactos (3.0.54–3.0.55 agrupadas)
 
 - Pesquisa por lupa compartilhada entre catálogo e página carregada de repositórios, linhas compactas, atalhos de atualização e configuração, ações secundárias recolhidas.

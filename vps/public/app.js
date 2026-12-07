@@ -2505,7 +2505,7 @@ $('logout').addEventListener('click', async () => {
   try {
     await api('/api/logout', 'POST')
     resetTerminalView()
-    githubRepositories=[];githubRepo=null;githubSourceJobs.clear();mongoDatabase='alsistemas';developmentItems=[];developmentGeneration++;mongoGeneration++;mongoExport=null;$('github-repositories').replaceChildren();$('development-list').replaceChildren();$('mongo-result').textContent='';$('mongo-collections').replaceChildren();
+    stopGithubWatch();githubRepositories=[];githubRepo=null;githubSourceJobs.clear();mongoDatabase='alsistemas';developmentItems=[];developmentGeneration++;mongoGeneration++;mongoExport=null;$('github-repositories').replaceChildren();$('development-list').replaceChildren();$('mongo-result').textContent='';$('mongo-collections').replaceChildren();
     csrf = ''
     stopOverviewRefresh()
     resetServiceView()
@@ -3323,7 +3323,7 @@ $('revoke-devices').addEventListener('submit', e => {
     await api('/api/security/revoke-all', 'POST', {})
     e.target.reset()
     resetTerminalView()
-    githubRepositories=[];githubRepo=null;githubSourceJobs.clear();mongoDatabase='alsistemas';developmentItems=[];developmentGeneration++;mongoGeneration++;mongoExport=null;$('github-repositories').replaceChildren();$('development-list').replaceChildren();$('mongo-result').textContent='';$('mongo-collections').replaceChildren();
+    stopGithubWatch();githubRepositories=[];githubRepo=null;githubSourceJobs.clear();mongoDatabase='alsistemas';developmentItems=[];developmentGeneration++;mongoGeneration++;mongoExport=null;$('github-repositories').replaceChildren();$('development-list').replaceChildren();$('mongo-result').textContent='';$('mongo-collections').replaceChildren();
     csrf = ''
     hostSample=null;hostSiteSample=null;hostReboot=null
     resetDashboardOverview()
@@ -4183,6 +4183,16 @@ function githubPill(text,variant=''){return node('span',text,['pill','github-pil
 function githubActionButton(label,icon,callback,compact=false){const b=node('button','',compact?'outline button-small github-compact-action':'outline');b.type='button';b.append(iconGraphic(icon),document.createTextNode(' '+label));b.addEventListener('click',callback);return b}
 function githubIconButton(label,icon,callback){const b=node('button','','outline icon-button github-icon-action');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.append(iconGraphic(icon));b.addEventListener('click',callback);return b}
 function githubIconLink(url,label,icon='download'){const a=developmentLink(url,'');a.className='outline icon-button button-link github-icon-action';a.title=label;a.setAttribute('aria-label',label);a.append(iconGraphic(icon));return a}
+const githubAbiOrder=['arm64-v8a','armeabi-v7a','x86_64','x86','universal','APK sem arquitetura indicada','Outros arquivos']
+function githubAssetArchitecture(name){
+  const value=String(name||'').toLowerCase();if(!value.endsWith('.apk'))return 'Outros arquivos';
+  for(const abi of githubAbiOrder.slice(0,5))if(new RegExp('(?:^|[._-])'+abi+'(?=[._-]|$)').test(value))return abi;
+  return 'APK sem arquitetura indicada'
+}
+function githubGroupedAssets(where,assets,makeRow){
+  const groups=new Map();for(const asset of assets){const key=githubAssetArchitecture(asset.name);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(asset)}
+  for(const key of githubAbiOrder){const items=groups.get(key);if(!items)continue;where.append(node('h4',key,'github-asset-group'));for(const asset of items)where.append(makeRow(asset))}
+}
 function githubAssetRow(asset,url,remove=null){const row=node('div','','github-asset-row'),name=node('div','','github-asset-name');name.append(node('strong',asset.name,'break-text'));if(Number.isFinite(asset.bytes))name.append(node('span',`${(asset.bytes/1048576).toFixed(2)} MB`,'small muted'));if(asset.expired)name.append(node('span','Expirado','small muted'));row.append(name);if(!asset.expired)row.append(githubIconLink(url,'Baixar '+asset.name));if(remove)row.append(githubIconButton('Excluir '+asset.name,'trash',remove));return row}
 const githubRunActive=status=>['queued','in_progress','waiting','requested','pending'].includes(status)
 function githubRunState(run){const state=run.conclusion||run.status;return ({success:['Sucesso','good'],failure:['Falha','bad'],cancelled:['Cancelado',''],timed_out:['Tempo esgotado','bad'],action_required:['Ação necessária','bad'],in_progress:['Em andamento','running'],queued:['Na fila','running'],waiting:['Aguardando','running'],requested:['Solicitada','running'],pending:['Pendente','running'],completed:['Concluída',''],skipped:['Ignorada',''],neutral:['Neutra','']})[state]||[state||'Desconhecido','']}
@@ -4214,7 +4224,7 @@ function developmentRender(){
         if(r.status!=='published'){result.append(node('p',r.message,'small'));return}
         const overview=node('div','','github-fact-grid');overview.append(githubRepoMetaCard('Release',r.tag+(r.prerelease?' · pré-Release':'')),githubRepoMetaCard('Publicada',new Date(r.publishedAt).toLocaleString('pt-BR')),githubRepoMetaCard('Comparação',({same:'Igual à registrada',different:'Tag diferente',unknown:'Sem versão local'})[r.comparison]));result.append(overview,developmentLink(r.url,'Abrir Release no GitHub'))
         const apks=r.assets.filter(a=>a.apk);if(p.type==='android')result.append(node('p',apks.length?`${apks.length} APK(s) listado(s)`:'Nenhum APK listado nesta Release.','small'))
-        for(const a of (p.type==='android'?apks:r.assets)){result.append(githubAssetRow(a,a.url))}
+        githubGroupedAssets(result,p.type==='android'?apks:r.assets,a=>githubAssetRow(a,a.url))
         result.append(node('p','Metadados declarados pelo GitHub; arquivos e assinaturas não verificados.','small muted'))
       }catch(e){result.replaceChildren(node('p',e.message,'small error'))}finally{check.disabled=false;privateCheck.disabled=false}
     }
@@ -4358,7 +4368,10 @@ function renderGithubRepos(){
 async function githubList(page=1){if(githubBusy)return;githubBusy=true;const session=csrf,section=$('github-results'),list=$('github-repositories');section.hidden=false;$('github-page-note').textContent='';list.replaceChildren(node('p','Consultando GitHub…','small'));$('github-prev').disabled=true;$('github-next').disabled=true
   try{const result=await api('/api/vault/github/repos?page='+page,'GET',undefined,{timeoutMs:20000});if(csrf!==session||currentAppRoute!=='github')return;githubPage=result.page;githubRepositories=result.repositories;renderGithubRepos();$('github-next').disabled=!result.hasNext;$('github-prev').disabled=githubPage<=1;$('github-page-note').textContent=`Página ${githubPage} · ${githubRepositories.length} repositório(s) carregado(s)`}catch(e){if(csrf===session&&currentAppRoute==='github'){githubRepositories=[];list.replaceChildren(node('p',e.message,'small error'))}}finally{githubBusy=false}}
 $('github-repo-filter').addEventListener('input',renderGithubRepos)
+let githubWatchStop=null
+function stopGithubWatch(){if(githubWatchStop)githubWatchStop();githubWatchStop=null}
 function setGithubRepoSection(active=''){
+  stopGithubWatch();
   for(const id of ['github-repo-actions','github-repo-release','github-repo-source','github-repo-manage']){const b=$(id);b.classList.toggle('github-section-active',id===active);b.setAttribute('aria-pressed',String(id===active))}
   const area=node('div','','hosting-stages github-view');$('github-repo-result').replaceChildren(area);return area
 }
@@ -4368,9 +4381,9 @@ function renderGithubRepoHome(repo){
   area.append(node('p','Escolha uma seção para consultar o repositório.','small muted'),facts)
 }
 function openGithubRepo(r){githubRepo=r;$('github-repo-title').textContent=r.repo;$('github-repo-link').href='https://github.com/'+r.repo;renderGithubRepoHome(r);$('github-repo-dialog').showModal()}
-$('github-repo-dialog').addEventListener('close',()=>{githubRepo=null;$('github-repo-result').replaceChildren()})
+$('github-repo-dialog').addEventListener('close',()=>{stopGithubWatch();githubRepo=null;$('github-repo-result').replaceChildren()})
 $('github-repo-actions').addEventListener('click',()=>{if(githubRepo){const box=setGithubRepoSection('github-repo-actions');void loadGithubActions(githubRepo,box,$('github-repo-actions'))}})
-$('github-repo-release').addEventListener('click',async()=>{if(!githubRepo)return;const r=githubRepo,b=$('github-repo-release'),box=setGithubRepoSection('github-repo-release');b.disabled=true;box.textContent='Consultando Releases…';try{const release=await api(githubBase(r)+'/release','GET',undefined,{timeoutMs:20000});if(!box.isConnected||githubRepo!==r||!$('github-repo-dialog').open)return;box.replaceChildren();if(release.status!=='published'){box.append(node('p',release.message,'small'));return}const head=node('div','','github-section-heading');head.append(node('h3',release.tag,'break-text'),githubIconLink(release.url,'Abrir Release no GitHub','external'));box.append(head,node('p',`${release.assets.length} arquivo(s) · ${release.prerelease?'Pré-Release':'Publicada'}`,'small muted'));for(const a of release.assets)box.append(githubAssetRow(a,a.url));if(!release.assets.length)box.append(node('p','Nenhum arquivo publicado.','small'))}catch(e){if(box.isConnected)box.textContent=e.message}finally{b.disabled=false}})
+$('github-repo-release').addEventListener('click',async()=>{if(!githubRepo)return;const r=githubRepo,b=$('github-repo-release'),box=setGithubRepoSection('github-repo-release');b.disabled=true;box.textContent='Consultando Releases…';try{const release=await api(githubBase(r)+'/release','GET',undefined,{timeoutMs:20000});if(!box.isConnected||githubRepo!==r||!$('github-repo-dialog').open)return;box.replaceChildren();if(release.status!=='published'){box.append(node('p',release.message,'small'));return}const head=node('div','','github-section-heading');head.append(node('h3',release.tag,'break-text'),githubIconLink(release.url,'Abrir Release no GitHub','external'));box.append(head,node('p',`${release.assets.length} arquivo(s) · ${release.prerelease?'Pré-Release':'Publicada'}`,'small muted'));githubGroupedAssets(box,release.assets,a=>githubAssetRow(a,a.url));if(!release.assets.length)box.append(node('p','Nenhum arquivo publicado.','small'))}catch(e){if(box.isConnected)box.textContent=e.message}finally{b.disabled=false}})
 $('github-list').addEventListener('click',()=>githubList(1))
 $('github-prev').addEventListener('click',()=>githubList(githubPage-1))
 $('github-next').addEventListener('click',()=>githubList(githubPage+1))
@@ -4445,11 +4458,29 @@ for(const [form,route,message] of [[vaultConfig,'configure','Testar e substituir
 })
 
 // Ações autenticadas: sem compilação local e sem expor o token do cofre.
+function githubRunMatches(run,filter){
+  if(filter==='active')return githubRunActive(run.status);
+  if(filter==='success')return run.conclusion==='success';
+  if(filter==='failure')return ['failure','timed_out','action_required','startup_failure'].includes(run.conclusion);
+  if(filter==='other')return !githubRunActive(run.status)&&!githubRunMatches(run,'success')&&!githubRunMatches(run,'failure');
+  return true
+}
+function githubFinishedRuns(previous,next){const active=new Set(previous.filter(r=>githubRunActive(r.status)).map(r=>r.id));return next.filter(r=>active.has(r.id)&&r.status==='completed')}
 async function loadGithubActions(project,box,button){
   if(button.disabled)return;button.disabled=true;box.replaceChildren(node('p','Consultando GitHub Actions…','small'))
-  const base=githubBase(project)
+  const base=githubBase(project),session=csrf,modal=box.closest('#github-repo-dialog');
+  const valid=()=>box.isConnected&&csrf===session&&currentAppRoute==='github'&&(!modal||(modal.open&&githubRepo===project));
   try{
-    const data=await api(base+'/actions','GET',undefined,{timeoutMs:20000});if(!box.isConnected)return;box.replaceChildren();const summary=node('div','','github-section-heading');const running=data.runs.filter(r=>githubRunActive(r.status)).length;summary.append(node('h3',`${running} em andamento / fila`),githubIconButton('Atualizar execuções','updates',()=>void loadGithubActions(project,box,button)));box.append(summary,node('h3','Workflows'))
+    const data=await api(base+'/actions','GET',undefined,{timeoutMs:20000});if(!valid())return;box.replaceChildren();
+    const summary=node('div','','github-section-heading'),count=node('h3',''),refresh=githubIconButton('Atualizar execuções','updates',()=>void refreshRuns());summary.append(count,refresh);box.append(summary);
+    const controls=node('div','','github-build-controls'),filter=node('select'),note=node('p','','small muted'),messages=node('div','','github-build-notices');note.setAttribute('role','status');messages.setAttribute('aria-live','polite');
+    filter.setAttribute('aria-label','Filtrar execuções por estado');for(const [id,label] of [['all','Todas'],['active','Em andamento / fila'],['success','Sucesso'],['failure','Falhas'],['other','Outras concluídas']])filter.add(new Option(label,id));
+    controls.append(filter);let watching=false,timer=null,busy=false,runs=data.runs,history=[];
+    const watch=node('button','Acompanhar','outline button-small');watch.type='button';watch.setAttribute('aria-pressed','false');
+    function stop(){watching=false;clearTimeout(timer);timer=null;watch.textContent='Acompanhar';watch.setAttribute('aria-pressed','false')}
+    function schedule(){clearTimeout(timer);if(watching&&valid())timer=setTimeout(()=>{if(!valid()){stop();return}if(document.hidden||$('confirm-dialog').open||box.querySelector('button:disabled')||box.contains(document.activeElement)&&document.activeElement.matches('input,textarea')){schedule();return}void refreshRuns()},60000);else stop()}
+    if(modal){controls.append(watch);githubWatchStop=stop;watch.onclick=()=>{if(watching){stop();return}watching=true;watch.textContent='Pausar';watch.setAttribute('aria-pressed','true');schedule()}}
+    const alerts=node('details','','github-disclosure github-build-alerts'),alertTitle=node('summary','Avisos desta sessão (0)');alerts.append(alertTitle,messages);box.append(controls,note,alerts,node('h3','Workflows'));
     if(!data.workflows.length)box.append(node('p','Nenhum workflow acessível.','small'))
     for(const w of data.workflows){
       const panel=node('div','','panel github-workflow-card');panel.append(node('strong',w.name||`Workflow ${w.id}`),node('p',w.state==='active'?'Ativo':w.state,'small muted'))
@@ -4458,15 +4489,22 @@ async function loadGithubActions(project,box,button){
         const run=developmentButton('Solicitar compilação',async()=>{
           if(run.disabled)return;const branch=ref.value.trim();if(!branch){feedback.textContent='Informe a branch ou tag.';return}
           run.disabled=true
-          try{if(!await confirmAction(`Disparar ${w.name||w.id} em ${project.repo}, referência ${branch}? A execução pode consumir minutos e realizar publicação conforme o workflow.`,'Disparar'))return;await api(base+'/dispatch','POST',{workflowId:w.id,ref:branch},{timeoutMs:20000});feedback.textContent='Solicitação aceita pelo GitHub. Atualize a lista para acompanhar a execução.'}catch(e){feedback.textContent=e.message}finally{run.disabled=false}
+          try{if(!await confirmAction(`Disparar ${w.name||w.id} em ${project.repo}, referência ${branch}? A execução pode consumir minutos e realizar publicação conforme o workflow.`,'Disparar')||!panel.isConnected||csrf!==session)return;await api(base+'/dispatch','POST',{workflowId:w.id,ref:branch},{timeoutMs:20000});feedback.textContent='Solicitação aceita pelo GitHub. Atualize a lista para acompanhar a execução.'}catch(e){feedback.textContent=e.message}finally{run.disabled=false}
         });const feedback=node('p','','small');feedback.setAttribute('role','status');panel.append(label,run,feedback)
       }
       box.append(panel)
     }
-    box.append(node('h3','Execuções recentes'));if(!data.runs.length)box.append(node('p','Nenhuma execução encontrada.','small'))
-    for(const r of data.runs){const panel=node('article','','panel github-run-card'),head=node('div','','github-section-heading'),main=node('div','','github-asset-name'),state=githubRunState(r);main.append(node('strong',r.name||`Execução ${r.id}`,'break-text'),node('span',`${r.branch||'—'} · #${r.id}`,'small muted'));head.append(main,githubPill(state[0],state[1]));const actions=node('div','','github-run-actions');actions.append(githubIconLink(r.url,'Abrir execução no GitHub','external'),githubIconLink(githubManagerUrl(project,'download',{kind:'logs',id:r.id}),'Baixar logs ZIP'),githubIconButton('Artefatos','package',()=>showGithubArtifacts(project,r.id,panel)));panel.append(head,actions);if(githubRunActive(r.status)){const status=node('p','','small');status.setAttribute('role','status');const cancel=githubIconButton('Cancelar execução','close',async()=>{if(cancel.disabled)return;if(!await confirmAction(`Cancelar a execução ${r.id} em ${project.repo}?`,'Cancelar execução'))return;cancel.disabled=true;try{await api(base+'/cancel','POST',{runId:r.id});status.textContent='Cancelamento solicitado. Atualize para conferir.'}catch(e){status.textContent=e.message;cancel.disabled=false}});actions.append(cancel);panel.append(status)}box.append(panel)}
-    box.append(node('p','Até 30 workflows e 20 execuções. Atualize Workflows e builds para acompanhar o andamento. Downloads autenticados não expõem o token.','small muted'))
-  }catch(e){if(box.isConnected)box.replaceChildren(node('p',e.message,'small error'))}finally{button.disabled=false}
+    box.append(node('h3','Execuções recentes'));const runsBox=node('div','','hosting-stages github-runs-list');box.append(runsBox);
+    function renderRuns(){count.textContent=`${runs.filter(r=>githubRunActive(r.status)).length} em andamento / fila`;const visible=runs.filter(r=>githubRunMatches(r,filter.value));runsBox.replaceChildren();if(!visible.length)runsBox.append(node('p','Nenhuma execução neste filtro.','small muted'));
+    for(const r of visible){const panel=node('article','','panel github-run-card'),head=node('div','','github-section-heading'),main=node('div','','github-asset-name'),state=githubRunState(r);main.append(node('strong',r.name||`Execução ${r.id}`,'break-text'),node('span',`${r.branch||'—'} · #${r.id}`,'small muted'));head.append(main,githubPill(state[0],state[1]));const actions=node('div','','github-run-actions');actions.append(githubIconLink(r.url,'Abrir execução no GitHub','external'),githubIconLink(githubManagerUrl(project,'download',{kind:'logs',id:r.id}),'Baixar logs ZIP'),githubIconButton('Artefatos','package',()=>showGithubArtifacts(project,r.id,panel)));panel.append(head,actions);if(githubRunActive(r.status)){const status=node('p','','small');status.setAttribute('role','status');const cancel=githubIconButton('Cancelar execução','close',async()=>{if(cancel.disabled)return;cancel.disabled=true;if(!await confirmAction(`Cancelar a execução ${r.id} em ${project.repo}?`,'Cancelar execução')||!panel.isConnected||csrf!==session){cancel.disabled=false;return;}try{await api(base+'/cancel','POST',{runId:r.id});status.textContent='Cancelamento solicitado. Atualize para conferir.'}catch(e){status.textContent=e.message;cancel.disabled=false}});actions.append(cancel);panel.append(status)}runsBox.append(panel)}
+    }
+    filter.onchange=renderRuns;
+    async function refreshRuns(){if(busy||!valid())return;busy=true;refresh.disabled=true;clearTimeout(timer);note.textContent='Atualizando…';
+      try{const next=await api(base+'/actions','GET',undefined,{timeoutMs:20000});if(!valid())return;for(const r of githubFinishedRuns(runs,next.runs)){history.unshift(`${r.name||'Build'} #${r.id} · ${githubRunState(r)[0]}`)}history=history.slice(0,10);alertTitle.textContent=`Avisos desta sessão (${history.length})`;messages.replaceChildren(...history.map(text=>node('p',text,'small')));const changed=JSON.stringify(runs)!==JSON.stringify(next.runs);runs=next.runs;if(changed)renderRuns();note.textContent='Última consulta: '+new Date().toLocaleTimeString('pt-BR');}
+      catch(e){if(valid()){note.textContent='Falha na atualização: '+e.message+' · acompanhamento pausado.';stop()}}finally{busy=false;refresh.disabled=false;if(watching)schedule()}
+    }
+    renderRuns();note.textContent='Última consulta: '+new Date().toLocaleTimeString('pt-BR');box.append(node('p','Até 30 workflows e 20 execuções. Acompanhamento opcional a cada 60 s, somente nesta seção aberta e visível. Avisos locais, sem push. Atualize a seção para recarregar workflows.','small muted'));
+  }catch(e){if(valid())box.replaceChildren(node('p',e.message,'small error'))}finally{button.disabled=false}
 }
 
 // GitHub manager: all provider authentication stays inside the private server.
@@ -4476,22 +4514,25 @@ function fieldControl(label,element){const l=node('label',label);l.append(elemen
 function inputControl(type='text',value=''){const el=node('input');el.type=type;el.value=value;return el}
 const githubSourceJobs=new Map()
 async function githubJobStatus(project,box,id){
-  const url=githubManagerUrl(project,'source-status',{id});
-  while(box.isConnected&&$('github-repo-dialog').open&&githubRepo===project){
-    const j=await api(url);box.textContent=j.state==='completed'?'Commit publicado: '+j.commit:j.state==='failed'?'Falha: '+j.error:j.state==='running'?`Publicando · ${j.progress}%`:'Prévia disponível. Gere uma nova prévia para confirmar.';
+  const url=githubManagerUrl(project,'source-status',{id}),session=csrf;
+  const progress=node('progress','','github-source-progress');progress.max=100;progress.setAttribute('aria-label','Progresso informado pelo servidor');box.after(progress);
+  try{
+  while(box.isConnected&&$('github-repo-dialog').open&&githubRepo===project&&csrf===session){
+    const j=await api(url);if(!box.isConnected||githubRepo!==project||csrf!==session)return;progress.value=j.state==='completed'?100:Math.max(0,Math.min(100,Number(j.progress)||0));box.textContent=j.state==='completed'?'Commit publicado: '+j.commit:j.state==='failed'?'Falha: '+j.error:j.state==='running'?`Publicando · ${j.progress}%`:'Prévia disponível. Gere uma nova prévia para confirmar.';
     if(j.state!=='running')return j;await new Promise(r=>setTimeout(r,3000))
   }
+  }finally{progress.remove()}
 }
 async function showGithubSource(project){
   const box=setGithubRepoSection('github-repo-source');box.replaceChildren(node('p','Consultando branches…','small'));const area=node('div','','hosting-stages');box.append(area);const loading=box.firstChild;
   try{const info=await api(githubManagerUrl(project,'info'),'GET',undefined,{timeoutMs:25000});if(!area.isConnected)return;loading.remove();area.append(node('h3','Código-fonte e branches'),node('p',`${info.private?'Privado':'Público'} · branch padrão: ${info.defaultBranch}${info.archived?' · Arquivado':''}`,'small'));
     const branch=inputControl('text',info.defaultBranch||'main');branch.maxLength=150;const known=node('select');for(const b of info.branches){const option=node('option',b.name+(b.protected?' (protegida)':''));option.value=b.name;known.append(option)}known.value=branch.value;known.addEventListener('change',()=>branch.value=known.value);area.append(fieldControl('Branches (primeiras 30)',known),fieldControl('Branch de destino / origem',branch),managerButton('Baixar código da branch','backup',()=>{if(branch.value.trim())window.open(githubManagerUrl(project,'download',{kind:'source',ref:branch.value.trim()}),'_blank','noopener,noreferrer')}));
     const newBranch=inputControl();newBranch.maxLength=150;const branchStatus=node('p','','small');const create=managerButton('Criar branch','plus',async()=>{if(!newBranch.value.trim()||!await confirmAction(`Criar ${newBranch.value} a partir de ${branch.value}?`,'Criar'))return;create.disabled=true;try{await api(githubManagerUrl(project,'branches'),'POST',{name:newBranch.value.trim(),from:branch.value.trim()},{timeoutMs:25000});branchStatus.textContent='Branch criada. Atualize a tela.';const o=node('option',newBranch.value.trim());o.value=newBranch.value.trim();known.append(o);branch.value=o.value;known.value=o.value;newBranch.value=''}catch(e){branchStatus.textContent=e.message}finally{create.disabled=false}});area.append(fieldControl('Nome da nova branch',newBranch),create,branchStatus);
-    const file=node('input');file.type='file';file.accept='.zip,application/zip';const strip=inputControl('checkbox');const message=inputControl('text','Atualizar código-fonte');message.maxLength=250;const result=node('div','','hosting-stages'),feedback=node('p','','small');feedback.setAttribute('role','status');
+    const file=node('input');file.type='file';file.accept='.zip,application/zip';const fileNote=node('p','Nenhum ZIP selecionado.','small muted');file.addEventListener('change',()=>{fileNote.textContent=file.files[0]?`${file.files[0].name} · ${(file.files[0].size/1048576).toFixed(2)} MiB`:'Nenhum ZIP selecionado.'});const strip=inputControl('checkbox');const message=inputControl('text','Atualizar código-fonte');message.maxLength=250;const result=node('div','','hosting-stages'),feedback=node('p','','small');feedback.setAttribute('role','status');
     const preview=managerButton('Analisar ZIP','file',async()=>{if(!file.files[0]){feedback.textContent='Selecione o ZIP.';return}if(file.files[0].size>32*1024*1024){feedback.textContent='Limite de 32 MiB.';return}preview.disabled=true;result.replaceChildren();feedback.textContent='Enviando e comparando arquivos…';try{const response=await fetch(githubManagerUrl(project,'source-preview',{branch:branch.value.trim(),strip:strip.checked?'1':'0'}),{method:'POST',headers:{'Content-Type':'application/zip','X-CSRF-Token':csrf},body:file.files[0],credentials:'same-origin',signal:AbortSignal.timeout(125000)});const j=await response.json().catch(()=>({}));if(!response.ok)throw new Error(j.error||`HTTP ${response.status}. Confira o limite de upload do painel.`);if(!result.isConnected)return;feedback.textContent=`${j.changes.length} alteração(ões) · ${j.unchanged} igual(is) · ${j.ignored.length} ignorado(s)`;result.append(node('p',`Branch ${j.branch} · base ${j.base.slice(0,12)}`,'small'));for(const [k,v] of Object.entries(j.metadata))if(v.length)appendLine(result,({version:'Versão',versionCode:'versionCode',packageId:'Pacote'})[k],v.join(', '));const changes=node('pre',j.changes.map(x=>`${x.operation==='added'?'+':'~'} ${x.path}`).join('\n')||'Nenhuma diferença.','mongo-json');result.append(changes);if(j.ignored.length){const d=node('details');d.append(node('summary','Arquivos ignorados'),node('pre',j.ignored.join('\n'),'mongo-json'));result.append(d)}
       const commit=managerButton('Criar commit','check',async()=>{if(!message.value.trim()||!await confirmAction(`Enviar ${j.changes.length} arquivo(s) a ${project.repo}, branch ${j.branch}? Arquivos ausentes no ZIP serão preservados. O GitHub pode iniciar workflows.`,'Publicar commit'))return;commit.disabled=true;preview.disabled=true;try{await api(githubManagerUrl(project,'source-commit'),'POST',{id:j.id,message:message.value.trim(),confirm:j.branch});githubSourceJobs.set(project.repo,j.id);await githubJobStatus(project,feedback,j.id)}catch(e){feedback.textContent=e.message+' Confira o status antes de repetir.'}finally{preview.disabled=false}});commit.disabled=!j.changes.length||info.archived;result.append(commit)
       }catch(e){feedback.textContent=e.message}finally{preview.disabled=false}});
-    area.append(node('h3','Enviar código-fonte ZIP'),node('p','Arquivos ausentes serão preservados. Revise o conteúdo antes do envio; a proteção por nomes não detecta todo segredo embutido no código. Limite: 32 MiB descompactados, 8 MiB por arquivo, 3.000 arquivos.','small muted'),fieldControl('Arquivo ZIP',file),fieldControl('Remover única pasta raiz do ZIP',strip),fieldControl('Mensagem do commit',message),preview,feedback,result);
+    area.append(node('h3','Enviar código-fonte ZIP'),node('p','Arquivos ausentes serão preservados. Revise o conteúdo antes do envio; a proteção por nomes não detecta todo segredo embutido no código. Limite: 32 MiB descompactados, 8 MiB por arquivo, 3.000 arquivos.','small muted'),fieldControl('Arquivo ZIP',file),fileNote,fieldControl('Remover única pasta raiz do ZIP',strip),fieldControl('Mensagem do commit',message),preview,feedback,result);
     if(githubSourceJobs.has(project.repo)){const status=managerButton('Consultar último envio','activity',async()=>{status.disabled=true;try{await githubJobStatus(project,feedback,githubSourceJobs.get(project.repo))}catch(e){feedback.textContent=e.message}finally{status.disabled=false}});area.append(status)}
   }catch(e){if(area.isConnected)box.textContent=e.message}
 }
@@ -4501,7 +4542,7 @@ async function showGithubReleases(project,page=1){
   if(githubRepo!==project||!$('github-repo-dialog').open)return;const area=setGithubRepoSection('github-repo-manage');area.textContent='Consultando Releases…';
   try{const data=await api(githubManagerUrl(project,'releases',{page}));if(!area.isConnected)return;area.replaceChildren(node('h3','Releases · página '+page));if(!data.releases.length)area.append(node('p','Nenhuma Release.','small'));
     for(const r of data.releases){const card=node('article','','panel github-release-card'),header=node('div','','github-section-heading'),title=node('div','','github-asset-name'),feedback=node('p','','small');feedback.setAttribute('role','status');title.append(node('strong',r.tag||`Release ${r.id}`,'break-text'),node('span',r.draft?'Rascunho':r.prerelease?'Pré-Release':'Publicada','small muted'));header.append(title,githubIconLink(githubManagerUrl(project,'download',{kind:'source',ref:r.tag}),'Baixar código-fonte ZIP'),githubIconButton('Excluir Release '+r.tag,'trash',async()=>{try{await removeGithubItem(project,'release',r.id,r.tag,()=>area.isConnected&&showGithubReleases(project,page))}catch(e){feedback.textContent=e.message}}));card.append(header);
-      const details=node('details','','github-disclosure');details.append(node('summary',`${r.assets.length} arquivo(s)`));for(const a of r.assets)details.append(githubAssetRow(a,githubManagerUrl(project,'download',{kind:'asset',id:a.id}),async()=>{try{await removeGithubItem(project,'asset',a.id,a.name,()=>area.isConnected&&showGithubReleases(project,page))}catch(e){feedback.textContent=e.message}}));card.append(details,feedback);area.append(card)}
+      const details=node('details','','github-disclosure');details.append(node('summary',`${r.assets.length} arquivo(s)`));githubGroupedAssets(details,r.assets,a=>githubAssetRow(a,githubManagerUrl(project,'download',{kind:'asset',id:a.id}),async()=>{try{await removeGithubItem(project,'asset',a.id,a.name,()=>area.isConnected&&showGithubReleases(project,page))}catch(e){feedback.textContent=e.message}}));card.append(details,feedback);area.append(card)}
     const nav=node('div','','github-pagination'),prev=managerButton('Anterior','list',()=>showGithubReleases(project,page-1)),next=managerButton('Próxima','list',()=>showGithubReleases(project,page+1));prev.disabled=page<=1;next.disabled=!data.hasNext||page>=100;nav.append(prev,next);area.append(nav)
   }catch(e){if(area.isConnected)area.textContent=e.message}}
 $('github-repo-manage').addEventListener('click',()=>{if(githubRepo)void showGithubReleases(githubRepo)})

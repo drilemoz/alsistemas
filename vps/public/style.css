@@ -1473,3 +1473,6 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 .github-secondary-actions{margin-top:8px}
 .github-secondary-actions summary{cursor:pointer;color:var(--muted);font-size:.83rem;padding:8px 0}
 @media(max-width:360px){.github-toolbar{gap:4px}.github-toolbar .icon-button{width:40px;min-width:40px}.github-repo-nav{gap:4px}.github-repo-nav button{font-size:.67rem}.github-pill{white-space:normal;max-width:110px}}
+
+/* 3.0.57 — acompanhamento e arquivos GitHub */
+.github-build-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.github-build-controls select{flex:1 1 140px;margin:0;min-width:0}.github-build-controls button{flex:none;min-height:44px}.github-build-controls button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}.github-build-alerts{margin:0;padding:4px 0}.github-build-notices p{margin:4px 0;padding:5px 0;overflow-wrap:anywhere}.github-runs-list>.panel{margin:0;padding:12px}.github-asset-group{font-size:.76rem;color:var(--muted);margin:12px 0 2px;font-weight:650;overflow-wrap:anywhere}.github-source-progress{width:100%;height:12px;accent-color:var(--accent)}
