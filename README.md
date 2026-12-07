@@ -1,3 +1,19 @@
+## 3.0.37 — Central de Sincronização: preferências bidirecionais (3.0.36–3.0.37 agrupadas)
+
+- API nativa de leitura e atualização de preferências não sensíveis compartilhadas entre dispositivos autorizados do mesmo aplicativo, com consentimento a cada operação, revisão otimista, conflitos HTTP 409, recibos idempotentes limitados a 50 e validação estrita de tema, idioma, escala de texto e animações.
+- Painel mostra revisão e horário da última alteração, sem exibir conteúdo ou recibos. Mesmo banco Atlas, sem migração obrigatória, dependência nova ou mudança no workflow. Consulte `vps/docs/SINCRONIZACAO-3.0.37.md`. Fila persistente Android, integração real, sincronização de outros tipos de dados e GPS não implementados.
+
+## 3.0.35 — Central de Sincronização: telemetria autorizada (3.0.34–3.0.35 agrupadas)
+
+- Relatório v1 compatível com clientes anteriores, com campo opcional de bateria, carregamento, temperatura e tipo genérico de conexão, sujeito a consentimento explícito a cada envio. Validação estrita, retransmissão idempotente e remoção da última amostra ao omitir o campo em novo relatório ou revogar o vínculo.
+- Painel administrativo exibe a última amostra com horário do servidor e indicação de bateria baixa (até 15%). Não há histórico de telemetria, GPS, identificadores de rede ou comandos remotos. Sem dependências novas, migração obrigatória ou mudanças no workflow. Consulte `vps/docs/SINCRONIZACAO-3.0.35.md`. Cliente Android e homologação real pendentes.
+
+## 3.0.33 — Central de Sincronização: pareamento e histórico (3.0.32–3.0.33 agrupadas)
+
+- Convite de uso único válido por 10 minutos, vinculado ao aplicativo, com consentimento explícito no contrato nativo; troca atômica por credencial individual de 90 dias. Convites revogáveis; hashes não expostos. Vínculo manual anterior preservado.
+- Histórico de até 50 relatórios novos por dispositivo, gravado atomicamente com o último relatório, sem duplicatas; consulta administrativa em pop-up. Sem GPS, conteúdo, telemetria pessoal ou comandos remotos.
+- Mesmo banco Atlas, sem migração obrigatória, sem dependências novas e sem mudanças no atualizador ou workflow. Consulte `vps/docs/SINCRONIZACAO-3.0.33.md`. Cliente Android e homologação real pendentes.
+
 ## 3.0.31 — Central de Sincronização (3.0.30–3.0.31 agrupadas)
 
 - Módulo nativo em Módulos → Sincronização, catálogo de aplicativos, vínculo manual de dispositivos autorizados, credenciais individuais com hash e validade de 90 dias, revogação e última comunicação.
