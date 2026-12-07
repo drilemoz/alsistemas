@@ -1,3 +1,8 @@
+## 3.0.55 — GitHub: pesquisa, builds e downloads compactos (3.0.54–3.0.55 agrupadas)
+
+- Pesquisa por lupa compartilhada entre catálogo e página carregada de repositórios, linhas compactas, atalhos de atualização e configuração, ações secundárias recolhidas.
+- Navegação fixa no diálogo de repositório, estados de builds traduzidos com contador da última consulta, downloads por ícone e arquivos de releases recolhíveis. Respostas de uma seção anterior não substituem a seção atual. Confirmações de mutações preservadas. Sem polling adicional, notificações push, dependências, migração ou alteração de workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.55.md`.
+
 ## 3.0.53 — GitHub e APIs: configuração de credenciais compacta
 
 - Engrenagem no módulo GitHub abre diretamente o mesmo diálogo seguro da Central de APIs, sem navegação intermediária. Visão compacta de autenticação, latência, datas, histórico recolhido e edição por ícone. Desconexão fica em seção específica com confirmação existente.

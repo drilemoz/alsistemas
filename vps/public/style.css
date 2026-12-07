@@ -1427,3 +1427,49 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 #vault-dialog .provider-security-note{margin-top:12px}#vault-dialog #vault-status{margin:0 0 10px;overflow-wrap:anywhere}
 #vault-dialog .provider-summary>p{margin:0;overflow-wrap:anywhere}
 @media(max-width:360px){.provider-fact{padding:7px}.provider-fact strong{font-size:.78rem}.provider-history-row{grid-template-columns:16px minmax(0,1fr) auto;gap:6px}}
+
+/* 3.0.54–3.0.55 — GitHub: navegação e listas compactas. */
+#page-github .module-heading{gap:8px;flex-wrap:wrap}
+.github-toolbar{margin-left:auto;display:flex;gap:6px;align-items:center}
+.github-toolbar .icon-button,.github-icon-action,.github-pagination .icon-button{width:44px;min-width:44px;height:44px;padding:8px;flex:none;display:inline-flex;align-items:center;justify-content:center}
+.github-section-heading{display:flex;align-items:center;gap:8px;min-width:0;justify-content:space-between}
+.github-section-heading h3{margin:0;font-size:.98rem;min-width:0;overflow-wrap:anywhere}
+.github-section-heading>div:first-child{flex:1;min-width:0}
+#github-search-area{margin:8px 0 12px}
+#github-search-area label{margin:0 0 4px}
+#github-results{padding:0;border:0;background:transparent;margin:12px 0 18px;border-radius:0}
+#github-repositories{gap:6px;margin-top:8px}
+#github-repositories .github-repo-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding:9px 10px;margin:0;box-shadow:none;border-radius:12px}
+#github-repositories .github-card-head{gap:3px;margin:0;min-width:0}
+#github-repositories .github-card-title strong{font-size:.93rem}
+#github-repositories .github-card-title p{margin:0;font-size:.75rem}
+#github-repositories .github-card-actions{display:flex;gap:5px;margin:0}
+.github-pagination{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:8px 0}
+#github-prev .icon{transform:rotate(180deg)}
+#github-page-note{margin:8px 0 0}
+#github-repo-dialog .dialog-body{grid-template-rows:auto auto minmax(0,1fr);gap:10px;padding:14px}
+#github-repo-dialog .modal-heading{align-items:center;margin:0;gap:6px}
+.github-modal-title{min-width:0;flex:1;overflow-wrap:anywhere}
+#github-repo-dialog .modal-heading .icon-button{min-width:40px;width:40px;flex:none;padding:6px;margin:0}
+.github-repo-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;min-width:0}
+.github-repo-nav button{display:flex;flex-direction:column;gap:5px;justify-content:center;min-width:0;min-height:60px;padding:6px 2px;font-size:.73rem;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
+.github-repo-nav button .icon{width:22px;height:22px}
+#github-repo-dialog .popup-scroll{display:block}
+.github-view,.github-view .panel{min-width:0}
+.github-view>.panel{margin:0;padding:12px;border-radius:12px}
+.github-view h3{margin:6px 0;font-size:.96rem}
+.github-run-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.github-run-card p:empty,.github-release-card p:empty,.github-inline-result:empty{display:none!important}
+.github-asset-row{display:flex;align-items:center;gap:7px;min-width:0;padding:8px 0;border-bottom:1px solid var(--border)}
+.github-asset-row:last-child{border-bottom:0}
+.github-asset-name{flex:1;display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.github-asset-name strong{font-size:.84rem;line-height:1.3}
+.github-pill.bad{color:var(--danger);border-color:var(--danger)}
+.github-pill.running{color:var(--accent);border-color:var(--accent)}
+.github-disclosure{margin-top:8px;border-top:1px solid var(--border);padding-top:8px;min-width:0}
+.github-disclosure summary{cursor:pointer;padding:8px 0;font-size:.85rem;font-weight:600}
+.github-icon-action:focus-visible,.github-repo-nav button:focus-visible,.github-toolbar button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.github-icon-action[aria-label^="Excluir"]{color:var(--danger)}
+.github-secondary-actions{margin-top:8px}
+.github-secondary-actions summary{cursor:pointer;color:var(--muted);font-size:.83rem;padding:8px 0}
+@media(max-width:360px){.github-toolbar{gap:4px}.github-toolbar .icon-button{width:40px;min-width:40px}.github-repo-nav{gap:4px}.github-repo-nav button{font-size:.67rem}.github-pill{white-space:normal;max-width:110px}}
