@@ -1,3 +1,13 @@
+## 3.0.47 — Navegação e grade de APIs (3.0.46–3.0.47 agrupadas)
+
+- Domínios, Atualizar, Segurança, Auditoria e Ajuda passam à grade principal de Módulos, totalizando 17 cartões. O menu Mais e seu diálogo redundante foram removidos; navegação móvel com quatro atalhos, navegação lateral preservada.
+- Central de APIs com três colunas compactas, nomes e estados de conexão preservados. Sem mudanças de API, banco, credenciais, coleta, dependências ou workflow. Consulte `vps/docs/MODULOS-3.0.47.md`.
+
+## 3.0.45 — Aparelhos: pesquisa e detalhes (3.0.44–3.0.45 agrupadas)
+
+- Pesquisa por nome/aplicativo, filtros por estado/alertas, contador de resultados e detalhes individuais por vínculo, com informações, bateria, rede, sincronização, alertas e histórico sob demanda.
+- Memória, armazenamento e permissões Android permanecem indisponíveis; sem nova coleta, endpoints, dependências, migração ou alterações do workflow. Consulte `vps/docs/APARELHOS-3.0.45.md`.
+
 ## 3.0.43 — Painel administrativo: módulos compactos e Aparelhos (3.0.42–3.0.43 agrupadas)
 
 - Grade principal de módulos com três colunas, cartões compactos, nomes e dicas acessíveis; grade interna de APIs preservada. Aparelhos na navegação móvel e lateral, Domínios em Mais no celular.

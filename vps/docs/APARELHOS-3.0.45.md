@@ -1,0 +1,7 @@
+# Aparelhos — 3.0.45
+
+A lista `#devices` consulta a visão geral administrativa existente (até 200 vínculos). A pesquisa local ignora caixa e acentos, busca nome do vínculo e nome/ID do aplicativo; filtros distinguem comunicação recente, ausência, espera, pareamento, expiração, revogação e alertas. Os indicadores globais não mudam com filtros; o contador de resultados muda. Atualizar reinicia filtros e fecha detalhes.
+
+Ver detalhes abre uma página interna na mesma rota, por vínculo de aplicativo, não por aparelho físico único. Exibe datas de cadastro, validade, última comunicação, última telemetria autorizada e contadores do relatório atual. Consulta de até 50 relatórios via GET administrativo de histórico, somente sob demanda e para vínculos ativos no snapshot. O histórico não inclui bateria ou rede. Vínculos inativos não exibem telemetria, relatório atual ou botão de histórico nesta área. A Central de Sincronização original mantém sua função administrativa. Saída da rota, troca de sessão, atualização ou retorno à lista descartam resultados assíncronos obsoletos.
+
+Memória e armazenamento não existem no protocolo atual e aparecem explicitamente indisponíveis. A seção de compartilhamento informa que o controle de permissões deve ocorrer no Android; não há novas permissões, coleta, comandos remotos ou alteração do Atlas. Não há atualização automática, identificação física, GPS ou cliente Android. A homologação na VPS/Atlas real permanece pendente.

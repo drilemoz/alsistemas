@@ -5,24 +5,26 @@ import fs from 'node:fs'
 const read = file => fs.readFileSync(new URL('../public/' + file, import.meta.url), 'utf8')
 const html = read('index.html'), css = read('style.css'), app = read('app.js'), domains = read('domains.js')
 const nav = html.match(/<nav[^>]+class="bottom-nav">[\s\S]*?<\/nav>/)?.[0]
-const more = html.match(/<ul class="more-links"[^>]*>[\s\S]*?<\/ul>/)?.[0]
+const modules = html.match(/<section[^>]*id="page-modules"[\s\S]*?<\/section>/)?.[0]
+const apis = html.match(/<section[^>]*id="page-apis"[\s\S]*?<\/section>/)?.[0]
 
-test('Aparelhos ocupa o terceiro atalho e Domínios e Atualizar ficam em Mais', () => {
+test('barra de quatro atalhos e ferramentas de Mais transferidas para Módulos', () => {
   assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map(match => match[1]), ['overview','projects','devices','modules'])
-  assert.match(nav, /data-tab="devices"[^>]*><svg[^>]*><use href="#i-smartphone"><\/use><\/svg>Aparelhos/)
-  assert.match(nav, /aria-controls="more-dialog"/)
-  assert.match(more, /data-tab="updates"[^>]*><svg[^>]*><use href="#i-updates"/)
-  assert.match(more, /data-tab="domains"/)
-  assert.match(app, /more-links \[aria-current="page"\]/)
+  assert.doesNotMatch(html, /id="more-(?:nav|dialog|close)"/)
+  for (const route of ['domains','updates','security','audit','help']) {
+    assert.match(modules, new RegExp('data-tab="'+route+'"[^>]*><svg[^>]*><use href="#i-'))
+    assert.match(html, new RegExp('id="page-'+route+'"'))
+  }
+  assert.doesNotMatch(app, /more-(?:nav|dialog|close|links)/)
+  assert.match(app, /button.closest\('\.bottom-nav'\) \? 'modules' : navTab/)
 })
 
-test('Outros módulos é uma lista em uma coluna e todos os itens têm ícone', () => {
-  const rows = [...more.matchAll(/<li>(.*?)<\/li>/g)]
-  assert.equal(rows.length, 5)
-  assert.match(nav, /data-tab="modules"[^>]*><svg[^>]*><use href="#i-grid"/)
-  for (const [,row] of rows) assert.match(row, /<button.*(?:data-tab=|data-institutional-open|data-development-open|data-vault-open).*<svg.*<use href="#i-.*<\/button>$/)
-  assert.match(css, /\.more-links\{[^}]*grid-template-columns:minmax\(0,1fr\)[^}]*overflow-y:auto/)
-  assert.doesNotMatch(css, /\.more-links\{[^}]*grid-template-columns:1fr 1fr/)
+test('APIs em três colunas, com todos os 20 provedores e estados', () => {
+  assert.match(apis, /class="module-grid module-grid-compact"/)
+  assert.equal([...apis.matchAll(/data-api-provider="([^"]+)"/g)].length,20)
+  assert.equal([...apis.matchAll(/<span>Configurar conexão<\/span>/g)].length,20)
+  assert.match(css, /#page-apis \.module-grid-compact\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/)
+  for (const id of ['apis-import-open','apis-export-open','apis-recovery-open']) assert.ok(apis.includes('id="'+id+'"'))
 })
 
 test('rodapé móvel reserva espaço uma vez e a lista DNS reutiliza ícones por tipo', () => {

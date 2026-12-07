@@ -8,10 +8,10 @@ const html = fs.readFileSync(path.join(root, 'vps/public/index.html'), 'utf8')
 const js = fs.readFileSync(path.join(root, 'vps/public/app.js'), 'utf8')
 const css = fs.readFileSync(path.join(root, 'vps/public/style.css'), 'utf8')
 
-test('modais funcionais: projetos, configurações GitHub, tema e mais módulos', () => {
+test('modais funcionais: projetos, configurações GitHub, tema', () => {
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(x => x[1])
   assert.equal(new Set(ids).size, ids.length, 'IDs duplicados na interface')
-  for (const id of ['project-dialog', 'repo-dialog', 'theme-dialog', 'more-dialog', 'new-project', 'repo-settings']) assert.ok(ids.includes(id), id)
+  for (const id of ['project-dialog', 'repo-dialog', 'theme-dialog', 'new-project', 'repo-settings']) assert.ok(ids.includes(id), id)
   assert.match(html, /<dialog[^>]+id="project-dialog"/)
   assert.match(html, /<dialog[^>]+id="repo-dialog"/)
   assert.match(html, /<dialog[^>]+id="theme-dialog"/)

@@ -671,14 +671,13 @@ function showAppRoute(route, { keepPopup = null } = {}) {
   if (page === 'backups') void updateBackups()
   if (page === 'audit') void loadAuditPage()
   if (page === 'projects' || page === 'project-detail') void loadProjectCatalog()
-  for (const button of document.querySelectorAll('.side-nav [data-tab], .bottom-nav [data-tab], .more-links [data-tab]')) {
-    const active = button.dataset.tab === navTab
+  for (const button of document.querySelectorAll('.side-nav [data-tab], .bottom-nav [data-tab]')) {
+    const sectionTab = ['domains','updates','security','audit','help'].includes(route) && button.closest('.bottom-nav') ? 'modules' : navTab
+    const active = button.dataset.tab === sectionTab
     button.classList.toggle('active', active)
     if (active) button.setAttribute('aria-current', 'page')
     else button.removeAttribute('aria-current')
   }
-  $('more-nav').classList.toggle('active', !!document.querySelector('.more-links [aria-current="page"]'))
-  if ($('more-dialog').open) $('more-dialog').close()
   if (matched && page === 'project-detail') renderProjectPage(matched[1])
   if (genericPermissions) void loadGeneralPermissions(genericPermissions[1])
   if (genericInformation && genericInformation[2] === 'insights') void loadProjectInsights(genericInformation[1])
@@ -3249,14 +3248,6 @@ function activateTab(tab, { record = true } = {}) {
   else showAppRoute(tab)
 }
 for (const nav of document.querySelectorAll('[data-tab]')) nav.addEventListener('click', () => activateTab(nav.dataset.tab))
-$('more-nav').addEventListener('click', () => {
-  const dialog = $('more-dialog')
-  if (dialog.open) return
-  dialog.showModal()
-  $('more-nav').setAttribute('aria-expanded', 'true')
-})
-$('more-dialog').addEventListener('close', () => $('more-nav').setAttribute('aria-expanded', 'false'))
-$('more-close').addEventListener('click', () => $('more-dialog').close())
 $('new-project').addEventListener('click', () => {
   resetManagedWizard()
   if (!$('project-dialog').open) $('project-dialog').showModal()
@@ -4159,7 +4150,6 @@ async function institutionalStatus(){
   try{const state=await api('/api/institutional/publication');if(generation===institutionalStatusGeneration)institutionalRenderState(state)}catch(e){if(generation===institutionalStatusGeneration){summary.textContent='Não foi possível verificar a publicação. '+e.message;summary.dataset.state='error'}}finally{if(generation===institutionalStatusGeneration)$('institutional-refresh').disabled=institutionalBusy}
 }
 async function institutionalOpen(){
-  if ($('more-dialog').open) $('more-dialog').close()
   if (!institutionalDialog.open) institutionalDialog.showModal()
   $('institutional-editor').open=false;$('institutional-diagnostics').open=false;institutionalPublicationFeedback('');$('institutional-save').disabled=true;institutionalFeedback('Carregando conteúdo…');$('institutional-projects').replaceChildren()
   try{const content=await api('/api/institutional/content');for(const key of ['headline','description','contact'])institutionalForm.elements.namedItem(key).value=content[key];content.projects.forEach(institutionalProject);$('institutional-save').disabled=false;institutionalFeedback('')}catch(e){institutionalFeedback(e.message)}
@@ -4500,16 +4490,79 @@ async function syncBackups(app){
 $('sync-backup-dialog').addEventListener('close',()=>{syncBackupGeneration++;$('sync-backup-items').replaceChildren();$('sync-backup-note').textContent='';$('sync-backup-create').onclick=null;$('sync-backup-create').disabled=true});
 
 // Aparelhos: visualização administrativa dos vínculos existentes, sem nova coleta.
+let devicesSnapshot = null
+let devicesDetailGeneration = 0
 function devicesClear() {
   devicesGeneration++
-  for (const id of ['devices-summary','devices-list']) $(id).replaceChildren()
+  devicesDetailGeneration++
+  devicesSnapshot = null
+  for (const id of ['devices-summary','devices-list','devices-detail']) $(id).replaceChildren()
   $('devices-note').textContent = ''
+  $('devices-count').textContent = ''
+  $('devices-query').value = ''
+  $('devices-filter').value = 'all'
+  $('devices-filters').hidden = true
+  $('devices-list').hidden = false
+  $('devices-detail').hidden = true
+}
+function devicesActiveLink(d) {
+  return !d.revokedAt && !d.pairingPending && ['recente','sem comunicação','aguardando'].includes(d.status)
+}
+function devicesSearchText(value) {
+  return String(value ?? '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+}
+function devicesShowList() {
+  devicesDetailGeneration++
+  $('devices-detail').replaceChildren()
+  $('devices-detail').hidden = true
+  $('devices-filters').hidden = false
+  $('devices-list').hidden = false
+  devicesRender(devicesSnapshot)
+  $('devices-query').focus()
+}
+function devicesOpen(d, appName) {
+  if (!devicesSnapshot || currentAppRoute !== 'devices' || !csrf) return
+  const detail = $('devices-detail'), generation = ++devicesDetailGeneration, session = csrf
+  const active = () => generation === devicesDetailGeneration && csrf === session && currentAppRoute === 'devices' && !detail.hidden
+  detail.replaceChildren(); detail.hidden = false
+  $('devices-list').hidden = true; $('devices-filters').hidden = true; $('devices-count').textContent = ''
+  const back = node('button','Voltar aos aparelhos','outline'); back.type='button'; back.onclick=devicesShowList
+  detail.append(back,node('h2',d.label),node('p',appName+' · '+d.status,'muted small'))
+  const section = label => {const c=node('section','','device-detail-section');c.append(node('h3',label));detail.append(c);return c}
+  const info=section('Informações do vínculo')
+  appendLine(info,'Cadastro',devicesDate(d.createdAt));appendLine(info,'Validade da credencial',devicesDate(d.expiresAt));appendLine(info,'Último relatório',devicesDate(d.lastSeen))
+  const allowed=devicesActiveLink(d)
+  const t=allowed?d.telemetry:null, r=allowed?d.report:null
+  const battery=section('Bateria e conexão')
+  const nets={wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'}
+  if(t){appendLine(battery,'Carga',Number.isInteger(t.batteryPercent)?`${t.batteryPercent}%`:'Não informada');appendLine(battery,'Temperatura',Number.isFinite(t.batteryTemperatureC)?`${t.batteryTemperatureC} °C`:'Não informada');appendLine(battery,'Carregamento',typeof t.charging==='boolean'?(t.charging?'Carregando':'Não carregando'):'Não informado');appendLine(battery,'Conexão',nets[t.network]||'Não informada');appendLine(battery,'Amostra recebida',devicesDate(t.serverTime))}
+  else battery.append(node('p','Telemetria indisponível ou não autorizada.','small muted'))
+  const sync=section('Sincronização')
+  if(r){for(const [k,v] of [['Versão do aplicativo',r.appVersion],['Estado informado',r.state],['Sequência',r.sequence],['Enviados',r.sent],['Recebidos',r.received],['Pendentes',r.pending]])appendLine(sync,k,String(v??'Não informado'))}
+  else sync.append(node('p','Relatório atual indisponível.','small muted'))
+  const alerts=section('Alertas')
+  const names={no_recent_report:'Sem relatório recente',low_battery:'Bateria baixa',sync_error:'Erro de sincronização'}
+  for(const a of allowed?(d.alerts||[]):[])alerts.append(node('p',names[a]||'Alerta de sincronização','small bad'))
+  if(!allowed||!d.alerts?.length)alerts.append(node('p','Nenhum alerta ativo informado.','small muted'))
+  const resources=section('Memória e armazenamento')
+  resources.append(node('p','Dados ainda não disponíveis no protocolo atual. Não são estimados pelo painel.','small muted'))
+  const sharing=section('Compartilhamento e segurança')
+  sharing.append(node('p','A telemetria depende da autorização no aparelho. O painel não altera permissões Android nem inicia coleta. Gerencie credenciais em Sincronização.','small muted'))
+  const history=section('Histórico de sincronização')
+  if(allowed&&d._id){
+    const load=node('button','Consultar histórico','outline'), status=node('p','','small muted'), items=node('div');load.type='button';history.append(load,status,items)
+    status.setAttribute('role','status')
+    load.onclick=async()=>{if(!active()||load.disabled)return;load.disabled=true;items.replaceChildren();status.textContent='Consultando…';try{const result=await api('/api/sync/admin/history?deviceId='+encodeURIComponent(d._id),'GET',undefined,{timeoutMs:15000});if(!active())return;status.textContent='Até '+result.limit+' relatórios; contadores declarados pelo aplicativo.';for(const e of result.items){const item=node('div','','device-history-item');item.append(node('strong',devicesDate(e.serverTime)));appendLine(item,'Estado',String(e.state));appendLine(item,'Sequência',String(e.sequence));appendLine(item,'Enviados / recebidos / pendentes',`${e.sent} / ${e.received} / ${e.pending}`);items.append(item)}if(!result.items.length)items.append(node('p','Nenhum relatório histórico.','small muted'))}catch(error){if(active())status.textContent='Não foi possível consultar o histórico. '+error.message}finally{if(active())load.disabled=false}}
+  }else history.append(node('p','Histórico indisponível nesta visualização para vínculo inativo.','small muted'))
+  back.focus()
 }
 function devicesDate(value) {
   const date = value ? new Date(value) : null
   return date && Number.isFinite(date.getTime()) ? date.toLocaleString('pt-BR') : 'Não informado'
 }
 function devicesRender(data) {
+  if (!data) return
+  devicesSnapshot = data
   const summary = $('devices-summary'), list = $('devices-list')
   const rows = data.devices, apps = new Map(data.applications.map(a => [a._id,a.name]))
   summary.replaceChildren(); list.replaceChildren()
@@ -4521,14 +4574,18 @@ function devicesRender(data) {
   const statuses = {recente:'Recente','sem comunicação':'Sem comunicação',aguardando:'Aguardando relatório','pareamento pendente':'Pareamento pendente',expirado:'Expirado',revogado:'Revogado'}
   const nets = {wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'}
   const alertNames = {no_recent_report:'Sem relatório recente',low_battery:'Bateria baixa',sync_error:'Erro de sincronização'}
-  for (const d of rows) {
+  const query=devicesSearchText($('devices-query').value), filter=$('devices-filter').value || 'all'
+  const visible=rows.filter(d=>(!query||devicesSearchText(`${d.label} ${apps.get(d.appId)||''} ${d.appId}`).includes(query))&&(filter==='all'||(filter==='alerts'?(d.alerts||[]).length>0:d.status===filter)))
+  $('devices-count').textContent=`${visible.length} de ${rows.length} vínculos`
+  $('devices-filters').hidden=false
+  for (const d of visible) {
     const card = node('article','','panel device-card'), header = node('div','','device-card-heading'), identity = node('div','','device-identity')
     const icon = document.createElementNS('http://www.w3.org/2000/svg','svg'); icon.setAttribute('class','icon device-glyph'); icon.setAttribute('aria-hidden','true'); const use = document.createElementNS('http://www.w3.org/2000/svg','use'); use.setAttribute('href','#i-smartphone'); icon.append(use)
     identity.append(node('h3',d.label),node('p',apps.get(d.appId) || d.appId,'small muted'))
     header.append(icon,identity,node('span',statuses[d.status] || 'Indeterminado','pill'+(d.status==='recente'?' good':''))); card.append(header)
-    const t = d.revokedAt || d.status === 'expirado' ? null : d.telemetry
+    const t = devicesActiveLink(d) ? d.telemetry : null
     const metrics = node('div','','device-metrics')
-    for (const [label,value] of [['Bateria',Number.isInteger(t?.batteryPercent)?`${t.batteryPercent}%`:'—'],['Rede',nets[t?.network] || '—'],['Pendências',d.report && !d.revokedAt && d.status!=='expirado'?String(d.report.pending):'—']]) {
+    for (const [label,value] of [['Bateria',Number.isInteger(t?.batteryPercent)?`${t.batteryPercent}%`:'—'],['Rede',nets[t?.network] || '—'],['Pendências',d.report && devicesActiveLink(d)?String(d.report.pending):'—']]) {
       const metric=node('div','','device-metric'); metric.append(node('span',label,'small muted'),node('strong',value)); metrics.append(metric)
     }
     card.append(metrics)
@@ -4538,10 +4595,12 @@ function devicesRender(data) {
       appendLine(card,'Temperatura da bateria',Number.isFinite(t.batteryTemperatureC)?`${t.batteryTemperatureC} °C`:'Não informada')
       appendLine(card,'Carregamento',typeof t.charging==='boolean'?(t.charging?'Carregando':'Não carregando'):'Não informado')
     } else card.append(node('p','Telemetria indisponível ou não autorizada.','small muted'))
-    if(d.report && !d.revokedAt && d.status!=='expirado') appendLine(card,'Versão do aplicativo',String(d.report.appVersion))
+    if(d.report && devicesActiveLink(d)) appendLine(card,'Versão do aplicativo',String(d.report.appVersion))
     for(const alert of d.alerts || []) card.append(node('p',alertNames[alert] || 'Alerta de sincronização','small bad'))
+    const open=node('button','Ver detalhes','outline device-detail-button');open.type='button';open.onclick=()=>devicesOpen(d,apps.get(d.appId)||d.appId);card.append(open)
     list.append(card)
   }
+  if(rows.length&&!visible.length)list.append(node('p','Nenhum vínculo corresponde aos filtros.','panel muted'))
   if(!rows.length) list.append(node('p','Nenhum aparelho vinculado. Use Gerenciar vínculos para cadastrar um aplicativo e vincular um dispositivo.','panel muted'))
 }
 async function devicesRefresh() {
@@ -4560,3 +4619,5 @@ async function devicesRefresh() {
   }
 }
 $('devices-refresh').addEventListener('click',()=>void devicesRefresh())
+$('devices-query').addEventListener('input',()=>devicesRender(devicesSnapshot))
+$('devices-filter').addEventListener('change',()=>devicesRender(devicesSnapshot))
