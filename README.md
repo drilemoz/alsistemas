@@ -1,3 +1,8 @@
+## 3.0.49 — Aparelhos: categorias e diagnóstico (3.0.48–3.0.49 agrupadas)
+
+- Detalhes do vínculo com grade de três colunas, oito categorias e seleção individual; histórico sob demanda e estados anteriores preservados.
+- Diagnóstico local baseado exclusivamente nos relatórios existentes, distinguindo atraso, erro, pendências e vínculo inativo. Sem novas coletas, comandos remotos, endpoints, migração, dependências ou alterações do workflow. Consulte `vps/docs/APARELHOS-3.0.49.md`.
+
 ## 3.0.47 — Navegação e grade de APIs (3.0.46–3.0.47 agrupadas)
 
 - Domínios, Atualizar, Segurança, Auditoria e Ajuda passam à grade principal de Módulos, totalizando 17 cartões. O menu Mais e seu diálogo redundante foram removidos; navegação móvel com quatro atalhos, navegação lateral preservada.

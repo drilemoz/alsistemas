@@ -4528,33 +4528,63 @@ function devicesOpen(d, appName) {
   $('devices-list').hidden = true; $('devices-filters').hidden = true; $('devices-count').textContent = ''
   const back = node('button','Voltar aos aparelhos','outline'); back.type='button'; back.onclick=devicesShowList
   detail.append(back,node('h2',d.label),node('p',appName+' · '+d.status,'muted small'))
-  const section = label => {const c=node('section','','device-detail-section');c.append(node('h3',label));detail.append(c);return c}
-  const info=section('Informações do vínculo')
+  const categories=node('div','','device-category-grid'), panels=node('div','','device-category-panels')
+  categories.setAttribute('role','group');categories.setAttribute('aria-label','Categorias do aparelho')
+  detail.append(categories,panels)
+  const tabs=[]
+  const selectCategory=entry=>{for(const tab of tabs){const selected=tab===entry;tab.panel.hidden=!selected;tab.button.setAttribute('aria-pressed',String(selected))}}
+  const section = (label,short,iconName) => {
+    const c=node('section','','device-detail-section'), button=node('button','','outline device-category');button.type='button'
+    const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('class','icon');icon.setAttribute('aria-hidden','true')
+    const use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href','#i-'+iconName);icon.append(use)
+    c.id='device-category-'+tabs.length;button.setAttribute('aria-controls',c.id);button.append(icon,node('span',short))
+    c.append(node('h3',label));panels.append(c);categories.append(button)
+    const entry={button,panel:c};tabs.push(entry);button.onclick=()=>{if(active())selectCategory(entry)};selectCategory(tabs[0]);return c
+  }
+  const info=section('Informações do vínculo','Informações','info')
   appendLine(info,'Cadastro',devicesDate(d.createdAt));appendLine(info,'Validade da credencial',devicesDate(d.expiresAt));appendLine(info,'Último relatório',devicesDate(d.lastSeen))
   const allowed=devicesActiveLink(d)
   const t=allowed?d.telemetry:null, r=allowed?d.report:null
-  const battery=section('Bateria e conexão')
+  const battery=section('Bateria e conexão','Bateria e rede','network')
   const nets={wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'}
   if(t){appendLine(battery,'Carga',Number.isInteger(t.batteryPercent)?`${t.batteryPercent}%`:'Não informada');appendLine(battery,'Temperatura',Number.isFinite(t.batteryTemperatureC)?`${t.batteryTemperatureC} °C`:'Não informada');appendLine(battery,'Carregamento',typeof t.charging==='boolean'?(t.charging?'Carregando':'Não carregando'):'Não informado');appendLine(battery,'Conexão',nets[t.network]||'Não informada');appendLine(battery,'Amostra recebida',devicesDate(t.serverTime))}
   else battery.append(node('p','Telemetria indisponível ou não autorizada.','small muted'))
-  const sync=section('Sincronização')
+  const sync=section('Sincronização','Sincronização','updates')
   if(r){for(const [k,v] of [['Versão do aplicativo',r.appVersion],['Estado informado',r.state],['Sequência',r.sequence],['Enviados',r.sent],['Recebidos',r.received],['Pendentes',r.pending]])appendLine(sync,k,String(v??'Não informado'))}
   else sync.append(node('p','Relatório atual indisponível.','small muted'))
-  const alerts=section('Alertas')
+  const alerts=section('Alertas','Alertas','alert')
   const names={no_recent_report:'Sem relatório recente',low_battery:'Bateria baixa',sync_error:'Erro de sincronização'}
   for(const a of allowed?(d.alerts||[]):[])alerts.append(node('p',names[a]||'Alerta de sincronização','small bad'))
   if(!allowed||!d.alerts?.length)alerts.append(node('p','Nenhum alerta ativo informado.','small muted'))
-  const resources=section('Memória e armazenamento')
+  const diagnostic=section('Diagnóstico de sincronização','Diagnóstico','activity')
+  const diagnosis=devicesDiagnosis(d)
+  for(const [label,value] of diagnosis)appendLine(diagnostic,label,value)
+  diagnostic.append(node('p','Análise do último relatório disponível. Não executa testes remotos nem comprova conectividade em tempo real.','small muted'))
+  const resources=section('Memória e armazenamento','Recursos','disk')
   resources.append(node('p','Dados ainda não disponíveis no protocolo atual. Não são estimados pelo painel.','small muted'))
-  const sharing=section('Compartilhamento e segurança')
+  const sharing=section('Compartilhamento e segurança','Segurança','shield')
   sharing.append(node('p','A telemetria depende da autorização no aparelho. O painel não altera permissões Android nem inicia coleta. Gerencie credenciais em Sincronização.','small muted'))
-  const history=section('Histórico de sincronização')
+  const history=section('Histórico de sincronização','Histórico','clock')
   if(allowed&&d._id){
     const load=node('button','Consultar histórico','outline'), status=node('p','','small muted'), items=node('div');load.type='button';history.append(load,status,items)
     status.setAttribute('role','status')
     load.onclick=async()=>{if(!active()||load.disabled)return;load.disabled=true;items.replaceChildren();status.textContent='Consultando…';try{const result=await api('/api/sync/admin/history?deviceId='+encodeURIComponent(d._id),'GET',undefined,{timeoutMs:15000});if(!active())return;status.textContent='Até '+result.limit+' relatórios; contadores declarados pelo aplicativo.';for(const e of result.items){const item=node('div','','device-history-item');item.append(node('strong',devicesDate(e.serverTime)));appendLine(item,'Estado',String(e.state));appendLine(item,'Sequência',String(e.sequence));appendLine(item,'Enviados / recebidos / pendentes',`${e.sent} / ${e.received} / ${e.pending}`);items.append(item)}if(!result.items.length)items.append(node('p','Nenhum relatório histórico.','small muted'))}catch(error){if(active())status.textContent='Não foi possível consultar o histórico. '+error.message}finally{if(active())load.disabled=false}}
   }else history.append(node('p','Histórico indisponível nesta visualização para vínculo inativo.','small muted'))
   back.focus()
+}
+function devicesDiagnosis(d) {
+  if(!devicesActiveLink(d))return [['Vínculo','Inativo ou pendente'],['Orientação','Confira o pareamento e a validade em Sincronização.']]
+  const result=[['Comunicação',d.status==='recente'?'Relatório recente':d.status==='sem comunicação'?'Relatório atrasado':'Aguardando primeiro relatório']]
+  const r=d.report
+  if(!r){result.push(['Relatório','Não disponível'],['Orientação','Confira no aparelho se o cliente está conectado e autorizado.']);return result}
+  const states={idle:'Ocioso',syncing:'Sincronizando',ok:'Concluído',error:'Erro informado pelo aplicativo',offline:'Offline informado pelo aplicativo'}
+  result.push(['Estado informado',states[r.state]||'Não informado'],['Pendências',Number.isInteger(r.pending)?String(r.pending):'Não informado'])
+  let advice='Confira os próximos relatórios do aplicativo.'
+  if(r.state==='error')advice='Consulte o histórico e os logs locais do aplicativo.'
+  else if(d.status==='sem comunicação'||r.state==='offline')advice='Confira a conexão e o envio de relatórios no aparelho.'
+  else if(Number.isInteger(r.pending)&&r.pending>0)advice='Há pendências declaradas; confira a fila local do aplicativo.'
+  else if(r.state==='ok'&&r.pending===0)advice='O último relatório informa conclusão sem pendências.'
+  result.push(['Orientação',advice]);return result
 }
 function devicesDate(value) {
   const date = value ? new Date(value) : null

@@ -1,6 +1,6 @@
 {
   "name": "al-sistemas-backend",
-  "version": "3.0.47",
+  "version": "3.0.49",
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
