@@ -1,0 +1,5 @@
+# GitHub — 3.0.61
+
+Favoritos são preferências do administrador desta instalação, não da conta GitHub. O arquivo `github-favorites.json` fica no diretório de dados (`ALS_DATA_DIR`, por padrão `/var/lib/alsistemas`), escrito atomicamente com permissão 0600. Não contém tokens. Para migrar, inclua esse arquivo no backup privado da VPS; não é sincronizado com Atlas nem incluído automaticamente no backup de credenciais. A ausência do arquivo inicia uma lista vazia; favoritos de sessões anteriores não são recuperáveis.
+
+A lista de repositórios filtra e ordena a página atual, não todo o GitHub. Filtros de APKs usam somente a arquitetura indicada pelo nome; não inspecionam o binário. Os links copiados do painel exigem sessão administrativa; links diretos de releases continuam sujeitos às permissões do GitHub. Nenhuma credencial é incluída no link. Pesquisa de branches limitada às primeiras 30 recebidas; filtro de releases limitado à página aberta. Sem alterações no fluxo de confirmação de exclusão, envio ZIP, autenticação de provedores ou workflow. Avisos de builds continuam locais à sessão.

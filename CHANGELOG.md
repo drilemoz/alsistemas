@@ -1,3 +1,13 @@
+## 3.0.61 — GitHub: favoritos persistentes e arquivos (3.0.60–3.0.61 agrupadas)
+
+- Favoritos persistidos em arquivo privado da VPS, até 200 nomes normalizados, sem credenciais e sem Atlas. Rotas administrativas com sessão, CSRF para alterações e limite de requisições. Atualização por item; estado em memória limpo ao sair.
+- Filtro local de APKs e outros arquivos por arquitetura indicada no nome; cópia de links de download, distinguindo links privados que exigem sessão no painel. Filtro de releases na página e pesquisa das branches carregadas. Sem novas dependências, migração ou alteração do workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.61.md`.
+
+## 3.0.59 — GitHub: atividades e favoritos (3.0.58–3.0.59 agrupadas)
+
+- Sino de atividades com contador de não lidas e histórico de até 50 conclusões de builds observadas nas consultas existentes. Abrir marca como lidas; limpar remove o histórico da sessão. Sem push ou polling adicional.
+- Favoritos por estrela, ordenação e filtro da página carregada, até 200 nomes na memória da sessão. Criação de branch em seção recolhível. Estado descartado ao sair/recarregar, sem gravar no navegador. Sem novos endpoints, dependências, migração ou workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.59.md`.
+
 ## 3.0.57 — GitHub: acompanhamento, filtros e APKs (3.0.56–3.0.57 agrupadas)
 
 - Filtro local por estado das últimas 20 execuções; atualização manual preserva formulário de workflows. Acompanhamento opcional a cada 60 segundos apenas na seção Builds do diálogo aberto, visível, com sessão válida; pausa em falhas e encerra ao trocar seção. Avisos locais das transições observadas para concluído (até 10), sem push.

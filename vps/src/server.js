@@ -33,11 +33,12 @@ import { nodeEnvironment, environmentAssessment } from './node_environment.js'
 import { connectivity } from './node_connectivity.js'
 
 import { listProjects as listDevelopmentProjects, getProject as getDevelopmentProject, saveProject as saveDevelopmentProject, removeProject as removeDevelopmentProject, lookupCatalogRelease } from './catalog/index.js'
+import { listGithubFavorites, saveGithubFavorite } from './catalog/github-favorites.js'
 import { createVault } from './vault/index.js'
 import { getPersonalVault, savePersonalVault, MAX_VAULT_BYTES } from './vault/personal.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.57'
+const VERSION = '3.0.61'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -345,6 +346,14 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           const op=operations[path], result=await vault.sync[op](await body(req,2048))
           audit('sync_'+op,{ip,success:true});return json(res,['revoke','restoreBackup','deleteBackup'].includes(op)?200:201,result)
         }catch(e){return fail(res,e.status||503,e.status?e.message:'Central de Sincronização indisponível.')}
+      }
+      if (path === '/api/development/github-favorites') {
+        if(!limit(ip,'github-favorites',80))return fail(res,429,'Limite de operações atingido.')
+        try {
+          if(req.method==='GET')return json(res,200,{favorites:listGithubFavorites()})
+          if(req.method==='PUT')return json(res,200,saveGithubFavorite(await body(req,1024)))
+          return fail(res,405,'Operação não permitida.')
+        }catch(e){return fail(res,e.status||503,e.status?e.message:'Favoritos indisponíveis.')}
       }
       if (path === '/api/development/projects' && req.method === 'GET') return json(res,200,listDevelopmentProjects())
       if (path === '/api/development/projects' && req.method === 'POST') {

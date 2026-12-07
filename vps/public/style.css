@@ -1476,3 +1476,12 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 
 /* 3.0.57 — acompanhamento e arquivos GitHub */
 .github-build-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.github-build-controls select{flex:1 1 140px;margin:0;min-width:0}.github-build-controls button{flex:none;min-height:44px}.github-build-controls button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}.github-build-alerts{margin:0;padding:4px 0}.github-build-notices p{margin:4px 0;padding:5px 0;overflow-wrap:anywhere}.github-runs-list>.panel{margin:0;padding:12px}.github-asset-group{font-size:.76rem;color:var(--muted);margin:12px 0 2px;font-weight:650;overflow-wrap:anywhere}.github-source-progress{width:100%;height:12px;accent-color:var(--accent)}
+
+/* 3.0.59 — atividades e favoritos da sessão */
+.github-activity-button{position:relative}#github-activity-count{position:absolute;top:1px;right:1px;font-size:.65rem;line-height:1.4;min-width:17px;padding:0 3px;border-radius:99px;background:var(--accent);color:var(--accent-text)}
+#github-results .github-section-heading h3{flex:1}#github-favorites-filter[aria-pressed="true"],.github-icon-action[aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}.github-icon-action[aria-pressed="true"] .icon,#github-favorites-filter[aria-pressed="true"] .icon{fill:currentColor}
+.github-activity-row{display:flex;align-items:center;gap:8px;min-width:0;padding:10px 0;border-bottom:1px solid var(--border)}.github-activity-row:last-child{border-bottom:0}.github-activity-row .github-pill{flex:none;max-width:100px;white-space:normal;text-align:center}
+@media(max-width:390px){#github-repositories .github-card-actions{gap:3px}#github-repositories .github-card-actions .icon-button{width:40px;min-width:40px;padding:6px}#page-github .github-toolbar{flex-wrap:wrap}}
+
+/* 3.0.61 — filtros e ações de arquivos */
+.github-asset-filter{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:.8rem}.github-asset-filter select{margin:0;flex:1;min-width:0}.github-copy-feedback:empty{display:none}.github-copy-feedback{display:block;overflow-wrap:anywhere}.github-asset-list{min-width:0}.github-asset-row .github-icon-action{flex:none;width:40px;min-width:40px;padding:6px}.github-asset-row .github-asset-name{flex:1;min-width:0}.github-asset-row .github-icon-action:focus-visible{outline:2px solid var(--accent)}
