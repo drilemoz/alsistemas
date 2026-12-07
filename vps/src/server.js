@@ -38,7 +38,7 @@ import { createVault } from './vault/index.js'
 import { getPersonalVault, savePersonalVault, MAX_VAULT_BYTES } from './vault/personal.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.73'
+const VERSION = '3.0.87'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -277,7 +277,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         const pairing=path.endsWith('/pair')
         if(!limit(ip,pairing?'sync-pair':'sync-report',pairing?30:180))return fail(res,429,'Limite de relatórios atingido.')
         if(!pairing&&!/^Bearer [a-f0-9]{32}\.[a-f0-9]{64}$/.test(req.headers.authorization||''))return fail(res,401,'Credencial de dispositivo necessária.')
-        try{const input=await body(req,2048);const method=path.endsWith('/preferences/pull')?'pullPreferences':path.endsWith('/preferences/push')?'pushPreferences':path.endsWith('/capabilities')?'capabilities':'report';return json(res,200,pairing?await vault.sync.pair(input):await vault.sync[method](req.headers.authorization,input))}catch(e){return fail(res,e.status||503,e.status?e.message:'Sincronização indisponível.')}
+        try{const input=await body(req,path.endsWith('/report')?32768:2048);const method=path.endsWith('/preferences/pull')?'pullPreferences':path.endsWith('/preferences/push')?'pushPreferences':path.endsWith('/capabilities')?'capabilities':'report';return json(res,200,pairing?await vault.sync.pair(input):await vault.sync[method](req.headers.authorization,input))}catch(e){return fail(res,e.status||503,e.status?e.message:'Sincronização indisponível.')}
       }
       if (!csrfSafe.has(req.method) && !acceptedOrigin(req)) return fail(res, 403, 'Origem não autorizada')
       if (path === '/api/status' && req.method === 'GET') return json(res, 200, { version: VERSION, configured: !!readJson('admin.json'), totpRequired: true, trustedDevice: !!findTrusted(cookies(req).als_trusted) })
@@ -339,12 +339,14 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         if(!limit(ip,'sync-admin',80))return fail(res,429,'Limite de operações atingido.')
         try {
           if(path==='/api/sync/admin/overview'&&req.method==='GET')return json(res,200,await vault.sync.list())
+          if(path==='/api/sync/admin/diagnosis'&&req.method==='GET')return json(res,200,await vault.sync.diagnosis(new URL(req.url,'http://localhost').searchParams.get('deviceId')))
+          if(path==='/api/sync/admin/device-sample'&&req.method==='GET'){const q=new URL(req.url,'http://localhost').searchParams;return json(res,200,await vault.sync.deviceSample(q.get('deviceId'),q.get('category')))}
           if(path==='/api/sync/admin/history'&&req.method==='GET')return json(res,200,await vault.sync.history(new URL(req.url,'http://localhost').searchParams.get('deviceId')))
           if(path==='/api/sync/admin/backups'&&req.method==='GET')return json(res,200,await vault.sync.backups(new URL(req.url,'http://localhost').searchParams.get('appId')))
-          const operations={'/api/sync/admin/backups/create':'createBackup','/api/sync/admin/backups/restore':'restoreBackup','/api/sync/admin/backups/delete':'deleteBackup','/api/sync/admin/invites':'invite','/api/sync/admin/applications':'register','/api/sync/admin/devices':'enroll','/api/sync/admin/revoke':'revoke'}
+          const operations={'/api/sync/admin/backups/create':'createBackup','/api/sync/admin/backups/restore':'restoreBackup','/api/sync/admin/backups/delete':'deleteBackup','/api/sync/admin/invites':'invite','/api/sync/admin/applications':'register','/api/sync/admin/devices':'enroll','/api/sync/admin/revoke':'revoke','/api/sync/admin/alert-preferences':'saveAlertPreferences'}
           if(req.method!=='POST'||!Object.hasOwn(operations,path))return fail(res,405,'Operação não permitida.')
           const op=operations[path], result=await vault.sync[op](await body(req,2048))
-          audit('sync_'+op,{ip,success:true});return json(res,['revoke','restoreBackup','deleteBackup'].includes(op)?200:201,result)
+          audit('sync_'+op,{ip,success:true});return json(res,['revoke','restoreBackup','deleteBackup','saveAlertPreferences'].includes(op)?200:201,result)
         }catch(e){return fail(res,e.status||503,e.status?e.message:'Central de Sincronização indisponível.')}
       }
       if (path === '/api/development/github-favorites') {

@@ -4752,7 +4752,7 @@ $('vercel-config').addEventListener('click',()=>{navigateApp('apis');openProvide
 let syncGeneration=0, syncBusy=false, syncHistoryGeneration=0, syncBackupGeneration=0, syncBackupBusy=false
 function syncClear(){syncGeneration++;syncHistoryGeneration++;syncBackupGeneration++;$('sync-backup-items').replaceChildren();$('sync-backup-note').textContent='';$('sync-history-items').replaceChildren();$('sync-history-note').textContent='';$('sync-token').value='';$('sync-token-expiry').textContent='';for(const name of ['sync-app-dialog','sync-device-dialog','sync-token-dialog','sync-history-dialog','sync-backup-dialog'])if($(name).open)$(name).close();for(const name of ['sync-summary','sync-apps','sync-devices','sync-app-select'])$(name).replaceChildren();$('sync-enroll-open').disabled=true;$('sync-note').textContent=''}
 function syncActive(session){return !!csrf&&csrf===session&&currentAppRoute==='sync'}
-async function syncRefresh(){const gen=++syncGeneration,session=csrf;$('sync-note').textContent='Consultando Atlas…';$('sync-enroll-open').disabled=true;try{const r=await api('/api/sync/admin/overview','GET',undefined,{timeoutMs:15000});if(gen!==syncGeneration||!syncActive(session))return;const summary=$('sync-summary'),apps=$('sync-apps'),devices=$('sync-devices'),select=$('sync-app-select');for(const elem of [summary,apps,devices,select])elem.replaceChildren();for(const [label,value] of [['Aplicativos',r.applications.length],['Dispositivos',r.devices.length],['Comunicação recente (10 min)',r.devices.filter(d=>d.status==='recente').length],['Alertas ativos',r.devices.reduce((n,d)=>n+(d.alerts||[]).length,0)],['Pendências informadas',r.devices.filter(d=>!d.revokedAt&&d.report).reduce((n,d)=>n+d.report.pending,0)]])appendLine(summary,label,String(value));for(const a of r.applications){appendLine(apps,a.name,a._id);appendLine(apps,'Revisão das preferências',String(a.settingsRevision||0));appendLine(apps,'Última alteração',a.settingsUpdatedAt?new Date(a.settingsUpdatedAt).toLocaleString('pt-BR'):'Ainda não sincronizadas');appendLine(apps,'Backups',String(a.backupCount||0));const b=node('button','Gerenciar backups','outline');b.type='button';b.onclick=()=>void syncBackups(a);apps.append(b);select.add(new Option(a.name,a._id))}if(!r.applications.length)apps.append(node('p','Nenhum aplicativo cadastrado.','small muted'));$('sync-enroll-open').disabled=!r.applications.length;for(const d of r.devices){const c=node('div','','panel');c.append(node('strong',d.label),node('p',`${d.appId} · ${d.status}`,'small muted'));appendLine(c,'Último relatório',d.lastSeen?new Date(d.lastSeen).toLocaleString('pt-BR'):'Ainda não recebido');if(d.report){for(const [k,v] of [['Versão',d.report.appVersion],['Estado informado',d.report.state],['Enviados',d.report.sent],['Recebidos',d.report.received],['Pendentes',d.report.pending]])appendLine(c,k,String(v))}if(d.telemetry&&!d.revokedAt){const t=d.telemetry,net={wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'};appendLine(c,'Bateria',t.batteryPercent===null?'Não informada':`${t.batteryPercent}%${t.batteryPercent<=15?' · baixa':''}`);appendLine(c,'Carregamento',t.charging===null?'Não informado':t.charging?'Carregando':'Não carregando');appendLine(c,'Temperatura da bateria',t.batteryTemperatureC===null?'Não informada':`${t.batteryTemperatureC} °C`);appendLine(c,'Rede informada',net[t.network]||'Desconhecida');appendLine(c,'Amostra de telemetria',new Date(t.serverTime).toLocaleString('pt-BR'))}else{appendLine(c,'Telemetria','Não disponível ou desativada')}const alertLabels={no_recent_report:'Sem relatório há mais de 10 min',low_battery:'Bateria baixa (amostra recente)',sync_error:'Última sincronização com erro'};for(const alert of d.alerts||[])appendLine(c,'Alerta',alertLabels[alert]||alert);const h=node('button','Histórico','outline');h.type='button';h.onclick=()=>void syncHistory(d);c.append(h);if(!d.revokedAt){const b=node('button','Revogar vínculo','outline');b.type='button';b.onclick=()=>void syncMutation('revoke',{deviceId:d._id,confirm:'REVOGAR'},null,`Revogar a credencial de ${d.label}?`);c.append(b)}devices.append(c)}if(!r.devices.length)devices.append(node('p','Nenhum dispositivo vinculado.','small muted'));$('sync-note').textContent='Atlas consultado. Contadores são declarados pelo aplicativo. Preferências autorizadas possuem revisão própria. Telemetria opcional: última amostra, sem histórico de bateria ou rede.'}catch(e){if(gen===syncGeneration&&syncActive(session)){for(const name of ['sync-summary','sync-apps','sync-devices','sync-app-select'])$(name).replaceChildren();$('sync-note').textContent=e.message}}}
+async function syncRefresh(){const gen=++syncGeneration,session=csrf;$('sync-note').textContent='Consultando Atlas…';$('sync-enroll-open').disabled=true;try{const r=await api('/api/sync/admin/overview','GET',undefined,{timeoutMs:15000});if(gen!==syncGeneration||!syncActive(session))return;const summary=$('sync-summary'),apps=$('sync-apps'),devices=$('sync-devices'),select=$('sync-app-select');for(const elem of [summary,apps,devices,select])elem.replaceChildren();for(const [label,value] of [['Aplicativos',r.applications.length],['Dispositivos',r.devices.length],['Comunicação recente (10 min)',r.devices.filter(d=>d.status==='recente').length],['Alertas ativos',r.devices.reduce((n,d)=>n+(d.alerts||[]).length,0)],['Pendências informadas',r.devices.filter(d=>!d.revokedAt&&d.report).reduce((n,d)=>n+d.report.pending,0)]])appendLine(summary,label,String(value));for(const a of r.applications){appendLine(apps,a.name,a._id);appendLine(apps,'Revisão das preferências',String(a.settingsRevision||0));appendLine(apps,'Última alteração',a.settingsUpdatedAt?new Date(a.settingsUpdatedAt).toLocaleString('pt-BR'):'Ainda não sincronizadas');appendLine(apps,'Backups',String(a.backupCount||0));const b=node('button','Gerenciar backups','outline');b.type='button';b.onclick=()=>void syncBackups(a);apps.append(b);select.add(new Option(a.name,a._id))}if(!r.applications.length)apps.append(node('p','Nenhum aplicativo cadastrado.','small muted'));$('sync-enroll-open').disabled=!r.applications.length;for(const d of r.devices){const c=node('div','','panel');c.append(node('strong',d.label),node('p',`${d.appId} · ${d.status}`,'small muted'));appendLine(c,'Último relatório',d.lastSeen?new Date(d.lastSeen).toLocaleString('pt-BR'):'Ainda não recebido');if(d.report){for(const [k,v] of [['Versão',d.report.appVersion],['Estado informado',d.report.state],['Enviados',d.report.sent],['Recebidos',d.report.received],['Pendentes',d.report.pending]])appendLine(c,k,String(v))}if(d.telemetry&&!d.revokedAt){const t=d.telemetry,net={wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'};appendLine(c,'Bateria',t.batteryPercent===null?'Não informada':`${t.batteryPercent}%${t.batteryPercent<=15?' · baixa':''}`);appendLine(c,'Carregamento',t.charging===null?'Não informado':t.charging?'Carregando':'Não carregando');appendLine(c,'Temperatura da bateria',t.batteryTemperatureC===null?'Não informada':`${t.batteryTemperatureC} °C`);appendLine(c,'Rede informada',net[t.network]||'Desconhecida');appendLine(c,'Amostra de telemetria',new Date(t.serverTime).toLocaleString('pt-BR'))}else{appendLine(c,'Telemetria','Não disponível ou desativada')}const alertLabels={no_recent_report:'Sem relatório dentro do limite de alerta',low_battery:'Bateria baixa (amostra recente)',sync_error:'Última sincronização com erro'};for(const alert of d.alerts||[])appendLine(c,'Alerta',alertLabels[alert]||alert);const h=node('button','Histórico','outline');h.type='button';h.onclick=()=>void syncHistory(d);c.append(h);if(!d.revokedAt){const b=node('button','Revogar vínculo','outline');b.type='button';b.onclick=()=>void syncMutation('revoke',{deviceId:d._id,confirm:'REVOGAR'},null,`Revogar a credencial de ${d.label}?`);c.append(b)}devices.append(c)}if(!r.devices.length)devices.append(node('p','Nenhum dispositivo vinculado.','small muted'));$('sync-note').textContent='Atlas consultado. Contadores são declarados pelo aplicativo. Preferências autorizadas possuem revisão própria. Telemetria opcional: última amostra, sem histórico de bateria ou rede.'}catch(e){if(gen===syncGeneration&&syncActive(session)){for(const name of ['sync-summary','sync-apps','sync-devices','sync-app-select'])$(name).replaceChildren();$('sync-note').textContent=e.message}}}
 async function syncMutation(op,payload,dialog,confirmation){if(syncBusy)return;syncBusy=true;const session=csrf;try{if(confirmation&&!await confirmAction(confirmation,'Confirmar'))return;if(!syncActive(session))return;const r=await api('/api/sync/admin/'+op,'POST',payload,{timeoutMs:20000});if(!syncActive(session))return;if(dialog?.open)dialog.close();if(op==='devices'||op==='invites'){$('sync-token-title').textContent=op==='invites'?'Convite temporário de uso único':'Credencial individual';$('sync-token').value=r.code||r.token;$('sync-token-expiry').textContent='Expira em '+new Date(r.expiresAt).toLocaleString('pt-BR');$('sync-token-dialog').showModal()}await syncRefresh()}catch(e){if(syncActive(session))notice(e.message,true)}finally{syncBusy=false}}
 $('sync-refresh').onclick=()=>void syncRefresh()
 $('sync-app-form').onsubmit=e=>{e.preventDefault();void syncMutation('applications',Object.fromEntries(new FormData(e.target)),$('sync-app-dialog'))}
@@ -4833,14 +4833,17 @@ $('overview-devices-refresh').addEventListener('click',()=>void overviewDevicesR
 let devicesSnapshot = null
 let devicesDetailGeneration = 0
 let devicesSearchOpen = false
+let devicesSnapshotAt = null
 function devicesSearchVisibility(visible) {
   $('devices-filters').hidden = !visible
   $('devices-search-toggle').setAttribute('aria-expanded',String(visible))
 }
 function devicesClear({preserveFilters=false}={}) {
   devicesGeneration++
-  devicesDetailGeneration++
+  devicesCloseDetail()
   devicesSnapshot = null
+  devicesSnapshotAt = null
+  $('devices-refresh').disabled = false
   for (const id of ['devices-summary','devices-list','devices-detail']) $(id).replaceChildren()
   $('devices-note').textContent = ''
   $('devices-count').textContent = ''
@@ -4855,7 +4858,6 @@ function devicesClear({preserveFilters=false}={}) {
   $('devices-filter-open').disabled = true
   $('devices-filter-open').setAttribute('aria-pressed','false')
   $('devices-list').hidden = false
-  $('devices-detail').hidden = true
 }
 function devicesActiveLink(d) {
   return !d.revokedAt && !d.pairingPending && ['recente','sem comunicação','aguardando'].includes(d.status)
@@ -4863,22 +4865,24 @@ function devicesActiveLink(d) {
 function devicesSearchText(value) {
   return String(value ?? '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
 }
-function devicesShowList() {
+function devicesCloseDetail() {
   devicesDetailGeneration++
-  $('devices-detail').replaceChildren()
-  $('devices-detail').hidden = true
-  $('devices-list').hidden = false
-  devicesRender(devicesSnapshot)
-  if(devicesSearchOpen) $('devices-query').focus(); else $('devices-refresh').focus()
+  const dialog=$('devices-detail-dialog')
+  if(dialog.open)dialog.close()
+  devicesResetDetail()
 }
-function devicesOpen(d, appName) {
-  if (!devicesSnapshot || currentAppRoute !== 'devices' || !csrf) return
-  const detail = $('devices-detail'), generation = ++devicesDetailGeneration, session = csrf
-  const active = () => generation === devicesDetailGeneration && csrf === session && currentAppRoute === 'devices' && !detail.hidden
-  detail.replaceChildren(); detail.hidden = false
-  $('devices-list').hidden = true; devicesSearchVisibility(false); $('devices-search-toggle').disabled=true; $('devices-filter-open').disabled=true; $('devices-count').textContent = ''
-  const back = node('button','Voltar aos aparelhos','outline'); back.type='button'; back.onclick=devicesShowList
-  detail.append(back,node('h2',d.label),node('p',appName+' · '+d.status,'muted small'))
+function devicesResetDetail() {
+  $('devices-detail').replaceChildren()
+  $('devices-detail-title').textContent='Detalhes do vínculo'
+  $('devices-detail-subtitle').textContent=''
+}
+function devicesOpen(d, appName, initialCategory='info') {
+  if (!devicesSnapshot || !devicesSnapshot.devices.includes(d) || currentAppRoute !== 'devices' || !csrf) return
+  const dialog=$('devices-detail-dialog'), detail=$('devices-detail'), generation=++devicesDetailGeneration, session=csrf
+  const active=()=>generation===devicesDetailGeneration && csrf===session && currentAppRoute==='devices' && dialog.open
+  detail.replaceChildren()
+  $('devices-detail-title').textContent=d.label
+  $('devices-detail-subtitle').textContent=appName+' · '+d.status
   const categories=node('div','','device-category-grid'), panels=node('div','','device-category-panels')
   categories.setAttribute('role','group');categories.setAttribute('aria-label','Categorias do aparelho')
   detail.append(categories,panels)
@@ -4890,38 +4894,117 @@ function devicesOpen(d, appName) {
     const use=document.createElementNS('http://www.w3.org/2000/svg','use');use.setAttribute('href','#i-'+iconName);icon.append(use)
     c.id='device-category-'+tabs.length;button.setAttribute('aria-controls',c.id);button.append(icon,node('span',short))
     c.append(node('h3',label));panels.append(c);categories.append(button)
-    const entry={button,panel:c};tabs.push(entry);button.onclick=()=>{if(active())selectCategory(entry)};selectCategory(tabs[0]);return c
+    const entry={button,panel:c,key:iconName};tabs.push(entry);button.onclick=()=>{if(active())selectCategory(entry)};selectCategory(tabs[0]);return c
   }
   const info=section('Informações do vínculo','Informações','info')
-  appendLine(info,'Cadastro',devicesDate(d.createdAt));appendLine(info,'Validade da credencial',devicesDate(d.expiresAt));appendLine(info,'Último relatório',devicesDate(d.lastSeen))
+  appendLine(info,'Aplicativo cadastrado',d.appId);appendLine(info,'Cadastro',devicesDate(d.createdAt));appendLine(info,'Validade da credencial',devicesDate(d.expiresAt));appendLine(info,'Último relatório',devicesDate(d.lastSeen))
   const allowed=devicesActiveLink(d)
   const t=allowed?d.telemetry:null, r=allowed?d.report:null
-  const battery=section('Bateria e conexão','Bateria e rede','network')
+  const battery=section('Bateria','Bateria','battery')
   const nets={wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'}
-  if(t){appendLine(battery,'Carga',Number.isInteger(t.batteryPercent)?`${t.batteryPercent}%`:'Não informada');appendLine(battery,'Temperatura',Number.isFinite(t.batteryTemperatureC)?`${t.batteryTemperatureC} °C`:'Não informada');appendLine(battery,'Carregamento',typeof t.charging==='boolean'?(t.charging?'Carregando':'Não carregando'):'Não informado');appendLine(battery,'Conexão',nets[t.network]||'Não informada');appendLine(battery,'Amostra recebida',devicesDate(t.serverTime))}
+  if(t){appendLine(battery,'Carga',Number.isInteger(t.batteryPercent)?`${t.batteryPercent}%`:'Não informada');appendLine(battery,'Temperatura',Number.isFinite(t.batteryTemperatureC)?`${t.batteryTemperatureC} °C`:'Não informada');appendLine(battery,'Carregamento',typeof t.charging==='boolean'?(t.charging?'Carregando':'Não carregando'):'Não informado');appendLine(battery,'Amostra recebida',devicesDate(t.serverTime))}
   else battery.append(node('p','Telemetria indisponível ou não autorizada.','small muted'))
+  const connection=section('Conexão informada','Conexão','network')
+  if(t){appendLine(connection,'Conexão',nets[t.network]||'Não informada');appendLine(connection,'Amostra recebida',devicesDate(t.serverTime))}
+  else connection.append(node('p','Telemetria indisponível ou não autorizada.','small muted'))
+  connection.append(node('p','Rede declarada na última amostra; não comprova conectividade atual.','small muted'))
   const sync=section('Sincronização','Sincronização','updates')
   if(r){for(const [k,v] of [['Versão do aplicativo',r.appVersion],['Estado informado',r.state],['Sequência',r.sequence],['Enviados',r.sent],['Recebidos',r.received],['Pendentes',r.pending]])appendLine(sync,k,String(v??'Não informado'))}
   else sync.append(node('p','Relatório atual indisponível.','small muted'))
   const alerts=section('Alertas','Alertas','alert')
-  const names={no_recent_report:'Sem relatório recente',low_battery:'Bateria baixa',sync_error:'Erro de sincronização'}
-  for(const a of allowed?(d.alerts||[]):[])alerts.append(node('p',names[a]||'Alerta de sincronização','small bad'))
-  if(!allowed||!d.alerts?.length)alerts.append(node('p','Nenhum alerta ativo informado.','small muted'))
+  for(const a of allowed?(d.alerts||[]):[]) {
+    const [label,description]=devicesAlertInfo(a,d.alertPreferences), item=node('div','','device-alert-item');
+    item.append(iconGraphic('alert'),node('div','', 'device-alert-body'));
+    item.children[1].append(node('strong',label),node('p',description,'small muted'));alerts.append(item)
+  }
+  if(!allowed)alerts.append(node('p','Alertas indisponíveis para vínculo inativo.','small muted'))
+  else if(!d.alerts?.length)alerts.append(node('p','Nenhum alerta ativo informado.','small muted'))
+  alerts.append(node('p','Alertas calculados na última consulta; sem notificações em tempo real.','small muted'))
+  if(allowed){
+    const prefs={lowBattery:true,lateReport:true,syncError:true,batteryThreshold:15,lateMinutes:10,...d.alertPreferences}
+    const settings=node('details','','device-integration-guide');settings.append(node('summary','Configurar alertas'),node('p','Preferências do painel por vínculo; não alteram o aplicativo.','small muted'))
+    const switches={};for(const [key,label] of [['lowBattery','Bateria baixa'],['lateReport','Relatório atrasado'],['syncError','Erro de sincronização']]){const line=node('label',''),input=node('input','');input.type='checkbox';input.checked=prefs[key];switches[key]=input;line.append(input,node('span',label));settings.append(line)}
+    const threshold=node('input','');threshold.type='number';threshold.min=5;threshold.max=50;threshold.step=1;threshold.value=String(prefs.batteryThreshold);threshold.setAttribute('aria-label','Limite de bateria (%)');const batteryLabel=node('label','Limite de bateria (%)');batteryLabel.append(threshold);settings.append(batteryLabel)
+    const late=node('select','');for(const v of [10,30,60,120,240,480,1440,2880]){const o=node('option',v+' min');o.value=String(v);late.append(o)}late.value=String(prefs.lateMinutes);late.setAttribute('aria-label','Atraso para aviso');const lateLabel=node('label','Atraso para aviso');lateLabel.append(late);settings.append(lateLabel)
+    const save=node('button','Salvar alertas','outline'),status=node('p','','small muted');save.type='button';status.setAttribute('role','status');settings.append(save,status);alerts.append(settings)
+    save.onclick=async()=>{if(!active()||save.disabled)return;const batteryThreshold=Number(threshold.value),lateMinutes=Number(late.value);if(!Number.isInteger(batteryThreshold)||batteryThreshold<5||batteryThreshold>50||![10,30,60,120,240,480,1440,2880].includes(lateMinutes)){status.textContent='Revise os limites.';return}save.disabled=true;try{await api('/api/sync/admin/alert-preferences','POST',{deviceId:d._id,lowBattery:switches.lowBattery.checked,lateReport:switches.lateReport.checked,syncError:switches.syncError.checked,batteryThreshold,lateMinutes});if(!active())return;devicesCloseDetail();await devicesRefresh();if(csrf===session&&currentAppRoute==='devices'&&devicesSnapshot)$('devices-note').textContent+=' · Preferências de alertas salvas.'}catch(e){if(active())status.textContent=e.message}finally{if(active())save.disabled=false}}
+  }
   const diagnostic=section('Diagnóstico de sincronização','Diagnóstico','activity')
-  const diagnosis=devicesDiagnosis(d)
-  for(const [label,value] of diagnosis)appendLine(diagnostic,label,value)
+  const diagnosis=devicesDiagnosis(d), diagnosisSnapshot=node('div')
+  for(const [label,value] of diagnosis)appendLine(diagnosisSnapshot,label,value)
+  diagnostic.append(diagnosisSnapshot)
   diagnostic.append(node('p','Análise do último relatório disponível. Não executa testes remotos nem comprova conectividade em tempo real.','small muted'))
+  const diagnose=node('button','Atualizar diagnóstico','outline'), diagnosticStatus=node('p','','small muted'), diagnosticResult=node('div');diagnose.type='button';diagnosticStatus.setAttribute('role','status');diagnostic.append(diagnose,diagnosticStatus,diagnosticResult)
+  diagnose.onclick=async()=>{
+    if(!active()||diagnose.disabled)return
+    diagnose.disabled=true;diagnosticResult.replaceChildren();diagnosticStatus.textContent='Consultando servidor…'
+    try{
+      const result=await api('/api/sync/admin/diagnosis?deviceId='+encodeURIComponent(d._id),'GET',undefined,{timeoutMs:15000})
+      if(!active())return
+      diagnosticStatus.textContent='Consulta concluída em '+devicesDate(result.checkedAt)+'. Não é um teste ao vivo.'
+      devicesRenderDiagnosis(diagnosticResult,result);diagnosisSnapshot.hidden=true
+    }catch(e){if(active())diagnosticStatus.textContent='Não foi possível consultar o diagnóstico. '+e.message}
+    finally{if(active())diagnose.disabled=false}
+  }
   const resources=section('Memória e armazenamento','Recursos','disk')
-  resources.append(node('p','Dados ainda não disponíveis no protocolo atual. Não são estimados pelo painel.','small muted'))
+  const location=section('Localização compartilhada','Localização','pin')
+  const applications=section('Aplicativos compartilhados','Aplicativos','grid')
+  const sampleLoader=(panel,category,render)=>{
+    if(!allowed){panel.append(node('p','Dados indisponíveis para vínculo inativo.','small muted'));return}
+    const load=node('button',({location:'Consultar localização',resources:'Consultar recursos',applications:'Consultar aplicativos',batteryDetails:'Consultar detalhes da bateria',networkDetails:'Consultar detalhes de rede',healthHistory:'Consultar histórico de recursos',syncPolicy:'Consultar compartilhamento e intervalo'})[category],'outline'), status=node('p','','small muted'), result=node('div');load.type='button';status.setAttribute('role','status');panel.append(load,status,result)
+    load.onclick=async()=>{if(!active()||load.disabled)return;load.disabled=true;result.replaceChildren();status.textContent='Consultando…';try{const response=await api('/api/sync/admin/device-sample?deviceId='+encodeURIComponent(d._id)+'&category='+category,'GET',undefined,{timeoutMs:15000});if(!active())return;const sample=response.sample;status.textContent=sample?'Última amostra autorizada. Não é uma leitura ao vivo.':'Nenhuma amostra disponível ou autorizada.';if(sample)render(result,sample)}catch(e){if(active())status.textContent='Não foi possível consultar. '+e.message}finally{if(active())load.disabled=false}}
+  }
+  sampleLoader(connection,'networkDetails',(panel,m)=>{
+    const yesNo=v=>v===true?'Sim':v===false?'Não':'Não informado'
+    const speed=v=>Number.isSafeInteger(v)&&v>=0?(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:3})+' Mbps':'Não informado'
+    for(const [label,value] of [['Tipo de conexão',nets[m.transport]??'Não informado'],['Internet validada pelo sistema',yesNo(m.validated)],['Rede tarifada',yesNo(m.metered)],['Nível de sinal',Number.isInteger(m.signalLevel)?m.signalLevel+' / 4':'Não informado'],['Estimativa de download',speed(m.downstreamKbps)],['Estimativa de upload',speed(m.upstreamKbps)],['Recebido em',devicesDate(m.serverTime)]])appendLine(panel,label,value)
+    panel.append(node('p','Estimativas declaradas pelo sistema, não são teste de velocidade. Não inclui nome da rede, endereços ou operadora.','small muted'))
+  })
+  const fmtBytes=v=>Number.isSafeInteger(v)&&v>=0?`${(v/1073741824).toLocaleString('pt-BR',{maximumFractionDigits:2})} GiB`:'Não informado'
+  sampleLoader(resources,'resources',(panel,m)=>{
+    for(const [label,total,available] of [['RAM',m.ramTotalBytes,m.ramAvailableBytes],['Armazenamento',m.storageTotalBytes,m.storageAvailableBytes]]){
+      appendLine(panel,label+' total',fmtBytes(total));appendLine(panel,label+' disponível',fmtBytes(available))
+      if(Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(available)&&available>=0&&available<=total){const meter=node('progress','');meter.max=total;meter.value=total-available;meter.setAttribute('aria-label',label+' em uso');panel.append(meter);appendLine(panel,label+' em uso',Math.round(100*(total-available)/total)+'%')}
+    }
+    appendLine(panel,'Núcleos lógicos',String(m.cpuCores??'Não informado'));appendLine(panel,'Processador',m.cpuModel??'Não informado');appendLine(panel,'Recebido em',devicesDate(m.serverTime))
+  })
+  location.append(node('p','Amostra compartilhada voluntariamente no aparelho; não inicia rastreamento. Disponível por até 24 horas após a medição.','small muted'))
+  sampleLoader(location,'location',(panel,m)=>{
+    if(!Number.isFinite(m.latitude)||Math.abs(m.latitude)>90||!Number.isFinite(m.longitude)||Math.abs(m.longitude)>180)return
+    appendLine(panel,'Latitude',String(m.latitude));appendLine(panel,'Longitude',String(m.longitude));appendLine(panel,'Precisão',Number.isFinite(m.accuracyM)?`${m.accuracyM} m`:'Não informada');appendLine(panel,'Medição declarada',devicesDate(m.measuredAt));appendLine(panel,'Recebida em',devicesDate(m.serverTime))
+    const link=node('a','Abrir no OpenStreetMap','outline');link.href='https://www.openstreetmap.org/?mlat='+encodeURIComponent(m.latitude)+'&mlon='+encodeURIComponent(m.longitude)+'#map=16/'+m.latitude+'/'+m.longitude;link.target='_blank';link.rel='noopener noreferrer';panel.append(node('p','O link envia as coordenadas ao serviço externo somente se você o abrir.','small muted'),link)
+  })
+  applications.append(node('p','Somente aplicativos selecionados e autorizados no aparelho. A lista pode ser parcial. Não inclui conteúdo nem histórico de uso.','small muted'))
+  sampleLoader(applications,'applications',(panel,m)=>{
+    appendLine(panel,'Aplicativos compartilhados',String(m.items.length));appendLine(panel,'Recebido em',devicesDate(m.serverTime));if(m.truncated)panel.append(node('p','Lista parcial: limite de tamanho ou quantidade atingido.','small muted'))
+    const query=node('input','');query.type='search';query.placeholder='Pesquisar nome, pacote ou versão';query.setAttribute('aria-label','Pesquisar aplicativos');const list=node('div'),count=node('p','','small muted');panel.append(query,count,list)
+    const render=()=>{list.replaceChildren();const term=String(query.value??'').trim().toLocaleLowerCase('pt-BR');const items=m.items.filter(a=>[a.label,a.packageName,a.versionName].some(v=>String(v??'').toLocaleLowerCase('pt-BR').includes(term)));count.textContent=items.length+' de '+m.items.length+' aplicativos';for(const a of items){const item=node('div','','device-history-item');item.append(node('strong',a.label??a.packageName));appendLine(item,'Pacote',a.packageName);appendLine(item,'Versão',a.versionName??'Não informada');appendLine(item,'Código da versão',String(a.versionCode??'Não informado'));list.append(item)}if(!items.length)list.append(node('p','Nenhum aplicativo nesta seleção.','small muted'))};query.oninput=render;render()
+  })
+  sampleLoader(battery,'batteryDetails',(panel,m)=>{
+    const fmt=(v,div,unit)=>Number.isSafeInteger(v)?(v/div).toLocaleString('pt-BR',{maximumFractionDigits:3})+' '+unit:'Não informado'
+    const health={good:'Boa',overheat:'Superaquecimento',dead:'Falha grave',overvoltage:'Sobretensão',failure:'Falha',cold:'Fria',unknown:'Desconhecida'},source={none:'Desconectada',ac:'Carregador',usb:'USB',wireless:'Sem fio',dock:'Base',other:'Outra',unknown:'Desconhecida'},state={charging:'Carregando',discharging:'Descarregando',full:'Cheia',not_charging:'Não carregando',unknown:'Desconhecido'}
+    for(const [label,value] of [['Tensão',fmt(m.voltageMv,1000,'V')],['Corrente instantânea',fmt(m.currentUa,1000,'mA')],['Carga restante estimada pelo sistema',fmt(m.chargeCounterUah,1000,'mAh')],['Estado de saúde informado',health[m.health]??'Não informado'],['Fonte',source[m.source]??'Não informada'],['Estado',state[m.status]??'Não informado'],['Tecnologia',m.technology??'Não informada'],['Recebido em',devicesDate(m.serverTime)]])appendLine(panel,label,value)
+    panel.append(node('p','Corrente positiva indica entrada líquida de carga; negativa indica descarga. A carga restante não é a capacidade nominal. O estado de saúde não mede desgaste percentual.','small muted'))
+  })
   const sharing=section('Compartilhamento e segurança','Segurança','shield')
   sharing.append(node('p','A telemetria depende da autorização no aparelho. O painel não altera permissões Android nem inicia coleta. Gerencie credenciais em Sincronização.','small muted'))
+  sampleLoader(sharing,'syncPolicy',(panel,m)=>{
+    appendLine(panel,'Intervalo declarado',m.intervalMinutes===null?'Manual ou não informado':m.intervalMinutes+' min');appendLine(panel,'Recebido em',devicesDate(m.serverTime))
+    for(const [key,label] of [['telemetry','Telemetria básica'],['resources','Recursos'],['location','Localização'],['applications','Aplicativos'],['batteryDetails','Bateria detalhada'],['networkDetails','Rede detalhada'],['healthHistory','Histórico de recursos']])appendLine(panel,label,m.shared?.[key]===true?'Compartilhado no último relatório':'Não compartilhado no último relatório')
+    panel.append(node('p','Não representa permissões Android atuais. Para mudar o intervalo ou retirar autorizações, use as configurações locais do aplicativo.','small muted'))
+  })
+  const guide=node('details','','device-integration-guide');guide.append(node('summary','Integração com aplicativos'),node('p','O protocolo 1 aceita pareamento autorizado, relatórios e extensões opcionais de bateria, rede, recursos, localização compartilhada, inventário selecionado, detalhes de bateria e rede e histórico opcional de recursos. O cliente Android deve confirmar consentimento separado no aparelho. Não há comandos remotos.','small muted'));sharing.append(guide)
   const history=section('Histórico de sincronização','Histórico','clock')
   if(allowed&&d._id){
     const load=node('button','Consultar histórico','outline'), status=node('p','','small muted'), items=node('div');load.type='button';history.append(load,status,items)
     status.setAttribute('role','status')
     load.onclick=async()=>{if(!active()||load.disabled)return;load.disabled=true;items.replaceChildren();status.textContent='Consultando…';try{const result=await api('/api/sync/admin/history?deviceId='+encodeURIComponent(d._id),'GET',undefined,{timeoutMs:15000});if(!active())return;status.textContent='Até '+result.limit+' relatórios; contadores declarados pelo aplicativo.';devicesHistoryChart(items,result.items);for(const e of result.items){const item=node('div','','device-history-item');item.append(node('strong',devicesDate(e.serverTime)));appendLine(item,'Estado',String(e.state));appendLine(item,'Sequência',String(e.sequence));appendLine(item,'Enviados / recebidos / pendentes',`${e.sent} / ${e.received} / ${e.pending}`);items.append(item)}if(!result.items.length)items.append(node('p','Nenhum relatório histórico.','small muted'))}catch(error){if(active())status.textContent='Não foi possível consultar o histórico. '+error.message}finally{if(active())load.disabled=false}}
   }else history.append(node('p','Histórico indisponível nesta visualização para vínculo inativo.','small muted'))
-  back.focus()
+  history.append(node('p','Histórico de recursos: até 50 amostras dos últimos 7 dias, com autorização independente. Não inclui localização, aplicativos ou rede.','small muted'))
+  sampleLoader(history,'healthHistory',(panel,m)=>devicesHealthChart(panel,m.items))
+  selectCategory(tabs.find(tab=>tab.key===initialCategory)||tabs[0])
+  if(!dialog.open)dialog.showModal()
+  dialog.querySelector?.('.modal-x')?.focus()
 }
 function devicesHistoryChart(where,items) {
   const samples=items.filter(e=>Number.isSafeInteger(e.pending)&&e.pending>=0).slice(0,10).reverse()
@@ -4930,6 +5013,46 @@ function devicesHistoryChart(where,items) {
   const max=Math.max(1,...samples.map(e=>e.pending))
   for(const e of samples){const row=node('div','','overview-device-bar'),meter=node('progress','');meter.max=max;meter.value=e.pending;meter.setAttribute('aria-label','Sequência '+e.sequence+': '+e.pending+' pendências');row.append(node('span','#'+e.sequence,'small'),meter,node('strong',String(e.pending),'small'));chart.append(row)}
   where.append(chart)
+}
+function devicesHealthChart(where,items) {
+  if(!Array.isArray(items)||!items.length){where.append(node('p','Nenhuma amostra de recursos no período.','small muted'));return}
+  const fields=[['batteryPercent','Carga da bateria','%',0,100],['batteryTemperatureC','Temperatura da bateria',' °C',-30,100],['ramUsedPercent','RAM em uso','%',0,100],['storageUsedPercent','Armazenamento em uso','%',0,100]]
+  for(const [key,label,unit,min,max] of fields){
+    const samples=items.filter(e=>Number.isFinite(e[key])&&e[key]>=min&&e[key]<=max).slice(-10)
+    if(!samples.length)continue
+    const chart=node('section','','device-history-chart');chart.append(node('h4',label),node('p','Até 10 amostras válidas mais recentes · escala '+min+' a '+max+unit,'small muted'))
+    for(const e of samples){const row=node('div','','device-health-row'),meter=node('progress','');meter.max=max-min;meter.value=e[key]-min;const stamp=devicesDate(e.serverTime);meter.setAttribute('aria-label',label+' '+stamp+': '+e[key]+unit);row.append(node('span',stamp,'small'),meter,node('strong',String(e[key])+unit,'small'));chart.append(row)}
+    where.append(chart)
+  }
+  const list=node('details','','device-integration-guide');list.append(node('summary','Todas as '+items.length+' amostras disponíveis'))
+  for(const e of items.slice().reverse()){const row=node('div','','device-history-item');row.append(node('strong',devicesDate(e.serverTime)));for(const [key,label,unit] of fields)if(Number.isFinite(e[key]))appendLine(row,label,String(e[key])+unit);list.append(row)}
+  where.append(list)
+}
+function devicesRenderDiagnosis(where,result) {
+  const links={active:'Ativo',revoked:'Revogado',expired:'Expirado',pairing_pending:'Pareamento pendente'}
+  const communication={recent:'Relatório recente',late:'Relatório fora da janela de 10 min',waiting:'Aguardando primeiro relatório',unavailable:'Indisponível'}
+  appendLine(where,'Vínculo',links[result.link]||'Não informado')
+  appendLine(where,'Protocolo do servidor',String(result.protocol??'Não informado'))
+  appendLine(where,'Comunicação',communication[result.communication]||'Não informada')
+  if(result.link==='active'){
+    appendLine(where,'Último relatório',devicesDate(result.lastSeen))
+    appendLine(where,'Tempo desde o relatório',Number.isFinite(result.ageSeconds)?Math.floor(result.ageSeconds/60)+' min':'Não informado')
+    appendLine(where,'Intervalo declarado',result.intervalMinutes===null?'Manual ou não informado':result.intervalMinutes+' min')
+    if(result.appVersion!==null)appendLine(where,'Versão declarada',String(result.appVersion))
+    if(result.sequence!==null)appendLine(where,'Sequência',String(result.sequence))
+    if(result.pending!==null)appendLine(where,'Pendências',String(result.pending))
+    if(result.reportState!==null)appendLine(where,'Estado informado',({idle:'Ocioso',syncing:'Sincronizando',ok:'Concluído',error:'Erro',offline:'Offline'})[result.reportState]||'Não informado')
+  }
+  const labels={link:['Vínculo','Confira a validade e o pareamento em Sincronização.'],report:['Recebimento','Confira o envio local; a janela de 10 min não indica presença online.'],interval:['Intervalo declarado','O tempo informado foi ultrapassado; o Android pode adiar a execução.'],sync:['Estado do relatório','Consulte o estado e os logs locais no aplicativo.'],pending:['Fila declarada','Confira as pendências no aplicativo.'],clock:['Horário','Verifique o relógio do servidor.']}
+  for(const item of result.checks||[]){
+    if(!Object.hasOwn(labels,item.code))continue
+    const [label,advice]=labels[item.code], entry=node('div','','device-alert-item device-diagnostic-item'), body=node('div','','device-alert-body')
+    entry.setAttribute('data-check-status',item.status)
+    entry.append(iconGraphic(item.status==='ok'?'check':item.status==='waiting'?'clock':'alert'),body)
+    body.append(node('strong',label+' — '+({ok:'OK',waiting:'Aguardando',warning:'Verificar'}[item.status]||'Não informado')))
+    if(item.status!=='ok')body.append(node('p',advice,'small muted'))
+    where.append(entry)
+  }
 }
 function devicesDiagnosis(d) {
   if(!devicesActiveLink(d))return [['Vínculo','Inativo ou pendente'],['Orientação','Confira o pareamento e a validade em Sincronização.']]
@@ -4949,70 +5072,84 @@ function devicesDate(value) {
   const date = value ? new Date(value) : null
   return date && Number.isFinite(date.getTime()) ? date.toLocaleString('pt-BR') : 'Não informado'
 }
+function devicesAlertInfo(code,prefs) {
+  const names={no_recent_report:['Sem relatório recente',`O último relatório foi recebido há mais de ${prefs?.lateMinutes??10} minutos; não significa que o aparelho esteja desligado.`],low_battery:['Bateria baixa',`A última amostra recente declarou carga de até ${prefs?.batteryThreshold??15}%.`],sync_error:['Erro de sincronização','O último relatório declarou erro. Consulte o diagnóstico e os logs locais.']}
+  return Object.hasOwn(names,code)?names[code]:['Alerta de sincronização','Aviso não reconhecido por esta versão do painel.']
+}
+function devicesStatusTone(d) {
+  if(!devicesActiveLink(d))return ['expirado','revogado'].includes(d.status)?'inactive':'waiting'
+  return d.status==='recente'?'recent':d.status==='sem comunicação'?'late':'waiting'
+}
 function devicesRender(data) {
   if (!data) return
   devicesSnapshot = data
   const summary = $('devices-summary'), list = $('devices-list')
   const rows = data.devices, apps = new Map(data.applications.map(a => [a._id,a.name]))
   summary.replaceChildren(); list.replaceChildren()
-  const recent = rows.filter(d => d.status === 'recente').length
-  const alerts = rows.reduce((total,d) => total + (d.alerts || []).length,0)
-  for (const [label,value,glyph] of [['Vínculos listados',rows.length,'smartphone'],['Recentes (10 min)',recent,'activity'],['Alertas',alerts,'bell']]) {
-    const stat = node('div','','stat device-summary-stat'); stat.append(iconGraphic(glyph),node('div',label),node('strong',String(value))); summary.append(stat)
+  const recent = rows.filter(d => devicesActiveLink(d)&&d.status === 'recente').length
+  const alerts = rows.reduce((total,d) => total + (devicesActiveLink(d)?(d.alerts || []).length:0),0)
+  const filter=$('devices-filter').value || 'all'
+  for (const [label,value,glyph,key] of [['Vínculos listados',rows.length,'smartphone','all'],['Recentes (10 min)',recent,'activity','recente'],['Alertas',alerts,'bell','alerts']]) {
+    const stat = node('button','','stat device-summary-stat device-summary-action');stat.type='button';stat.disabled=!rows.length;stat.setAttribute('aria-pressed',String(filter===key));stat.setAttribute('aria-label',label+': '+value+'; filtrar vínculos');stat.setAttribute('data-device-filter',key);
+    if(key==='alerts'&&value>0)stat.setAttribute('data-alert','true');
+    stat.append(iconGraphic(glyph),node('div',label),node('strong',String(value)));stat.onclick=()=>{if(!devicesSnapshot||stat.disabled)return;$('devices-filter').value=filter===key?'all':key;devicesRender(devicesSnapshot);summary.querySelector?.('[data-device-filter="'+key+'"]')?.focus()};summary.append(stat)
   }
   const statuses = {recente:'Recente','sem comunicação':'Sem comunicação',aguardando:'Aguardando relatório','pareamento pendente':'Pareamento pendente',expirado:'Expirado',revogado:'Revogado'}
   const nets = {wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'}
-  const alertNames = {no_recent_report:'Sem relatório recente',low_battery:'Bateria baixa',sync_error:'Erro de sincronização'}
-  const query=devicesSearchText($('devices-query').value), filter=$('devices-filter').value || 'all'
-  const visible=rows.filter(d=>(!query||devicesSearchText(`${d.label} ${apps.get(d.appId)||''} ${d.appId}`).includes(query))&&(filter==='all'||(filter==='alerts'?(d.alerts||[]).length>0:d.status===filter)))
-  $('devices-count').textContent=rows.length?`${visible.length} de ${rows.length} vínculos${filter!=='all'?' · '+(statuses[filter]||'Com alertas'):''}`:''
+  const query=devicesSearchText($('devices-query').value)
+  const visible=rows.filter(d=>(!query||devicesSearchText(`${d.label} ${apps.get(d.appId)||''} ${d.appId}`).includes(query))&&(filter==='all'||(filter==='alerts'?devicesActiveLink(d)&&(d.alerts||[]).length>0:(filter==='recente'?devicesActiveLink(d)&&d.status===filter:d.status===filter))))
+  $('devices-count').textContent=rows.length?`${visible.length} de ${rows.length} vínculos${filter!=='all'?' · '+(statuses[filter]||'Com alertas'):''}${rows.length>=200?' · Limite da consulta':''}`:''
   $('devices-search-toggle').disabled=!rows.length
   $('devices-filter-open').disabled=!rows.length
   $('devices-filter-open').setAttribute('aria-pressed',String(filter!=='all'))
   devicesSearchVisibility(devicesSearchOpen && rows.length>0)
   for (const d of visible) {
-    const card = node('article','','panel device-card'), header = node('div','','device-card-heading'), identity = node('div','','device-identity')
-    const icon = document.createElementNS('http://www.w3.org/2000/svg','svg'); icon.setAttribute('class','icon device-glyph'); icon.setAttribute('aria-hidden','true'); const use = document.createElementNS('http://www.w3.org/2000/svg','use'); use.setAttribute('href','#i-smartphone'); icon.append(use)
-    identity.append(node('h3',d.label),node('p',apps.get(d.appId) || d.appId,'small muted'))
-    header.append(icon,identity,node('span',statuses[d.status] || 'Indeterminado','pill'+(d.status==='recente'?' good':''))); card.append(header)
-    const t = devicesActiveLink(d) ? d.telemetry : null
-    const metrics = node('div','','device-metrics')
-    for (const [label,value] of [['Bateria',Number.isInteger(t?.batteryPercent)?`${t.batteryPercent}%`:'—'],['Rede',nets[t?.network] || '—'],['Pendências',d.report && devicesActiveLink(d)?String(d.report.pending):'—']]) {
-      const metric=node('div','','device-metric'); metric.append(node('span',label,'small muted'),node('strong',value)); metrics.append(metric)
+    const card = node('article','','panel device-card device-card-compact'), header=node('div','','device-card-heading'), identity=node('div','','device-identity')
+    const glyph=node('span','','device-card-glyph');glyph.append(iconGraphic('smartphone'))
+    const status=node('span',statuses[d.status]||'Indeterminado','pill device-status');status.setAttribute('data-tone',devicesStatusTone(d));
+    identity.append(node('h3',d.label),node('p',apps.get(d.appId)||d.appId,'small muted'),status)
+    const open=node('button','','outline icon-button device-detail-button');open.type='button';open.title='Ver detalhes';open.setAttribute('aria-label','Ver detalhes de '+d.label);open.setAttribute('aria-haspopup','dialog');open.append(iconGraphic('chevron'));open.onclick=()=>devicesOpen(d,apps.get(d.appId)||d.appId)
+    header.append(glyph,identity,open);card.append(header)
+    const allowed=devicesActiveLink(d),t=allowed?d.telemetry:null
+    if(allowed){
+      const metrics=node('div','','device-metrics')
+      for(const [label,value,glyph] of [['Bateria',Number.isInteger(t?.batteryPercent)?`${t.batteryPercent}%`:'—','battery'],['Rede',nets[t?.network]||'—','network'],['Alertas',String((d.alerts||[]).length),'bell']]){
+        const metric=node('button','','device-metric outline device-metric-action');metric.type='button';metric.setAttribute('aria-label',label+': '+value+'; abrir detalhes');metric.setAttribute('aria-haspopup','dialog');
+        if(label==='Alertas'&&Number(value)>0)metric.setAttribute('data-alert','true');
+        metric.append(iconGraphic(glyph),node('strong',value),node('span',label,'small muted'));metric.onclick=()=>devicesOpen(d,apps.get(d.appId)||d.appId,label==='Alertas'?'alert':glyph);metrics.append(metric)
+      }
+      card.append(metrics)
+      if(t&&t.serverTime!==d.lastSeen)card.append(node('p','Última amostra: '+devicesDate(t.serverTime),'small muted device-sample-time'))
     }
-    card.append(metrics)
-    appendLine(card,'Último relatório',devicesDate(d.lastSeen))
-    if(t) {
-      appendLine(card,'Amostra de telemetria',devicesDate(t.serverTime))
-      appendLine(card,'Temperatura da bateria',Number.isFinite(t.batteryTemperatureC)?`${t.batteryTemperatureC} °C`:'Não informada')
-      appendLine(card,'Carregamento',typeof t.charging==='boolean'?(t.charging?'Carregando':'Não carregando'):'Não informado')
-    } else card.append(node('p','Telemetria indisponível ou não autorizada.','small muted'))
-    if(d.report && devicesActiveLink(d)) appendLine(card,'Versão do aplicativo',String(d.report.appVersion))
-    for(const alert of d.alerts || []) card.append(node('p',alertNames[alert] || 'Alerta de sincronização','small bad'))
-    const open=node('button','Ver detalhes','outline device-detail-button');open.type='button';open.onclick=()=>devicesOpen(d,apps.get(d.appId)||d.appId);card.append(open)
+    card.append(node('p',(t?.serverTime&&t.serverTime===d.lastSeen?'Relatório e amostra: ':'Último relatório: ')+devicesDate(d.lastSeen),'small muted device-last-report'))
     list.append(card)
   }
-  if(rows.length&&!visible.length)list.append(node('p','Nenhum vínculo corresponde aos filtros.','panel muted'))
+  if(rows.length&&!visible.length){const empty=node('div','','panel devices-empty'),reset=node('button','Limpar pesquisa e filtro','outline');reset.type='button';reset.onclick=()=>{$('devices-query').value='';$('devices-filter').value='all';devicesRender(devicesSnapshot)};empty.append(node('p','Nenhum vínculo corresponde aos filtros.','muted'),reset);list.append(empty)}
   if(!rows.length) {
     const empty=node('div','','panel devices-empty'), manage=node('button','Gerenciar vínculos');manage.type='button';manage.onclick=()=>activateTab('sync')
     empty.append(iconGraphic('smartphone'),node('strong','Nenhum aparelho vinculado'),node('p','Cadastre um aplicativo e vincule um dispositivo.','small muted'),manage);list.append(empty)
   }
 }
 async function devicesRefresh() {
-  const session=csrf; devicesClear({preserveFilters:true}); const generation=devicesGeneration
+  const previous=devicesSnapshot; const session=csrf; devicesClear({preserveFilters:true}); const generation=devicesGeneration
   const active=()=>!!session && csrf===session && generation===devicesGeneration && currentAppRoute==='devices'
   if(!active()) return
+  $('devices-refresh').disabled=true
   $('devices-note').textContent='Consultando Atlas…'
   try {
     const data=await api('/api/sync/admin/overview','GET',undefined,{timeoutMs:15000})
     if(!active()) return
+    devicesSnapshotAt=new Date().toISOString()
     devicesRender(data)
-    $('devices-note').textContent=''
+    const previousAlerts=new Set((previous?.devices||[]).flatMap(d=>(d.alerts||[]).map(a=>d._id+':'+a)))
+    const added=previous?data.devices.filter(devicesActiveLink).reduce((n,d)=>n+(d.alerts||[]).filter(a=>!previousAlerts.has(d._id+':'+a)).length,0):0
+    $('devices-note').textContent='Consulta: '+devicesDate(devicesSnapshotAt)+' · Dados declarados'+(added?' · '+added+' novo(s) alerta(s) desde a consulta anterior.':'')
   } catch(error) {
     if(!active()) return
     devicesClear({preserveFilters:true}); $('devices-note').textContent='Não foi possível consultar os aparelhos. '+error.message+' Tente atualizar ou confira a conexão Atlas em Sincronização.'
-  }
+  } finally {if(active())$('devices-refresh').disabled=false}
 }
+$('devices-detail-dialog').addEventListener('close',()=>{if(!$('devices-detail-dialog').open){devicesDetailGeneration++;devicesResetDetail()}})
 $('devices-refresh').addEventListener('click',()=>void devicesRefresh())
 $('devices-query').addEventListener('input',()=>devicesRender(devicesSnapshot))
 $('devices-filter').addEventListener('change',()=>devicesRender(devicesSnapshot))

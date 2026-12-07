@@ -1,3 +1,31 @@
+## 3.0.87 — Aparelhos: diagnóstico e contrato de integração (3.0.86–3.0.87 agrupadas)
+
+- Diagnóstico administrativo sob demanda, com estado do vínculo, tempo desde o relatório, intervalo declarado, sequência, pendências e orientações. Sem comandos remotos, novos dados coletados, migração ou dependências. Contrato consolidado e roteiro de validação Android em `vps/docs/APARELHOS-3.0.87.md`. Integração real pendente do código Android e testes em ambiente real.
+
+## 3.0.85 — Aparelhos: preferências de alertas e compartilhamento (3.0.84–3.0.85 agrupadas)
+
+- Preferências administrativas por vínculo: habilitar avisos de bateria baixa, relatório atrasado e erro de sincronização; limites configuráveis e aviso de novos alertas entre consultas. Extensão opcional `syncPolicy` para intervalo declarado pelo Android e resumo das categorias compartilhadas no último relatório. Sem comandos remotos, sem alteração de permissões pelo painel, sem push, dependências ou migração obrigatória. Consulte `vps/docs/APARELHOS-3.0.85.md`.
+
+## 3.0.83 — Aparelhos: rede e histórico de recursos (3.0.82–3.0.83 agrupadas)
+
+- Extensões opcionais `networkDetails` e `healthHistory` com consentimentos independentes. Rede: última amostra, tipo, validação, tarifa, sinal aproximado e estimativas de banda, sem identificadores. Histórico: até 50 amostras em 7 dias de nível/temperatura de bateria e percentuais de RAM/armazenamento, gráficos e lista sob demanda; exclusão por omissão ou revogação, poda no próximo relatório. Sem histórico de localização, aplicativos ou rede, novas dependências, migração obrigatória ou workflow novo. Consulte `vps/docs/APARELHOS-3.0.83.md` para o contrato Android e limites.
+
+## 3.0.81 — Aparelhos: aplicativos compartilhados e bateria avançada (3.0.80–3.0.81 agrupadas)
+
+- Extensões opcionais `applications` e `batteryDetails`: consentimentos independentes, inventário revisado de até 100 aplicativos com busca local, tensão, corrente, carga restante, saúde declarada e fonte de energia. Última amostra no Atlas, consulta administrativa sob demanda, remoção por omissão ou revogação, sem histórico das extensões. Limite do relatório 32 KiB; outras rotas preservadas. Sem dependências, migração obrigatória ou workflow novo. Consulte `vps/docs/APARELHOS-3.0.81.md` para o contrato Android e limites.
+
+## 3.0.79 — Aparelhos: localização compartilhada e recursos (3.0.78–3.0.79 agrupadas)
+
+- Protocolo 1 compatível com clientes anteriores: campos opcionais `location` e `resources`, consentimento independente, validação de limites, armazenamento da última amostra no Atlas e consulta administrativa sob demanda. Pop-ups de localização (coordenadas, precisão, datas, link externo explícito) e RAM, armazenamento e CPU (indicadores de uso). Não há coleta Android, localização contínua, histórico de trajetos, comandos remotos, dependências ou migração obrigatória. Consulte `vps/docs/APARELHOS-3.0.79.md` para integrar o Sentinela.
+
+## 3.0.77 — Aparelhos: estados, alertas e preparação de integração (3.0.76–3.0.77 agrupadas)
+
+- Indicadores interativos de filtro, atalhos por métrica, alertas explicados, diferenciação visual de estados, data da última consulta e da amostra, limpeza de filtros e ajuste responsivo (uma coluna no celular, duas em telas largas). Identificador do aplicativo e guia de integração autorizada no diálogo individual. Sem coleta adicional, endpoints, migração, dependências ou workflow. Consulte `vps/docs/APARELHOS-3.0.77.md`.
+
+## 3.0.75 — Aparelhos: cartões e pop-up individual (3.0.74–3.0.75 agrupadas)
+
+- Cartões compactos com identidade, estado do vínculo, bateria, rede, número de alertas e último relatório. Detalhes em diálogo padrão com nove categorias em três colunas, separando bateria e conexão; histórico sob demanda e fechamento sem perder filtros. Dados de vínculos inativos não aparecem nos indicadores. Sem coleta, endpoints, dependências, migração ou workflow novos. Consulte `vps/docs/APARELHOS-3.0.75.md`.
+
 ## 3.0.73 — Aparelhos: interface compacta (3.0.72–3.0.73 agrupadas)
 
 - Barra de ações por ícones, indicadores compactos em três colunas, estado vazio com acesso a Sincronização e ajuda no pop-up padrão. Pesquisa retrátil e filtro de estado em diálogo com destaque quando ativo; atualização preserva pesquisa e filtro na página, saída ou encerramento da sessão limpa o estado. Sem novos endpoints, coleta, dependências, migração ou workflow. Consulte `vps/docs/APARELHOS-3.0.73.md`.

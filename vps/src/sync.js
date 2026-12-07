@@ -1,4 +1,5 @@
 import { randomBytes, createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 export const SYNC_DB = 'alsistemas_sync'
 const fail = (message, status=400) => Object.assign(new Error(message), {status})
@@ -6,9 +7,9 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 const id = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{1,63}$/.test(value)
 const deviceId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value)
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max && !/[\x00-\x1f\x7f]/.test(value)
-const keys = (value, fields) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === fields.split(',').sort().join(',')
+const keys = (value, fields) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === fields.split(',').length && fields.split(',').every(k=>Object.hasOwn(value,k))
 const counter = value => Number.isSafeInteger(value) && value >= 0 && value <= 1000000000
-const projection = {_id:1, appId:1, label:1, createdAt:1, revokedAt:1, expiresAt:1, lastSeen:1, report:1, pairingPending:1, telemetry:1}
+const projection = {_id:1, appId:1, label:1, createdAt:1, revokedAt:1, expiresAt:1, lastSeen:1, report:1, pairingPending:1, telemetry:1, alertPreferences:1}
 
 // Optional coarse health metrics: explicit consent per report, latest sample only.
 function normalizeTelemetry(value) {
@@ -19,6 +20,64 @@ function normalizeTelemetry(value) {
     !['wifi','mobile','ethernet','other','unknown','offline'].includes(value.network))throw fail('Telemetria inválida; confirme a autorização no dispositivo.')
   return {batteryPercent:value.batteryPercent,charging:value.charging,batteryTemperatureC:value.batteryTemperatureC,network:value.network}
 }
+
+// Separate opt-in snapshots; never include these in the overview or history.
+const validBytes = v => Number.isSafeInteger(v) && v >= 0 && v <= 2**50
+const sizePair = (total, available) => (total===null && available===null) || (validBytes(total) && total>0 && (available===null || validBytes(available)&&available<=total))
+function normalizeResources(v) {
+  if(!keys(v,'consent,ramTotalBytes,ramAvailableBytes,storageTotalBytes,storageAvailableBytes,cpuCores,cpuModel') || v.consent!==true ||
+    !sizePair(v.ramTotalBytes,v.ramAvailableBytes) || !sizePair(v.storageTotalBytes,v.storageAvailableBytes) ||
+    !(v.cpuCores===null || Number.isInteger(v.cpuCores)&&v.cpuCores>=1&&v.cpuCores<=256) ||
+    !(v.cpuModel===null || text(v.cpuModel,80)))throw fail('Recursos inválidos ou não autorizados.')
+  return {ramTotalBytes:v.ramTotalBytes,ramAvailableBytes:v.ramAvailableBytes,storageTotalBytes:v.storageTotalBytes,storageAvailableBytes:v.storageAvailableBytes,cpuCores:v.cpuCores,cpuModel:v.cpuModel===null?null:v.cpuModel.trim()}
+}
+function normalizeLocation(v) {
+  if(!keys(v,'consent,latitude,longitude,accuracyM,measuredAt') || v.consent!==true ||
+    !Number.isFinite(v.latitude)||Math.abs(v.latitude)>90||!Number.isFinite(v.longitude)||Math.abs(v.longitude)>180||
+    !(v.accuracyM===null||Number.isFinite(v.accuracyM)&&v.accuracyM>=0&&v.accuracyM<=100000)||
+    typeof v.measuredAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v.measuredAt)||!Number.isFinite(Date.parse(v.measuredAt))||new Date(v.measuredAt).toISOString()!==v.measuredAt)throw fail('Localização inválida ou não autorizada.')
+  return {latitude:v.latitude,longitude:v.longitude,accuracyM:v.accuracyM,measuredAt:v.measuredAt}
+}
+// User-reviewed application list and independently authorized battery snapshot.
+function normalizeApplications(v) {
+  if(!keys(v,'consent,items,truncated')||v.consent!==true||typeof v.truncated!=='boolean'||!Array.isArray(v.items)||v.items.length>100)throw fail('Inventário inválido ou não autorizado.')
+  const seen=new Set(), items=[]
+  for(const item of v.items){
+    if(!keys(item,'packageName,label,versionName,versionCode')||typeof item.packageName!=='string'||item.packageName.length>160||! /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(item.packageName)||seen.has(item.packageName)||!(item.label===null||text(item.label,80))||!(item.versionName===null||text(item.versionName,40))||!(item.versionCode===null||Number.isSafeInteger(item.versionCode)&&item.versionCode>=0))throw fail('Aplicativo inválido ou duplicado.')
+    seen.add(item.packageName);items.push({packageName:item.packageName,label:item.label?.trim()??null,versionName:item.versionName?.trim()??null,versionCode:item.versionCode})
+  }
+  items.sort((a,b)=>a.packageName<b.packageName?-1:a.packageName>b.packageName?1:0)
+  if(Buffer.byteLength(JSON.stringify(items),'utf8')>24576)throw fail('Inventário excede o limite de 24 KiB.')
+  return {items,truncated:v.truncated}
+}
+const optionalInt = (v,min,max) => v===null||Number.isSafeInteger(v)&&v>=min&&v<=max
+function normalizeBattery(v) {
+  if(!keys(v,'consent,voltageMv,currentUa,chargeCounterUah,health,source,status,technology')||v.consent!==true||
+    !optionalInt(v.voltageMv,1,30000)||!optionalInt(v.currentUa,-20000000,20000000)||!optionalInt(v.chargeCounterUah,0,100000000)||
+    ![null,'good','overheat','dead','overvoltage','failure','cold','unknown'].includes(v.health)||
+    ![null,'none','ac','usb','wireless','dock','other','unknown'].includes(v.source)||
+    ![null,'charging','discharging','full','not_charging','unknown'].includes(v.status)||!(v.technology===null||text(v.technology,40)))throw fail('Detalhes de bateria inválidos ou não autorizados.')
+  return {voltageMv:v.voltageMv,currentUa:v.currentUa,chargeCounterUah:v.chargeCounterUah,health:v.health,source:v.source,status:v.status,technology:v.technology?.trim()??null}
+}
+// Coarse network status only: no SSID, addresses, operator or cell identifiers.
+function normalizeNetwork(v) {
+  if(!keys(v,'consent,transport,validated,metered,signalLevel,downstreamKbps,upstreamKbps')||v.consent!==true||
+    !['wifi','mobile','ethernet','other','unknown','offline'].includes(v.transport)||
+    ![null,true,false].includes(v.validated)||![null,true,false].includes(v.metered)||
+    !optionalInt(v.signalLevel,0,4)||!optionalInt(v.downstreamKbps,0,10000000)||!optionalInt(v.upstreamKbps,0,10000000))throw fail('Detalhes de rede inválidos ou não autorizados.')
+  return {transport:v.transport,validated:v.validated,metered:v.metered,signalLevel:v.signalLevel,downstreamKbps:v.downstreamKbps,upstreamKbps:v.upstreamKbps}
+}
+const healthWindow=7*86400000
+const recentHealth=(items,time)=> (items||[]).filter(e=>Date.parse(e.serverTime)>=time-healthWindow&&Date.parse(e.serverTime)<=time).slice(-50)
+const usagePercent=(total,available)=>Number.isSafeInteger(total)&&total>0&&Number.isSafeInteger(available)?Math.round(100*(total-available)/total):null
+function nextHealth(old,telemetry,resources,time) {
+  const entry={serverTime:time,batteryPercent:telemetry?.batteryPercent??null,batteryTemperatureC:telemetry?.batteryTemperatureC??null,ramUsedPercent:usagePercent(resources?.ramTotalBytes,resources?.ramAvailableBytes),storageUsedPercent:usagePercent(resources?.storageTotalBytes,resources?.storageAvailableBytes)}
+  // Withdrawal of a source also removes its previously retained measurements.
+  const items=recentHealth(old?.items,Date.parse(time)).map(e=>({...e,...(!telemetry?{batteryPercent:null,batteryTemperatureC:null}:{}),...(!resources?{ramUsedPercent:null,storageUsedPercent:null}:{})}))
+  return {serverTime:time,items:[...items,entry].filter(e=>['batteryPercent','batteryTemperatureC','ramUsedPercent','storageUsedPercent'].some(k=>Number.isFinite(e[k]))).slice(-50)}
+}
+const sameSample = (sample, old) => sample===null ? !old : !!old && Object.keys(sample).every(k=>isDeepStrictEqual(sample[k],old[k]))
+const locationFresh = (sample, time) => sample && Date.parse(sample.measuredAt)>=time-86400000 && Date.parse(sample.measuredAt)<=time+300000
 
 // Only non-sensitive, explicitly authorized app preferences; no arbitrary payloads.
 const preferenceRules = {
@@ -38,12 +97,19 @@ const snapshot = state => ({revision:state.revision,values:state.values,updatedA
 const emptyBackups = () => ({revision:0,items:[]})
 const backupMeta = ({values,...item}) => ({...item,bytes:Buffer.byteLength(JSON.stringify(values),'utf8')})
 const casField = (app,field,revision) => app[field]?{[`${field}.revision`]:revision}:{[field]:{$exists:false}}
+const defaultAlertPreferences = {lowBattery:true,lateReport:true,syncError:true,batteryThreshold:15,lateMinutes:10}
+const alertPreferences = d => ({...defaultAlertPreferences,...d.alertPreferences})
+const reportIntervals = [15,30,60,120,240,480,1440]
+function normalizeSyncPolicy(v) {
+  if(!keys(v,'consent,intervalMinutes')||v.consent!==true||!(v.intervalMinutes===null||reportIntervals.includes(v.intervalMinutes)))throw fail('Intervalo informado inválido ou não autorizado.')
+  return {intervalMinutes:v.intervalMinutes}
+}
 function deviceAlerts(d,time) {
   if(d.revokedAt||d.pairingPending||new Date(d.expiresAt).getTime()<=time)return []
-  const alerts=[]
-  if(d.lastSeen&&time-new Date(d.lastSeen).getTime()>600000)alerts.push('no_recent_report')
-  if(d.telemetry&&Number.isInteger(d.telemetry.batteryPercent)&&d.telemetry.batteryPercent<=15&&time-new Date(d.telemetry.serverTime).getTime()<=600000)alerts.push('low_battery')
-  if(d.report?.state==='error')alerts.push('sync_error')
+  const prefs=alertPreferences(d), alerts=[]
+  if(prefs.lateReport&&d.lastSeen&&time-new Date(d.lastSeen).getTime()>prefs.lateMinutes*60000)alerts.push('no_recent_report')
+  if(prefs.lowBattery&&d.telemetry&&Number.isInteger(d.telemetry.batteryPercent)&&d.telemetry.batteryPercent<=prefs.batteryThreshold&&time-new Date(d.telemetry.serverTime).getTime()<=600000)alerts.push('low_battery')
+  if(prefs.syncError&&d.report?.state==='error')alerts.push('sync_error')
   return alerts
 }
 async function authorizedApp(db,authorization,time) {
@@ -54,7 +120,7 @@ async function authorizedApp(db,authorization,time) {
   return device
 }
 
-// No personal content, location, physical identifiers, external credentials or remote commands.
+// No personal content, physical identifiers, external credentials or remote commands. Location only by explicit opt-in.
 export function createSync({withDb, now=()=>new Date()}) {
   return {
     async list() {
@@ -111,6 +177,52 @@ export function createSync({withDb, now=()=>new Date()}) {
         return {deviceId:match[1],appId:input.appId,token:`${match[1]}.${token}`,expiresAt}
       })
     },
+    async saveAlertPreferences(input) {
+      if(!keys(input,'deviceId,lowBattery,lateReport,syncError,batteryThreshold,lateMinutes')||!deviceId(input.deviceId)||![input.lowBattery,input.lateReport,input.syncError].every(v=>typeof v==='boolean')||!Number.isInteger(input.batteryThreshold)||input.batteryThreshold<5||input.batteryThreshold>50||![10,30,60,120,240,480,1440,2880].includes(input.lateMinutes))throw fail('Preferências de alertas inválidas.')
+      const {deviceId:value,...prefs}=input
+      return withDb(async db=>{
+        const result=await db.collection('devices').updateOne({_id:value,revokedAt:null,pairingPending:{$exists:false},expiresAt:{$gt:now().toISOString()}},{$set:{alertPreferences:prefs}})
+        // Paired invitations have pairingPending:false; direct enrollments have no field.
+        if(!result.matchedCount){const paired=await db.collection('devices').updateOne({_id:value,revokedAt:null,pairingPending:false,expiresAt:{$gt:now().toISOString()}},{$set:{alertPreferences:prefs}});if(!paired.matchedCount)throw fail('Vínculo inativo ou inexistente.',404)}
+        return {deviceId:value,alertPreferences:prefs}
+      })
+    },
+    async diagnosis(value) {
+      if(!deviceId(value))throw fail('Identificador inválido.')
+      return withDb(async db=>{
+        const d=await db.collection('devices').findOne({_id:value},{projection:{_id:1,revokedAt:1,expiresAt:1,pairingPending:1,lastSeen:1,report:1,syncPolicy:1}})
+        if(!d)throw fail('Dispositivo inexistente.',404)
+        const checkedAt=now().toISOString(), time=Date.parse(checkedAt)
+        const link=d.revokedAt?'revoked':Date.parse(d.expiresAt)<=time?'expired':d.pairingPending?'pairing_pending':'active'
+        const result={protocol:1,checkedAt,link,communication:'unavailable',lastSeen:null,ageSeconds:null,intervalMinutes:null,reportState:null,pending:null,appVersion:null,sequence:null,checks:[]}
+        const check=(code,status)=>result.checks.push({code,status})
+        check('link',link==='active'?'ok':'warning')
+        if(link!=='active')return result
+        result.intervalMinutes=reportIntervals.includes(d.syncPolicy?.intervalMinutes)?d.syncPolicy.intervalMinutes:null
+        if(!d.report||!d.lastSeen){result.communication='waiting';check('report','waiting');return result}
+        const age=time-Date.parse(d.lastSeen)
+        if(!Number.isFinite(age)||age<0){check('clock','warning');return result}
+        result.lastSeen=d.lastSeen;result.ageSeconds=Math.floor(age/1000)
+        result.communication=age<=600000?'recent':'late'
+        result.reportState=d.report.state;result.pending=d.report.pending;result.appVersion=d.report.appVersion;result.sequence=d.report.sequence
+        check('report',result.communication==='recent'?'ok':'warning')
+        if(result.intervalMinutes!==null)check('interval',age>result.intervalMinutes*60000?'warning':'ok')
+        check('sync',d.report.state==='ok'?'ok':['error','offline'].includes(d.report.state)?'warning':'waiting')
+        check('pending',d.report.pending>0?'warning':'ok')
+        return result
+      })
+    },
+    async deviceSample(value, category) {
+      if(!deviceId(value)||!['resources','location','applications','batteryDetails','networkDetails','healthHistory','syncPolicy'].includes(category))throw fail('Consulta inválida.')
+      return withDb(async db=>{
+        const d=await db.collection('devices').findOne({_id:value},{projection:{_id:1,revokedAt:1,expiresAt:1,pairingPending:1,[category]:1}})
+        if(!d)throw fail('Dispositivo inexistente.',404)
+        const time=now().getTime(), active=!d.revokedAt&&!d.pairingPending&&Date.parse(d.expiresAt)>time
+        let sample=active && (category!=='location'||locationFresh(d.location,time)) ? d[category]||null : null
+        if(category==='healthHistory'&&sample)sample={serverTime:sample.serverTime,items:recentHealth(sample.items,time)}
+        return {deviceId:value,category,sample}
+      })
+    },
     async history(value) {
       if(!deviceId(value))throw fail('Identificador inválido.')
       return withDb(async db=>{
@@ -122,7 +234,7 @@ export function createSync({withDb, now=()=>new Date()}) {
     async revoke(input) {
       if(!keys(input,'deviceId,confirm') || !deviceId(input.deviceId) || input.confirm!=='REVOGAR') throw fail('Confirmação inválida.')
       return withDb(async db=>{
-        const result=await db.collection('devices').updateOne({_id:input.deviceId,revokedAt:null},{$set:{revokedAt:now().toISOString()},$unset:{tokenHash:'',pairingHash:'',telemetry:''}})
+        const result=await db.collection('devices').updateOne({_id:input.deviceId,revokedAt:null},{$set:{revokedAt:now().toISOString()},$unset:{tokenHash:'',pairingHash:'',telemetry:'',resources:'',location:'',applications:'',batteryDetails:'',networkDetails:'',healthHistory:'',syncPolicy:'',alertPreferences:''}})
         if(!result.matchedCount)throw fail('Dispositivo inexistente ou já revogado.',404)
         return {revoked:true}
       })
@@ -166,7 +278,7 @@ export function createSync({withDb, now=()=>new Date()}) {
       if(!keys(input,'consent')||input.consent!==true)throw fail('Confirme a consulta no aplicativo.')
       return withDb(async db=>{
         const device=await authorizedApp(db,authorization,now().toISOString())
-        return {appId:device.appId,protocol:1,operations:['report','preferences/pull','preferences/push','capabilities'],externalProviders:[]}
+        return {appId:device.appId,protocol:1,operations:['report','preferences/pull','preferences/push','capabilities'],externalProviders:[],reportExtensions:['resources','location','applications','batteryDetails','networkDetails','healthHistory','syncPolicy']}
       })
     },
     async backups(appId) {
@@ -221,19 +333,34 @@ export function createSync({withDb, now=()=>new Date()}) {
     async report(authorization,input) {
       const match=typeof authorization==='string'&&/^Bearer ([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(authorization)
       if(!match)throw fail('Credencial de dispositivo inválida.',401)
-      if(!(keys(input,'sequence,appVersion,state,sent,received,pending') || keys(input,'sequence,appVersion,state,sent,received,pending,telemetry')) || !counter(input.sequence) || input.sequence===0 || !text(input.appVersion,40) || !['idle','syncing','ok','error','offline'].includes(input.state) || ![input.sent,input.received,input.pending].every(counter))throw fail('Relatório de sincronização inválido.')
+      if(!keys(input,['sequence','appVersion','state','sent','received','pending',...['telemetry','resources','location','applications','batteryDetails','networkDetails','healthHistory','syncPolicy'].filter(k=>input&&Object.hasOwn(input,k))].join(',')) || !counter(input.sequence) || input.sequence===0 || !text(input.appVersion,40) || !['idle','syncing','ok','error','offline'].includes(input.state) || ![input.sent,input.received,input.pending].every(counter))throw fail('Relatório de sincronização inválido.')
       const telemetry=Object.hasOwn(input,'telemetry')?normalizeTelemetry(input.telemetry):null
+      const resources=Object.hasOwn(input,'resources')?normalizeResources(input.resources):null
+      const location=Object.hasOwn(input,'location')?normalizeLocation(input.location):null
+      const applications=Object.hasOwn(input,'applications')?normalizeApplications(input.applications):null
+      const batteryDetails=Object.hasOwn(input,'batteryDetails')?normalizeBattery(input.batteryDetails):null
+      const networkDetails=Object.hasOwn(input,'networkDetails')?normalizeNetwork(input.networkDetails):null
+      const syncPolicy=Object.hasOwn(input,'syncPolicy')?normalizeSyncPolicy(input.syncPolicy):null
+      const healthHistory=Object.hasOwn(input,'healthHistory')
+      if(healthHistory&&(!keys(input.healthHistory,'consent')||input.healthHistory.consent!==true||(!telemetry&&!resources)))throw fail('Histórico de saúde inválido ou não autorizado.')
+      if(syncPolicy)syncPolicy.shared={telemetry:!!telemetry,resources:!!resources,location:!!location,applications:!!applications,batteryDetails:!!batteryDetails,networkDetails:!!networkDetails,healthHistory}
       const report={sequence:input.sequence,appVersion:input.appVersion.trim(),state:input.state,sent:input.sent,received:input.received,pending:input.pending}
       return withDb(async db=>{
         const c=db.collection('devices'), time=now().toISOString()
         const auth={_id:match[1],tokenHash:hash(match[2]),revokedAt:null,expiresAt:{$gt:time}}
-        const old=await c.findOne(auth,{projection:{report:1,history:1,telemetry:1}})
+        const old=await c.findOne(auth,{projection:{report:1,history:1,telemetry:1,resources:1,location:1,applications:1,batteryDetails:1,networkDetails:1,healthHistory:1,syncPolicy:1}})
         if(!old)throw fail('Credencial inválida, expirada ou revogada.',401)
         if(old.report && report.sequence<=old.report.sequence){
-          if(report.sequence===old.report.sequence && Object.keys(report).every(k=>report[k]===old.report[k]) && (telemetry===null?!old.telemetry:!!old.telemetry&&Object.keys(telemetry).every(k=>telemetry[k]===old.telemetry[k])))return {accepted:true,duplicate:true,sequence:report.sequence}
+          if(report.sequence===old.report.sequence && Object.keys(report).every(k=>report[k]===old.report[k]) && sameSample(telemetry,old.telemetry) && sameSample(resources,old.resources) && sameSample(location,old.location) && sameSample(applications,old.applications) && sameSample(batteryDetails,old.batteryDetails) && sameSample(networkDetails,old.networkDetails) && sameSample(syncPolicy,old.syncPolicy) && healthHistory===!!old.healthHistory)return {accepted:true,duplicate:true,sequence:report.sequence}
           throw fail('Sequência anterior ou conflitante.',409)
         }
-        const result=await c.updateOne({...auth, ...(old.report?{'report.sequence':old.report.sequence}:{report:null})},{$set:{report,lastSeen:time,history:[...(old.history||[]),{...report,serverTime:time}].slice(-50),...(telemetry?{telemetry:{...telemetry,serverTime:time}}:{})},...(!telemetry?{$unset:{telemetry:''}}:{})})
+        if(location&&!locationFresh(location,Date.parse(time)))throw fail('Amostra de localização fora da janela de validade.')
+        const set={report,lastSeen:time,history:[...(old.history||[]),{...report,serverTime:time}].slice(-50)}, unset={}
+        for(const [key,sample] of Object.entries({telemetry,resources,location,applications,batteryDetails,networkDetails,syncPolicy})){
+          if(sample)set[key]={...sample,serverTime:time};else unset[key]=''
+        }
+        if(healthHistory)set.healthHistory=nextHealth(old.healthHistory,telemetry,resources,time);else unset.healthHistory=''
+        const result=await c.updateOne({...auth, ...(old.report?{'report.sequence':old.report.sequence}:{report:null})},{$set:set,...(Object.keys(unset).length?{$unset:unset}:{})})
         if(!result.matchedCount)throw fail('Vínculo ou relatório alterado; tente novamente.',409)
         return {accepted:true,duplicate:false,sequence:report.sequence,serverTime:time}
       })
