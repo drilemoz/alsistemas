@@ -15,6 +15,11 @@ const repoBase=r=>{if(!validateRepo(r)||r.split('/').some(p=>p==='.'||p==='..'))
 const encodedBranch=s=>s.split('/').map(encodeURIComponent).join('/')
 const list=(v,max=100)=>{if(!Array.isArray(v)||v.length>max)throw err('Resposta GitHub inválida.',502);return v}
 const validPage=p=>{if(!/^(?:[1-9]|[1-9][0-9]|100)$/.test(p))throw err('Página inválida.');return p}
+function validateEditPath(path){
+    if(typeof path!=='string'||path.length>350||/^[A-Za-z]:|[\\\x00-\x1f\x7f]/.test(path)||path.split('/').some(p=>!p||p.length>255||p==='.'||p==='..'||['.git','node_modules','.gradle','__pycache__','.idea'].includes(p.toLowerCase())))throw err('Caminho inválido.');
+    const leaf=path.split('/').at(-1).toLowerCase();
+    if((leaf==='.env'||leaf.startsWith('.env.')&&!['.env.example','.env.sample','.env.template'].includes(leaf))||['local.properties','keystore.properties','credentials.json','secrets.json','id_rsa','id_ed25519'].includes(leaf)||/\.(jks|keystore|p12|pfx|pem|key)$/.test(leaf))throw err('Arquivo potencialmente sensível.');
+}
 function metadata(files){
   const values={version:new Set(),versionCode:new Set(),packageId:new Set()}
   for(const f of files){if(!/(?:^|\/)(?:build\.gradle(?:\.kts)?|VERSION|pubspec\.yaml|app_identity\.json|github-manager\.json)$/.test(f.path)||f.data.length>400000)continue
@@ -44,7 +49,7 @@ export function createGithubManager({token,fetcher=fetch,parse=async(file,strip)
   const summary=j=>({id:j.id,state:j.state,branch:j.branch,base:j.head,changes:j.changes,ignored:j.ignored,metadata:j.metadata,bytes:j.bytes,unchanged:j.unchanged,progress:j.progress||0,commit:j.commit||null,error:j.error||null})
   async function commit(job,message){
     try{const t=await token(),b=repoBase(job.repo);if(await head(t,b,job.branch)!==job.head)throw err('Branch mudou após a prévia. Gere outra prévia.',409)
-      const entries=[];let done=0;const deadline=Date.now()+300000;for(const f of job.files){if(Date.now()>deadline)throw err('Tempo limite de publicação. Gere outra prévia.',408);const buffer=Buffer.from(f.data,'base64');const decoded=buffer.toString('utf8');if(!buffer.includes(0)&&Buffer.from(decoded).equals(buffer)){entries.push({path:f.path,mode:f.mode,type:'blob',content:decoded})}else{const blob=await request(t,b+'/git/blobs','POST',{content:f.data,encoding:'base64'});if(blob.sha!==hash(buffer))throw err('GitHub retornou hash de blob inesperado.',502);entries.push({path:f.path,mode:f.mode,type:'blob',sha:blob.sha})}job.progress=Math.floor(++done/job.files.length*75)}
+      const entries=[];let done=0;const deadline=Date.now()+300000;for(const f of job.files){if(Date.now()>deadline)throw err('Tempo limite de publicação. Gere outra prévia.',408);if(f.remove||f.sha){entries.push({path:f.path,mode:f.mode,type:'blob',sha:f.remove?null:f.sha});job.progress=Math.floor(++done/job.files.length*75);continue}const buffer=Buffer.from(f.data,'base64');const decoded=buffer.toString('utf8');if(!buffer.includes(0)&&Buffer.from(decoded).equals(buffer)){entries.push({path:f.path,mode:f.mode,type:'blob',content:decoded})}else{const blob=await request(t,b+'/git/blobs','POST',{content:f.data,encoding:'base64'});if(blob.sha!==hash(buffer))throw err('GitHub retornou hash de blob inesperado.',502);entries.push({path:f.path,mode:f.mode,type:'blob',sha:blob.sha})}job.progress=Math.floor(++done/job.files.length*75)}
       const tree=await request(t,b+'/git/trees','POST',{base_tree:job.tree,tree:entries});if(!shaOk(tree.sha))throw err('Árvore inválida.',502)
       const c=await request(t,b+'/git/commits','POST',{message,tree:tree.sha,parents:[job.head]});if(!shaOk(c.sha))throw err('Commit inválido.',502);job.progress=90
       if(await head(t,b,job.branch)!==job.head)throw err('Branch mudou durante a publicação. Nenhuma referência foi atualizada.',409)
@@ -63,7 +68,51 @@ export function createGithubManager({token,fetcher=fetch,parse=async(file,strip)
     const bytes=Buffer.from(encoded,'base64');if(bytes.length!==v.size||hash(bytes)!==sha)throw err('Integridade do arquivo não confirmada.',502);
     return bytes;
   }
+  // Individual edits share the same preview lock and non-forced publication pipeline as ZIP.
+  async function previewText(repo,session,input){
+    const b=repoBase(repo),{branch,base,path,expected,content}=input||{};
+    if(!branchOk(branch)||!shaOk(base)||(expected!==null&&!shaOk(expected)))throw err('Branch, commit ou arquivo inválido.');
+    validateEditPath(path);
+    if(typeof content!=='string'||content.includes('\0')||Buffer.byteLength(content)>65536||Buffer.from(content).toString('utf8')!==content)throw err('Texto UTF-8 inválido ou acima de 64 KiB.');
+    if(busy||active?.state==='running')throw err('Outra publicação em andamento.',409);busy=true;
+    try{const t=await token(),h=await head(t,b,branch);if(h!==base)throw err('Branch mudou. Reabra a branch antes de editar.',409);
+      const c=await request(t,b+'/git/commits/'+h);if(!shaOk(c.tree?.sha))throw err('Árvore inválida.',502);
+      const tree=await request(t,b+'/git/trees/'+c.tree.sha+'?recursive=1');if(tree.truncated!==false)throw err('Árvore truncada; edição não é segura.',422);
+      const entries=new Map(list(tree.tree,50000).map(x=>[x.path,x]));const old=entries.get(path),parts=path.split('/');
+      for(let i=1;i<parts.length;i++){const parent=entries.get(parts.slice(0,i).join('/'));if(parent&&(parent.type!=='tree'||parent.mode!=='040000'))throw err('Conflito de pasta.',409)}
+      if(expected===null?!!old:!old||old.sha!==expected||old.type!=='blob'||!['100644','100755'].includes(old.mode))throw err('Arquivo mudou ou não é regular.',409);
+      if(old){const bytes=await readBlob(repo,old.sha);try{if(bytes.length>65536||bytes.includes(0))throw Error();new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{throw err('Somente arquivos de texto até 64 KiB podem ser editados.',422)}}
+      const bytes=Buffer.from(content),f={path,mode:old?.mode||'100644',data:bytes.toString('base64')};
+      if(old?.sha===hash(bytes))throw err('Nenhuma alteração.');
+      clear();active={id:crypto.randomBytes(24).toString('hex'),repo,session,branch,head:h,tree:c.tree.sha,changes:[{path,operation:old?'modified':'added'}],files:[f],ignored:[],bytes:bytes.length,metadata:metadata([f]),unchanged:0,state:'preview'};expire(active);return summary(active);
+    }finally{busy=false}
+  }
+  async function previewPath(repo,session,input){
+    const b=repoBase(repo),{branch,base,path,expected,operation,destination}=input||{};
+    if(!branchOk(branch)||!shaOk(base)||!shaOk(expected)||!['rename','delete'].includes(operation))throw err('Operação inválida.');
+    validateEditPath(path);if(operation==='rename'){validateEditPath(destination);if(path===destination)throw err('Informe um destino diferente.');}
+    if(busy||active?.state==='running')throw err('Outra publicação em andamento.',409);busy=true;
+    try{const t=await token(),h=await head(t,b,branch);if(h!==base)throw err('Branch mudou. Reabra a branch.',409);
+      const c=await request(t,b+'/git/commits/'+h);if(!shaOk(c.tree?.sha))throw err('Árvore inválida.',502);
+      const tree=await request(t,b+'/git/trees/'+c.tree.sha+'?recursive=1');if(tree.truncated!==false)throw err('Árvore truncada.',422);
+      const entries=new Map(list(tree.tree,50000).map(x=>[x.path,x])),old=entries.get(path);
+      if(!old||old.sha!==expected||old.type!=='blob'||!['100644','100755'].includes(old.mode))throw err('Arquivo mudou ou não é regular.',409);
+      const files=[{path,mode:old.mode,remove:true}],changes=[{path,operation:'deleted'}];
+      if(operation==='rename'){if(entries.has(destination)||destination.startsWith(path+'/')||path.startsWith(destination+'/'))throw err('Destino em conflito.',409);const parts=destination.split('/');for(let i=1;i<parts.length;i++){const parent=entries.get(parts.slice(0,i).join('/'));if(parent&&(parent.type!=='tree'||parent.mode!=='040000'))throw err('Conflito de pasta.',409)}files.push({path:destination,mode:old.mode,sha:old.sha});changes.push({path:destination,operation:'added'});}
+      clear();active={id:crypto.randomBytes(24).toString('hex'),repo,session,branch,head:h,tree:c.tree.sha,changes,files,ignored:[],bytes:0,metadata:metadata([]),unchanged:0,state:'preview'};expire(active);return summary(active);
+    }finally{busy=false}
+  }
+  async function fileAtCommit(repo,commit,path){
+    const b=repoBase(repo);if(!shaOk(commit))throw err('Informe o hash completo do commit.');validateEditPath(path);
+    const t=await token(),c=await request(t,b+'/git/commits/'+commit);if(!shaOk(c.tree?.sha))throw err('Árvore inválida.',502);
+    const tree=await request(t,b+'/git/trees/'+c.tree.sha+'?recursive=1');if(tree.truncated!==false)throw err('Árvore truncada; comparação indisponível.',422);
+    const entry=list(tree.tree,50000).find(x=>x.path===path);if(!entry)return {exists:false,content:null};
+    if(entry.type!=='blob'||!['100644','100755'].includes(entry.mode)||!shaOk(entry.sha))throw err('Arquivo não regular.',422);
+    const bytes=await readBlob(repo,entry.sha);let content=null;if(bytes.length<=65536&&!bytes.includes(0)){try{content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}catch{}}
+    return {exists:true,sha:entry.sha,size:bytes.length,content};
+  }
   return {
+    previewText,previewPath,fileAtCommit,
     async tree(repo,branch,treeSha=null){
       const b=repoBase(repo);if(treeSha!==null?!shaOk(treeSha):!branchOk(branch))throw err('Branch ou árvore inválida.');
       const t=await token();let sha=treeSha,commit=null;
@@ -73,7 +122,7 @@ export function createGithubManager({token,fetcher=fetch,parse=async(file,strip)
       items.sort((a,b)=>(a.type==='dir'?0:1)-(b.type==='dir'?0:1)||a.name.localeCompare(b.name));
       return {sha,commit,items:items.slice(0,1000),truncated:v.truncated!==false||items.length!==v.tree.length||items.length>1000};
     },
-    async file(repo,sha){const bytes=await readBlob(repo,sha);let content=null;if(bytes.length<=262144&&!bytes.includes(0)){try{content=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{}}return {size:bytes.length,content}},
+    async file(repo,sha){const bytes=await readBlob(repo,sha);let content=null;if(bytes.length<=262144&&!bytes.includes(0)){try{content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}catch{}}return {size:bytes.length,content}},
     async fileDownload(repo,sha){return readBlob(repo,sha)},
     async preview(repo,session,branch,file,strip){const b=repoBase(repo);if(!branchOk(branch))throw err('Branch inválida.');if(busy||active?.state==='running')throw err('Outra publicação em andamento.',409);busy=true;try{const t=await token(),h=await head(t,b,branch),c=await request(t,b+'/git/commits/'+h);if(!shaOk(c.tree?.sha))throw err('Árvore inválida.',502);const tree=await request(t,b+'/git/trees/'+c.tree.sha+'?recursive=1');if(tree.truncated!==false)throw err('Árvore GitHub truncada; não é seguro comparar.',422);const old=new Map(list(tree.tree,50000).map(x=>[x.path,x]));const source=await parse(file,strip),changes=[],files=[];let unchanged=0
       for(const f of source.files){const existing=old.get(f.path);if(existing&&existing.type!=='blob')throw err('Conflito arquivo/pasta: '+f.path,409);if(existing&& !['100644','100755'].includes(existing.mode))throw err('Conflito com link ou arquivo especial: '+f.path,409);const parts=f.path.split('/');for(let i=1;i<parts.length;i++){const p=old.get(parts.slice(0,i).join('/'));if(p&&p.type!=='tree')throw err('Conflito de caminho: '+f.path,409)}const sha=hash(Buffer.from(f.data,'base64'));if(existing?.sha===sha&&existing.mode===f.mode){unchanged++;continue}changes.push({path:f.path,operation:existing?'modified':'added'});files.push(f)}

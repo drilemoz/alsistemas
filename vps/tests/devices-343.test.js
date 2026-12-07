@@ -7,8 +7,8 @@ const html=read('index.html'),css=read('style.css'),js=read('app.js')
 const code=js.slice(js.indexOf('let devicesSnapshot = null'),js.indexOf("$('devices-refresh').addEventListener"))
 function setup(api) {
   function elem(tag,text='',className='') { return {tag,textContent:text,className,children:[],append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},setAttribute(){},focus(){}} }
-  const elements=Object.fromEntries(['devices-note','devices-summary','devices-list','devices-detail','devices-query','devices-filter','devices-count','devices-filters'].map(id=>[id,elem('div')]))
-  const ctx=vm.createContext({devicesGeneration:0,csrf:'session',currentAppRoute:'devices',$:id=>elements[id],node:elem,document:{createElementNS:(_,tag)=>elem(tag)},appendLine:(where,k,v)=>where.append(elem('div',k+' '+v)),api})
+  const elements=Object.fromEntries(['devices-note','devices-summary','devices-list','devices-detail','devices-query','devices-filter','devices-count','devices-filters','devices-search-toggle','devices-filter-open','devices-filter-dialog','devices-refresh','devices-filter-reset'].map(id=>[id,elem('div')]))
+  const ctx=vm.createContext({devicesGeneration:0,csrf:'session',currentAppRoute:'devices',$:id=>elements[id],node:elem,iconGraphic:name=>elem('svg','',name),document:{createElementNS:(_,tag)=>elem(tag)},appendLine:(where,k,v)=>where.append(elem('div',k+' '+v)),api})
   vm.runInContext(code,ctx)
   const texts=el=>[el.textContent,...el.children.flatMap(texts)].join(' ')
   return {ctx,elements,texts,run:()=>vm.runInContext('devicesRefresh()',ctx)}
@@ -54,4 +54,20 @@ test('categorias individuais em três colunas, uma seção visível por vez',asy
 })
 test('diagnóstico distingue ausência, atraso, erros, pendências e revogação',()=>{
  const t=setup(async()=>data);const diag=d=>JSON.stringify(t.ctx.devicesDiagnosis(d));assert.match(diag({status:'aguardando'}),/Aguardando primeiro relatório/);assert.match(diag({status:'sem comunicação',report:{state:'offline',pending:2}}),/Relatório atrasado/);assert.match(diag({status:'recente',report:{state:'error',pending:0}}),/Erro informado/);assert.match(diag({status:'recente',report:{state:'ok',pending:2}}),/fila local/);assert.match(diag({status:'recente',report:{state:'ok',pending:0}}),/sem pendências/);assert.doesNotMatch(diag({status:'revogado',revokedAt:1,report:{state:'error',pending:999}}),/999|Erro informado/)
+})
+test('toolbar compacta e ajuda/filtros usam os pop-ups padrão',()=>{
+ for(const id of ['devices-search-toggle','devices-filter-open','devices-refresh','devices-manage','devices-help'])assert.match(html,new RegExp('id="'+id+'"[^>]*aria-label='))
+ assert.match(html,/id="devices-filter-dialog" class="panel-popup" data-panel-popup/)
+ assert.match(html,/data-context-help="devices"/);assert.match(html,/data-help-topic="devices"/)
+ assert.match(html,/Isso não comprova presença online/)
+ assert.match(css,/\.devices-toolbar \.icon-button\{width:44px/)
+})
+test('pesquisa recolhida por padrão; filtros preservados ao atualizar e limpos ao sair',async()=>{
+ const t=setup(async()=>data);await t.run();assert.equal(t.elements['devices-filters'].hidden,true);assert.equal(t.elements['devices-search-toggle'].disabled,false)
+ vm.runInContext('devicesSearchOpen=true',t.ctx);t.elements['devices-query'].value='telefone';t.elements['devices-filter'].value='recente';vm.runInContext('devicesRender(devicesSnapshot)',t.ctx)
+ await t.run();assert.equal(t.elements['devices-filters'].hidden,false);assert.equal(t.elements['devices-query'].value,'telefone');assert.equal(t.elements['devices-filter'].value,'recente');assert.match(t.elements['devices-count'].textContent,/1 de 2/)
+ vm.runInContext('devicesClear()',t.ctx);assert.equal(t.elements['devices-query'].value,'');assert.equal(t.elements['devices-filter'].value,'all');assert.equal(t.elements['devices-filters'].hidden,true)
+})
+test('estado vazio mantém gerenciamento e desativa pesquisa e filtro',async()=>{
+ const t=setup(async()=>({applications:[],devices:[]}));await t.run();assert.equal(t.elements['devices-search-toggle'].disabled,true);assert.equal(t.elements['devices-filter-open'].disabled,true);assert.ok(find(t.elements['devices-list'],'Gerenciar vínculos'));assert.equal(t.elements['devices-count'].textContent,'')
 })

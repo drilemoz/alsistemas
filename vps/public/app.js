@@ -4602,7 +4602,26 @@ async function githubJobStatus(project,box,id,onStatus=()=>{}){
     }
   }finally{progress.remove()}
 }
-// File browser: one immutable tree snapshot per navigation, read-only.
+// Local review: bounded line comparison, never interprets repository HTML.
+function githubTextDiff(before,after){const a=before.split('\n'),b=after.split('\n');let first=0,end=0;while(first<a.length&&first<b.length&&a[first]===b[first])first++;while(end<a.length-first&&end<b.length-first&&a[a.length-1-end]===b[b.length-1-end])end++;return {first,removed:a.slice(first,a.length-end),added:b.slice(first,b.length-end)}}
+// Lightweight syntax coloring: text nodes only, bounded preview, no external scripts.
+function githubCodeView(text,name){
+  const pre=node('pre','','github-code-preview github-numbered-code'),lines=text.split('\n'),highlight=/\.(?:js|jsx|ts|tsx|java|kt|kts|py|php|c|cpp|cs|go|rs|json|sh|css|yaml|yml)$/i.test(name);
+  const pattern=/(?:\/\/.*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:const|let|var|function|class|return|if|else|for|while|import|export|async|await|public|private|fun|val|def|from|true|false|null|None|True|False|try|catch|throw|new)\b|\b\d+(?:\.\d+)?\b)/g;
+  for(const [i,line] of lines.slice(0,4000).entries()){
+    const row=node('span','','github-code-line'),number=node('span',String(i+1),'github-line-number'),code=node('span','','github-line-content');number.setAttribute('aria-hidden','true');row.append(number,code);
+    if(highlight&&line.length<=4096){let end=0;for(const m of line.matchAll(pattern)){code.append(document.createTextNode(line.slice(end,m.index)));const value=m[0],kind=/^(?:\/\/|#)/.test(value)?'comment':/^["']/.test(value)?'string':/^\d/.test(value)?'number':'keyword';code.append(node('span',value,'github-token-'+kind));end=m.index+value.length}code.append(document.createTextNode(line.slice(end)))}else code.textContent=line;pre.append(row);
+  }if(lines.length>4000)pre.append(node('span','Prévia limitada a 4.000 linhas.','small muted'));return pre;
+}
+function githubFindText(text,query,start=0){if(!query)return -1;const from=Math.max(0,Math.min(text.length,start));const next=text.indexOf(query,from);return next<0?text.indexOf(query):next}
+function githubEditorTools(editor){
+  const wrap=node('div','','github-editor-frame'),gutter=node('pre','','github-editor-gutter'),tools=node('div','','github-editor-tools'),query=inputControl('search'),note=node('p','','small muted');gutter.setAttribute('aria-hidden','true');query.placeholder='Pesquisar no arquivo (exato)';query.setAttribute('aria-label','Pesquisar no arquivo');query.maxLength=200;editor.wrap='off';
+  const update=()=>{const count=editor.value.split('\n').length;gutter.textContent=Array.from({length:count},(_,i)=>i+1).join('\n');gutter.scrollTop=editor.scrollTop;note.textContent=count+' linha(s) · '+new TextEncoder().encode(editor.value).length+' bytes'};
+  const find=()=>{const i=githubFindText(editor.value,query.value,editor.selectionEnd);if(i<0){note.textContent='Texto não encontrado.';return}editor.focus();editor.setSelectionRange(i,i+query.value.length);const line=editor.value.slice(0,i).split('\n').length;editor.scrollTop=Math.max(0,(line-3)*parseFloat(getComputedStyle(editor).lineHeight));gutter.scrollTop=editor.scrollTop;note.textContent='Resultado na linha '+line};
+  editor.addEventListener('input',update);editor.addEventListener('scroll',()=>{gutter.scrollTop=editor.scrollTop});query.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();find()}});tools.append(query,managerButton('Próximo resultado','search',find));wrap.append(gutter,editor);update();const group=node('div','','github-editor-tools-wrap');group.append(tools,wrap,note);return group;
+}
+function githubMarkdownPreview(text){const view=node('div','','github-markdown-preview');if(text.split('\n').length>4000)view.append(node('p','Prévia limitada a 4.000 linhas.','small muted'));let fence=false,code=[];for(const line of text.split('\n').slice(0,4000)){if(/^```/.test(line)){if(fence){view.append(node('pre',code.join('\n'),'github-code-preview'));code=[]}fence=!fence;continue}if(fence){code.push(line);continue}const heading=line.match(/^(#{1,6})\s+(.+)$/);if(heading)view.append(node('h'+Math.min(6,heading[1].length+2),heading[2]));else if(/^[-*]\s+/.test(line))view.append(node('p','• '+line.slice(2)));else if(line.trim())view.append(node('p',line))}if(code.length)view.append(node('pre',code.join('\n'),'github-code-preview'));return view}
+// File browser: immutable snapshots; individual writes use explicit preview and commit.
 async function showGithubExplorer(project){
   const session=csrf,area=setGithubRepoSection('github-repo-source');
   const active=()=>!!session&&csrf===session&&area.isConnected&&githubRepo===project&&$('github-repo-dialog').open;
@@ -4615,13 +4634,38 @@ async function showGithubExplorer(project){
   const search=inputControl('search');search.placeholder='Pesquisar nesta pasta';search.setAttribute('aria-label','Pesquisar nesta pasta');search.maxLength=255;
   const root=managerButton('Abrir branch','folder',()=>void loadTree(null,[])),up=githubIconButton('Voltar à pasta anterior','arrow-up',()=>{if(stack.length>1)void loadTree(stack.at(-2).sha,stack.slice(0,-1))});up.disabled=true;
   const readme=managerButton('Ver README','file',()=>{const entry=items.find(x=>x.type==='file'&&/^readme(?:\.(?:md|markdown|txt|rst))?$/i.test(x.name));if(entry)void openFile(entry)});readme.hidden=true;
-  const tools=node('div','','github-card-actions');tools.append(root,up,readme);
+  const create=managerButton('Novo arquivo','plus',()=>editText(null,''));create.disabled=true;
+  const tools=node('div','','github-card-actions');tools.append(root,up,readme,create);
   area.append(header,fieldControl('Branch (editável)',branch),known,tools,status,trail,search,rows,preview);
   known.addEventListener('change',()=>{if(known.value){branch.value=known.value;reset()}});branch.addEventListener('input',reset);search.addEventListener('input',render);
-  function reset(){generation++;listing=false;stack=[];items=[];snapshot='';rows.replaceChildren();preview.replaceChildren();trail.textContent='/';up.disabled=true;readme.hidden=true;root.disabled=false;status.textContent='Abra a branch para consultar os arquivos.'}
+  function reset(){generation++;listing=false;stack=[];items=[];snapshot='';create.disabled=true;rows.replaceChildren();preview.replaceChildren();trail.textContent='/';up.disabled=true;readme.hidden=true;root.disabled=false;status.textContent='Abra a branch para consultar os arquivos.'}
   function render(){rows.replaceChildren();const q=search.value.trim().toLowerCase();for(const entry of items.filter(x=>x.name.toLowerCase().includes(q))){const row=node('div','','github-tree-row'),main=node('button','','outline github-tree-entry');main.type='button';main.append(iconGraphic(entry.type==='dir'?'folder':'file'),node('span',entry.name,'break-text'));main.disabled=listing||entry.type==='special';main.addEventListener('click',()=>{if(entry.type==='dir')void loadTree(entry.sha,[...stack,{sha:entry.sha,name:entry.name}]);else void openFile(entry)});row.append(main);if(entry.type==='file'&&entry.size!==null&&entry.size<=1048576)row.append(githubIconLink(githubManagerUrl(project,'file-download',{sha:entry.sha,name:entry.name}),'Baixar '+entry.name));else if(entry.type==='special')row.append(node('span','Especial','small muted'));rows.append(row)}if(!rows.children.length)rows.append(node('p','Nenhum arquivo nesta seleção.','small muted'))}
-  async function loadTree(sha,nextStack){if(!active()||!branch.value.trim())return;const gen=++generation;listing=true;root.disabled=true;up.disabled=true;readme.hidden=true;preview.replaceChildren();rows.replaceChildren();status.textContent='Consultando pasta…';try{const data=await api(githubManagerUrl(project,'tree',sha?{sha}:{branch:branch.value.trim()}),'GET',undefined,{timeoutMs:25000});if(!active()||gen!==generation)return;stack=sha?nextStack:[{sha:data.sha,name:''}];if(!sha)snapshot=data.commit||'';items=data.items;search.value='';trail.textContent='/'+stack.slice(1).map(x=>x.name).join('/');status.textContent=items.length+' item(ns)'+(data.truncated?' · listagem parcial':'')+(snapshot?' · commit '+snapshot.slice(0,8):'');readme.hidden=!items.some(x=>x.type==='file'&&/^readme(?:\.(?:md|markdown|txt|rst))?$/i.test(x.name))}catch(e){if(active()&&gen===generation){status.textContent=e.message;items=[]}}finally{if(active()&&gen===generation){listing=false;root.disabled=false;up.disabled=stack.length<=1;render()}}}
-  async function openFile(entry){if(!active()||listing)return;const gen=++generation;preview.replaceChildren(node('h3',entry.name,'break-text'),node('p','Consultando arquivo…','small muted'));try{const data=await api(githubManagerUrl(project,'file',{sha:entry.sha}),'GET',undefined,{timeoutMs:25000});if(!active()||gen!==generation)return;const h=node('div','','github-section-heading');h.append(node('h3',entry.name,'break-text'),githubIconLink(githubManagerUrl(project,'file-download',{sha:entry.sha,name:entry.name}),'Baixar '+entry.name),githubIconButton('Fechar prévia','close',()=>{generation++;preview.replaceChildren()}));preview.replaceChildren(h,node('p',data.size+' bytes · '+(data.content===null?'Prévia indisponível (binário ou acima de 256 KiB)':'Texto UTF-8 · sem execução'),'small muted'));if(data.content!==null)preview.append(node('pre',data.content,'github-code-preview'));preview.scrollIntoView({block:'nearest'})}catch(e){if(active()&&gen===generation)preview.replaceChildren(node('p',e.message,'small error'))}}
+  async function loadTree(sha,nextStack){if(!active()||!branch.value.trim())return;const gen=++generation;listing=true;root.disabled=true;up.disabled=true;create.disabled=true;readme.hidden=true;preview.replaceChildren();rows.replaceChildren();status.textContent='Consultando pasta…';try{const data=await api(githubManagerUrl(project,'tree',sha?{sha}:{branch:branch.value.trim()}),'GET',undefined,{timeoutMs:25000});if(!active()||gen!==generation)return;stack=sha?nextStack:[{sha:data.sha,name:''}];if(!sha)snapshot=data.commit||'';items=data.items;search.value='';trail.textContent='/'+stack.slice(1).map(x=>x.name).join('/');status.textContent=items.length+' item(ns)'+(data.truncated?' · listagem parcial':'')+(snapshot?' · commit '+snapshot.slice(0,8):'');readme.hidden=!items.some(x=>x.type==='file'&&/^readme(?:\.(?:md|markdown|txt|rst))?$/i.test(x.name))}catch(e){if(active()&&gen===generation){status.textContent=e.message;items=[]}}finally{if(active()&&gen===generation){listing=false;root.disabled=false;up.disabled=stack.length<=1;create.disabled=!snapshot||!stack.length||!items.length&&!!status.textContent&&!status.textContent.includes('item(ns)');render()}}}
+  async function openFile(entry){if(!active()||listing)return;const gen=++generation;preview.replaceChildren(node('h3',entry.name,'break-text'),node('p','Consultando arquivo…','small muted'));try{const data=await api(githubManagerUrl(project,'file',{sha:entry.sha}),'GET',undefined,{timeoutMs:25000});if(!active()||gen!==generation)return;const h=node('div','','github-section-heading');h.append(node('h3',entry.name,'break-text'),githubIconLink(githubManagerUrl(project,'file-download',{sha:entry.sha,name:entry.name}),'Baixar '+entry.name),githubIconButton('Fechar prévia','close',()=>{generation++;preview.replaceChildren()}));preview.replaceChildren(h,node('p',data.size+' bytes · '+(data.content===null?'Prévia indisponível (binário ou acima de 256 KiB)':'Texto UTF-8 · sem execução'),'small muted'));if(data.content!==null){const code=githubCodeView(data.content,entry.name);preview.append(code);const actions=node('div','','github-card-actions');if(/\.(md|markdown)$/i.test(entry.name)){let formatted=false;actions.append(managerButton('Alternar Markdown','file',()=>{formatted=!formatted;const next=formatted?githubMarkdownPreview(data.content):githubCodeView(data.content,entry.name);codeView.replaceWith(next);codeView=next}));}let codeView=code;if(data.size<=65536&&snapshot)actions.append(managerButton('Editar texto','gear',()=>editText(entry,data.content)));if(snapshot&&data.size<=65536)actions.append(managerButton('Comparar commit','list',()=>compareFile(entry,data.content)));preview.append(actions)}if(snapshot)preview.append(pathActions(entry));preview.scrollIntoView({block:'nearest'})}catch(e){if(active()&&gen===generation)preview.replaceChildren(node('p',e.message,'small error'))}}
+  function fullPath(entry){return [...stack.slice(1).map(x=>x.name),entry.name].join('/')}
+  function compareFile(entry,current){
+    if(!active()||!snapshot)return;const gen=++generation,path=fullPath(entry),base=snapshot,selected=branch.value.trim(),hash=inputControl('text'),result=node('div','','hosting-stages'),note=node('p','','small muted');hash.maxLength=40;hash.placeholder='Hash completo (40 caracteres)';hash.setAttribute('aria-label','Commit anterior');note.setAttribute('role','status');
+    const compare=managerButton('Comparar','list',async()=>{if(!/^[a-f0-9]{40}$/.test(hash.value.trim())){note.textContent='Informe o hash completo em minúsculas.';return}const target=hash.value.trim();compare.disabled=true;note.textContent='Consultando commit…';result.replaceChildren();try{const r=await api(githubManagerUrl(project,'file-at-commit',{commit:target,path}),'GET',undefined,{timeoutMs:60000});if(!active()||generation!==gen||hash.value.trim()!==target)return;if(!r.exists){note.textContent='Arquivo não existia neste caminho no commit consultado.';return}if(r.content===null){note.textContent='Comparação indisponível: arquivo binário ou acima de 64 KiB.';return}const d=githubTextDiff(r.content,current);note.textContent=r.sha===entry.sha?'Conteúdo idêntico.':`Trecho a partir da linha ${d.first+1} · ${d.removed.length} anterior(es), ${d.added.length} atual(is)`;for(const [title,lines,sign] of [['Commit consultado',d.removed,'−'],['Snapshot aberto',d.added,'+']]){result.append(node('strong',title),node('pre',lines.slice(0,200).map(l=>sign+' '+l).join('\n')+(lines.length>200?'\n… limite de 200 linhas':''),'github-code-preview'))}}catch(e){if(active()&&generation===gen)note.textContent=e.message}finally{compare.disabled=false}});
+    hash.addEventListener('input',()=>{result.replaceChildren();note.textContent=''});preview.replaceChildren(node('h3','Comparar '+entry.name,'break-text'),node('p','Mesmo caminho · snapshot '+base.slice(0,8)+' · '+selected,'small muted'),fieldControl('Commit para comparação (hash SHA completo)',hash),compare,note,result,managerButton('Voltar ao arquivo','file',()=>void openFile(entry)));
+  }
+  function pathActions(entry){
+    const panel=node('details','','github-disclosure');panel.append(node('summary','Renomear ou excluir arquivo'));const path=fullPath(entry),base=snapshot,selected=branch.value.trim(),gen=generation,operation=node('select'),destination=inputControl('text',path),message=inputControl('text','Alterar '+entry.name),note=node('p','','small muted');note.setAttribute('role','status');operation.add(new Option('Renomear / mover','rename'));operation.add(new Option('Excluir arquivo','delete'));destination.maxLength=350;message.maxLength=250;const target=fieldControl('Novo caminho',destination);let draft=null,busy=false,rev=0;const alive=()=>active()&&gen===generation&&panel.isConnected&&branch.value.trim()===selected;
+    const invalidate=()=>{rev++;draft=null;publish.disabled=true;target.hidden=operation.value==='delete';note.textContent='Revise antes de publicar.'};
+    const analyze=managerButton('Revisar operação','check',async()=>{if(busy||!alive())return;const r=++rev,op=operation.value,to=destination.value;draft=null;publish.disabled=true;busy=true;analyze.disabled=true;try{note.textContent='Validando caminho e branch…';const j=await api(githubManagerUrl(project,'path-preview'),'POST',{branch:selected,base,path,expected:entry.sha,operation:op,destination:to},{timeoutMs:60000});if(!alive()||rev!==r)return;draft=j;note.textContent=op==='delete'?'Prévia: excluir '+path:'Prévia: mover '+path+' para '+to;publish.disabled=false}catch(e){if(alive()&&rev===r)note.textContent=e.message}finally{busy=false;analyze.disabled=false}});
+    const publish=managerButton('Confirmar e publicar','check',async()=>{if(!draft||busy||!alive()||!message.value.trim())return;const j=draft,r=rev,op=operation.value,to=destination.value;busy=true;publish.disabled=true;analyze.disabled=true;try{if(!await confirmAction((op==='delete'?'Excluir '+path:'Mover '+path+' para '+to)+' em '+project.repo+', branch '+selected+'? Será criado um commit e workflows podem iniciar.','Publicar commit')||!alive()||rev!==r)return;draft=null;operation.disabled=true;destination.disabled=true;githubSourceJobs.set(project.repo,j.id);await api(githubManagerUrl(project,'source-commit'),'POST',{id:j.id,message:message.value.trim(),confirm:selected},{timeoutMs:25000});if(alive())await githubJobStatus(project,note,j.id);if(alive())panel.append(managerButton('Reabrir branch','updates',()=>void loadTree(null,[])))}catch(e){if(alive())note.textContent=e.message+' Confira o GitHub antes de repetir.'}finally{busy=false;operation.disabled=false;destination.disabled=false;analyze.disabled=false;publish.disabled=!draft}});publish.disabled=true;operation.addEventListener('change',invalidate);destination.addEventListener('input',invalidate);panel.append(node('p','Operação individual. Não substitui arquivos existentes.','small muted'),fieldControl('Operação',operation),target,fieldControl('Mensagem do commit',message),analyze,publish,note);return panel;
+  }
+  function editText(entry,original){
+    if(!active()||listing||!snapshot)return;const gen=++generation,base=snapshot,selected=branch.value.trim(),prefix=stack.slice(1).map(x=>x.name).join('/');const alive=()=>active()&&generation===gen&&branch.value.trim()===selected;
+    const path=inputControl('text',entry?[prefix,entry.name].filter(Boolean).join('/'):prefix?prefix+'/':'');path.maxLength=350;path.readOnly=!!entry;
+    const editor=node('textarea');editor.value=original;editor.rows=12;editor.maxLength=65536;editor.className='github-text-editor';editor.setAttribute('aria-label','Conteúdo do arquivo');editor.spellcheck=false;
+    const message=inputControl('text',entry?'Editar '+entry.name:'Criar arquivo');message.maxLength=250;const note=node('p','','small muted'),review=node('div','','hosting-stages');note.setAttribute('role','status');let draft=null,working=false,revision=0;
+    const content=()=>{const value=editor.value;return original.includes('\r\n')&&!original.replace(/\r\n/g,'').includes('\n')?value.replace(/\n/g,'\r\n'):value};
+    const invalidate=()=>{revision++;draft=null;review.replaceChildren();publish.disabled=true;note.textContent='Revise novamente antes de publicar.'};
+    const analyze=managerButton('Revisar alterações','check',async()=>{if(working||!alive())return;const rev=++revision;draft=null;publish.disabled=true;review.replaceChildren();const value=content(),name=path.value;if(new TextEncoder().encode(value).length>65536){note.textContent='Limite: 64 KiB.';return}working=true;analyze.disabled=true;note.textContent='Validando branch e arquivo…';try{const j=await api(githubManagerUrl(project,'text-preview'),'POST',{branch:selected,base,path:name,expected:entry?.sha||null,content:value},{timeoutMs:60000});if(!alive()||revision!==rev)return;draft=j;const diff=githubTextDiff(original,value);review.append(node('strong',name,'break-text'),node('p',`Trecho alterado a partir da linha ${diff.first+1} · ${diff.removed.length} anterior(es) / ${diff.added.length} nova(s)`,'small muted'));for(const [label,lines,sign] of [['Antes',diff.removed,'−'],['Depois',diff.added,'+']]){const d=node('details','','github-disclosure');d.open=true;d.append(node('summary',label),node('pre',lines.slice(0,200).map(l=>sign+' '+l).join('\n')+(lines.length>200?'\n… prévia limitada a 200 linhas':''),'github-code-preview'));review.append(d)}note.textContent='Prévia validada. Confirme o commit para publicar.';publish.disabled=false}catch(e){if(alive()&&revision===rev)note.textContent=e.message}finally{working=false;if(alive())analyze.disabled=false}});
+    const publish=managerButton('Publicar commit','check',async()=>{if(!draft||working||!alive()||!message.value.trim())return;const j=draft,rev=revision;working=true;publish.disabled=true;analyze.disabled=true;try{if(!await confirmAction(`Publicar ${path.value} em ${project.repo}, branch ${selected}? O GitHub pode iniciar workflows.`,'Publicar commit')||!alive()||revision!==rev)return;editor.disabled=true;path.disabled=true;draft=null;githubSourceJobs.set(project.repo,j.id);await api(githubManagerUrl(project,'source-commit'),'POST',{id:j.id,message:message.value.trim(),confirm:selected},{timeoutMs:25000});if(!alive())return;await githubJobStatus(project,note,j.id);if(alive())review.append(managerButton('Reabrir branch','updates',()=>void loadTree(null,[])))}catch(e){if(alive())note.textContent=e.message+' Confira o GitHub antes de repetir.'}finally{working=false;if(alive()){analyze.disabled=false;publish.disabled=!draft;editor.disabled=false;path.disabled=false}}});publish.disabled=true;
+    editor.addEventListener('input',invalidate);path.addEventListener('input',invalidate);
+    preview.replaceChildren(node('h3',entry?'Editar arquivo':'Novo arquivo'),fieldControl('Caminho (inclua pastas para criá-las)',path),githubEditorTools(editor),fieldControl('Mensagem do commit',message),node('p','Até 64 KiB. Não inclua segredos. Pastas são criadas junto com arquivos. A revisão mostra o trecho modificado, não um diff completo. Quebras de linha mistas podem ser normalizadas.','small muted'),analyze,review,publish,note);editor.focus();
+  }
   try{const info=await api(githubManagerUrl(project,'info'),'GET',undefined,{timeoutMs:25000});if(!active())return;for(const b of info.branches)known.add(new Option(b.name,b.name));if(!branch.value)branch.value=info.defaultBranch||'';known.value=branch.value;if(!generation)status.textContent='Selecione a branch e toque em Abrir branch.'}catch(e){if(active()&&!generation)status.textContent=e.message}
 }
 async function showGithubSource(project){
@@ -4788,16 +4832,28 @@ $('overview-devices-refresh').addEventListener('click',()=>void overviewDevicesR
 
 let devicesSnapshot = null
 let devicesDetailGeneration = 0
-function devicesClear() {
+let devicesSearchOpen = false
+function devicesSearchVisibility(visible) {
+  $('devices-filters').hidden = !visible
+  $('devices-search-toggle').setAttribute('aria-expanded',String(visible))
+}
+function devicesClear({preserveFilters=false}={}) {
   devicesGeneration++
   devicesDetailGeneration++
   devicesSnapshot = null
   for (const id of ['devices-summary','devices-list','devices-detail']) $(id).replaceChildren()
   $('devices-note').textContent = ''
   $('devices-count').textContent = ''
-  $('devices-query').value = ''
-  $('devices-filter').value = 'all'
-  $('devices-filters').hidden = true
+  if (!preserveFilters) {
+    $('devices-query').value = ''
+    $('devices-filter').value = 'all'
+    devicesSearchOpen = false
+  }
+  const dialog=$('devices-filter-dialog'); if(dialog.open) dialog.close()
+  devicesSearchVisibility(false)
+  $('devices-search-toggle').disabled = true
+  $('devices-filter-open').disabled = true
+  $('devices-filter-open').setAttribute('aria-pressed','false')
   $('devices-list').hidden = false
   $('devices-detail').hidden = true
 }
@@ -4811,17 +4867,16 @@ function devicesShowList() {
   devicesDetailGeneration++
   $('devices-detail').replaceChildren()
   $('devices-detail').hidden = true
-  $('devices-filters').hidden = false
   $('devices-list').hidden = false
   devicesRender(devicesSnapshot)
-  $('devices-query').focus()
+  if(devicesSearchOpen) $('devices-query').focus(); else $('devices-refresh').focus()
 }
 function devicesOpen(d, appName) {
   if (!devicesSnapshot || currentAppRoute !== 'devices' || !csrf) return
   const detail = $('devices-detail'), generation = ++devicesDetailGeneration, session = csrf
   const active = () => generation === devicesDetailGeneration && csrf === session && currentAppRoute === 'devices' && !detail.hidden
   detail.replaceChildren(); detail.hidden = false
-  $('devices-list').hidden = true; $('devices-filters').hidden = true; $('devices-count').textContent = ''
+  $('devices-list').hidden = true; devicesSearchVisibility(false); $('devices-search-toggle').disabled=true; $('devices-filter-open').disabled=true; $('devices-count').textContent = ''
   const back = node('button','Voltar aos aparelhos','outline'); back.type='button'; back.onclick=devicesShowList
   detail.append(back,node('h2',d.label),node('p',appName+' · '+d.status,'muted small'))
   const categories=node('div','','device-category-grid'), panels=node('div','','device-category-panels')
@@ -4902,16 +4957,19 @@ function devicesRender(data) {
   summary.replaceChildren(); list.replaceChildren()
   const recent = rows.filter(d => d.status === 'recente').length
   const alerts = rows.reduce((total,d) => total + (d.alerts || []).length,0)
-  for (const [label,value] of [['Vínculos listados',rows.length],['Recentes (10 min)',recent],['Alertas',alerts]]) {
-    const stat = node('div','','stat'); stat.append(node('div',label),node('strong',String(value))); summary.append(stat)
+  for (const [label,value,glyph] of [['Vínculos listados',rows.length,'smartphone'],['Recentes (10 min)',recent,'activity'],['Alertas',alerts,'bell']]) {
+    const stat = node('div','','stat device-summary-stat'); stat.append(iconGraphic(glyph),node('div',label),node('strong',String(value))); summary.append(stat)
   }
   const statuses = {recente:'Recente','sem comunicação':'Sem comunicação',aguardando:'Aguardando relatório','pareamento pendente':'Pareamento pendente',expirado:'Expirado',revogado:'Revogado'}
   const nets = {wifi:'Wi-Fi',mobile:'Rede móvel',ethernet:'Ethernet',other:'Outra',unknown:'Desconhecida',offline:'Offline'}
   const alertNames = {no_recent_report:'Sem relatório recente',low_battery:'Bateria baixa',sync_error:'Erro de sincronização'}
   const query=devicesSearchText($('devices-query').value), filter=$('devices-filter').value || 'all'
   const visible=rows.filter(d=>(!query||devicesSearchText(`${d.label} ${apps.get(d.appId)||''} ${d.appId}`).includes(query))&&(filter==='all'||(filter==='alerts'?(d.alerts||[]).length>0:d.status===filter)))
-  $('devices-count').textContent=`${visible.length} de ${rows.length} vínculos`
-  $('devices-filters').hidden=false
+  $('devices-count').textContent=rows.length?`${visible.length} de ${rows.length} vínculos${filter!=='all'?' · '+(statuses[filter]||'Com alertas'):''}`:''
+  $('devices-search-toggle').disabled=!rows.length
+  $('devices-filter-open').disabled=!rows.length
+  $('devices-filter-open').setAttribute('aria-pressed',String(filter!=='all'))
+  devicesSearchVisibility(devicesSearchOpen && rows.length>0)
   for (const d of visible) {
     const card = node('article','','panel device-card'), header = node('div','','device-card-heading'), identity = node('div','','device-identity')
     const icon = document.createElementNS('http://www.w3.org/2000/svg','svg'); icon.setAttribute('class','icon device-glyph'); icon.setAttribute('aria-hidden','true'); const use = document.createElementNS('http://www.w3.org/2000/svg','use'); use.setAttribute('href','#i-smartphone'); icon.append(use)
@@ -4935,10 +4993,13 @@ function devicesRender(data) {
     list.append(card)
   }
   if(rows.length&&!visible.length)list.append(node('p','Nenhum vínculo corresponde aos filtros.','panel muted'))
-  if(!rows.length) list.append(node('p','Nenhum aparelho vinculado. Use Gerenciar vínculos para cadastrar um aplicativo e vincular um dispositivo.','panel muted'))
+  if(!rows.length) {
+    const empty=node('div','','panel devices-empty'), manage=node('button','Gerenciar vínculos');manage.type='button';manage.onclick=()=>activateTab('sync')
+    empty.append(iconGraphic('smartphone'),node('strong','Nenhum aparelho vinculado'),node('p','Cadastre um aplicativo e vincule um dispositivo.','small muted'),manage);list.append(empty)
+  }
 }
 async function devicesRefresh() {
-  const session=csrf; devicesClear(); const generation=devicesGeneration
+  const session=csrf; devicesClear({preserveFilters:true}); const generation=devicesGeneration
   const active=()=>!!session && csrf===session && generation===devicesGeneration && currentAppRoute==='devices'
   if(!active()) return
   $('devices-note').textContent='Consultando Atlas…'
@@ -4946,12 +5007,20 @@ async function devicesRefresh() {
     const data=await api('/api/sync/admin/overview','GET',undefined,{timeoutMs:15000})
     if(!active()) return
     devicesRender(data)
-    $('devices-note').textContent='Últimas informações declaradas pelos aplicativos. Comunicação recente não comprova presença online. Lista limitada a 200 vínculos.'
+    $('devices-note').textContent=''
   } catch(error) {
     if(!active()) return
-    devicesClear(); $('devices-note').textContent='Não foi possível consultar os aparelhos. '+error.message+' Tente atualizar ou confira a conexão Atlas em Sincronização.'
+    devicesClear({preserveFilters:true}); $('devices-note').textContent='Não foi possível consultar os aparelhos. '+error.message+' Tente atualizar ou confira a conexão Atlas em Sincronização.'
   }
 }
 $('devices-refresh').addEventListener('click',()=>void devicesRefresh())
 $('devices-query').addEventListener('input',()=>devicesRender(devicesSnapshot))
 $('devices-filter').addEventListener('change',()=>devicesRender(devicesSnapshot))
+$('devices-search-toggle').addEventListener('click',()=>{
+  if(!devicesSnapshot?.devices.length||$('devices-search-toggle').disabled)return
+  devicesSearchOpen=!devicesSearchOpen
+  if(!devicesSearchOpen)$('devices-query').value=''
+  devicesRender(devicesSnapshot)
+  if(devicesSearchOpen)$('devices-query').focus()
+})
+$('devices-filter-reset').addEventListener('click',()=>{$('devices-filter').value='all';devicesRender(devicesSnapshot)})

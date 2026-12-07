@@ -1,3 +1,17 @@
+## 3.0.73 — Aparelhos: interface compacta (3.0.72–3.0.73 agrupadas)
+
+- Barra de ações por ícones, indicadores compactos em três colunas, estado vazio com acesso a Sincronização e ajuda no pop-up padrão. Pesquisa retrátil e filtro de estado em diálogo com destaque quando ativo; atualização preserva pesquisa e filtro na página, saída ou encerramento da sessão limpa o estado. Sem novos endpoints, coleta, dependências, migração ou workflow. Consulte `vps/docs/APARELHOS-3.0.73.md`.
+
+## 3.0.71 — GitHub: editor e operações de arquivo (3.0.70–3.0.71 agrupadas)
+
+- Prévia numerada e destaque lexical de código; editor com numeração, pesquisa literal e contador de bytes. Comparação de um mesmo caminho com commit explícito, limitada a texto de 64 KiB e trechos de 200 linhas.
+- Renomeação e exclusão individual com prévia, hash esperado, confirmação e commit sem force; sem sobrescrever destino. Rotas privadas, sem dependências ou migração. Consulte `vps/docs/GITHUB-EDITOR-3.0.71.md`.
+
+## 3.0.69 — GitHub: editor individual (3.0.68–3.0.69 agrupadas)
+
+- Editor UTF-8 de até 64 KiB, criação de arquivos e pastas implícitas por caminho, revisão de trechos antes/depois e prévia Markdown básica sem HTML ativo.
+- Prévia autenticada exige commit-base, hash esperado (ou ausência de arquivo) e validação da árvore; reutiliza confirmação e publicação ZIP sem force. Sem dependências, migração ou workflow novo. Consulte `vps/docs/GITHUB-EDITOR-3.0.69.md`.
+
 ## 3.0.67 — GitHub: explorador de arquivos (3.0.66–3.0.67 agrupadas)
 
 - Explorador somente leitura de árvores Git por branch, navegação de pastas, pesquisa local, README e prévia UTF-8 sem execução; download autenticado de arquivos de até 1 MiB com verificação do hash Git. Prévia até 256 KiB, até 1.000 itens por pasta, objetos especiais não abertos. Sem dependências ou migração; consulte `vps/docs/GITHUB-ARQUIVOS-3.0.67.md`.

@@ -1495,3 +1495,29 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 
 /* 3.0.67 — explorador GitHub */
 .github-tree-row{display:flex;gap:6px;align-items:center;min-width:0}.github-tree-entry{flex:1;min-width:0;justify-content:flex-start;text-align:left;gap:8px;padding:8px 10px}.github-tree-entry span{min-width:0;overflow-wrap:anywhere}.github-tree-entry .icon{color:var(--accent);flex-shrink:0}.github-file-preview:empty{display:none}.github-file-preview{border:1px solid var(--border);border-radius:12px;padding:10px;min-width:0}.github-code-preview{max-height:45dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.78rem;line-height:1.5;padding:10px;background:var(--bg);border-radius:8px;margin:0}.github-file-preview h3{min-width:0;flex:1;overflow-wrap:anywhere}
+
+/* 3.0.69 — editor individual */
+.github-text-editor{width:100%;min-width:0;min-height:180px;max-height:50dvh;resize:vertical;background:var(--input);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px;font: .82rem/1.5 monospace;tab-size:4}.github-markdown-preview{overflow-wrap:anywhere;max-height:45dvh;overflow:auto;padding:10px}.github-markdown-preview p{margin:6px 0}.github-file-preview>button{margin:6px 0}.github-file-preview .github-disclosure{min-width:0}
+
+/* 3.0.71 — editor e comparação */
+.github-numbered-code{white-space:pre;overflow-wrap:normal;overflow:auto;padding:8px}.github-code-line{display:flex;min-width:max-content;line-height:1.5}.github-line-number{display:inline-block;flex:none;min-width:4ch;text-align:right;padding-right:10px;color:var(--muted);user-select:none}.github-line-content{white-space:pre}.github-token-keyword{color:var(--accent);font-weight:600}.github-token-string{color:var(--success)}.github-token-comment{color:var(--muted)}.github-token-number{color:var(--accent)}.github-editor-frame{display:grid;grid-template-columns:auto minmax(0,1fr);border:1px solid var(--border);border-radius:10px;overflow:hidden}.github-editor-gutter{margin:0;padding:10px 8px;overflow:hidden;max-height:50dvh;background:var(--bg);color:var(--muted);font:.82rem/1.5 monospace;text-align:right;user-select:none}.github-editor-frame .github-text-editor{margin:0;border:0;border-radius:0;resize:none;overflow:auto;white-space:pre}.github-editor-tools{display:flex;align-items:center;gap:6px;margin:8px 0;flex-wrap:wrap}.github-editor-tools input{flex:1 1 130px;min-width:0;margin:0}.github-editor-tools button{min-height:44px}.github-editor-tools-wrap p{margin:4px 0}.github-file-preview .github-disclosure button{margin:4px 4px 4px 0}.github-file-preview .github-disclosure p{overflow-wrap:anywhere}
+.github-editor-frame .github-text-editor,.github-editor-frame .github-editor-gutter{height:min(300px,42dvh);min-height:160px;max-height:none;box-sizing:border-box;line-height:1.5}.github-code-line{min-height:1.5em}
+
+/* 3.0.72–3.0.73 — Aparelhos: ações compactas e filtros sob demanda. */
+.devices-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.devices-heading h2{margin:0;flex:1 0 auto}
+.devices-toolbar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px;margin-left:auto;max-width:100%}
+.devices-toolbar .icon-button{width:44px;min-width:44px;height:44px;flex:none;padding:7px;display:inline-flex;align-items:center;justify-content:center}
+.devices-toolbar button[aria-expanded="true"],.devices-toolbar button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--bg)}
+.devices-toolbar button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.devices-search-area{margin:8px 0 12px}.devices-search-area label{margin:0 0 4px}.devices-search-area input{width:100%;min-width:0}
+#devices-note:empty,#devices-count:empty,#devices-summary:empty{display:none}
+#devices-note:not(:empty){overflow-wrap:anywhere}
+.device-summary-stat{text-align:center;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:.78rem;line-height:1.25}
+.device-summary-stat .icon{width:22px;height:22px;color:var(--accent)}.device-summary-stat:nth-child(2) .icon{color:var(--success)}
+.device-summary-stat strong{font-size:1.25rem;line-height:1.25}
+.devices-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:24px 12px}
+.devices-empty>.icon{width:36px;height:36px;color:var(--accent)}.devices-empty p{margin:0}.devices-empty button{width:auto;max-width:100%;margin-top:4px}
+#devices-filter-dialog select{width:100%;min-width:0;margin-bottom:8px}
+@media(max-width:390px){.devices-toolbar{gap:4px}.devices-toolbar .icon-button{width:40px;min-width:40px;height:44px}.devices-heading{gap:6px}}
+@media(max-width:310px){.devices-toolbar{width:100%;justify-content:flex-start}}

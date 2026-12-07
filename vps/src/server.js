@@ -38,7 +38,7 @@ import { createVault } from './vault/index.js'
 import { getPersonalVault, savePersonalVault, MAX_VAULT_BYTES } from './vault/personal.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.67'
+const VERSION = '3.0.73'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -392,6 +392,9 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
             const uploaded=await uploadZip(req,()=>{},22)
             let result;try{result=await manager.preview(repo,sess.key,q.get('branch'),dataPath(uploaded.name),q.get('strip')==='1')}finally{await fs.promises.rm(dataPath(uploaded.name),{force:true})}return json(res,200,result)
           }
+          if(op==='path-preview'&&req.method==='POST'){if(!limit(ip,'github-text-preview',12))return fail(res,429,'Limite de prévias atingido.');return json(res,200,await manager.previewPath(repo,sess.key,await body(req)),{'cache-control':'no-store'})}
+          if(op==='file-at-commit'&&req.method==='GET')return json(res,200,await manager.fileAtCommit(repo,q.get('commit'),q.get('path')),{'cache-control':'no-store'})
+          if(op==='text-preview'&&req.method==='POST'){if(!limit(ip,'github-text-preview',12))return fail(res,429,'Limite de prévias atingido.');return json(res,200,await manager.previewText(repo,sess.key,await body(req,400*1024)),{'cache-control':'no-store'})}
           if(op==='source-commit'&&req.method==='POST'){const result=manager.start(repo,sess.key,await body(req));audit('github_source_requested',{ip,name:repo,success:true});return json(res,202,result)}
           if(op==='source-status'&&req.method==='GET')return json(res,200,manager.status(repo,sess.key,q.get('id')))
           if(op==='info'&&req.method==='GET')return json(res,200,await manager.info(repo,q.get('page')||'1'))
