@@ -1546,3 +1546,6 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 
 .device-diagnostic-item[data-check-status="ok"]>.icon{color:var(--success,#16803c)}
 .device-diagnostic-item[data-check-status="waiting"]>.icon{color:var(--muted,#64748b)}
+
+#sync-token-qr {display:block; max-width:100%; height:auto; margin:12px auto; image-rendering:pixelated; background:#fff;}
+#sync-token-qr[hidden] {display:none;}

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const expected = '3.0.87'
+const expected = '3.0.89'
 
 test('versão consistente nos três componentes e respectivos lockfiles', () => {
   for (const folder of ['vps', 'alsistemas', 'backend']) {
@@ -16,8 +16,8 @@ test('versão consistente nos três componentes e respectivos lockfiles', () => 
       assert.equal(lock.packages[''].version, expected, `${folder}/package-lock.json packages[""]`)
     }
   }
-  assert.match(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), /^## 3.0.87 —/m)
-  assert.match(fs.readFileSync(path.join(root, 'vps/src/server.js'), 'utf8'), /VERSION = '3.0.87'/)
+  assert.match(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), /^## 3.0.89 —/m)
+  assert.match(fs.readFileSync(path.join(root, 'vps/src/server.js'), 'utf8'), /VERSION = '3.0.89'/)
 })
 
 

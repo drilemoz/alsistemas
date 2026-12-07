@@ -38,7 +38,7 @@ import { createVault } from './vault/index.js'
 import { getPersonalVault, savePersonalVault, MAX_VAULT_BYTES } from './vault/personal.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.87'
+const VERSION = '3.0.89'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -171,7 +171,7 @@ function acceptedOrigin(req) {
 }
 function serveUi(req, res) {
   const pathname = new URL(req.url, 'http://localhost').pathname
-  const paths = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/atlas-import.js': ['atlas-import.js', 'text/javascript; charset=utf-8'], '/terminal-screen.js': ['terminal-screen.js','text/javascript; charset=utf-8'], '/integrations.js': ['integrations.js', 'text/javascript; charset=utf-8'], '/domains.js': ['domains.js', 'text/javascript; charset=utf-8'], '/hosting.js': ['hosting.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/tutorial-instalacao.html': ['tutorial-instalacao.html', 'text/html; charset=utf-8'] }
+  const paths = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/sync-qr.js': ['sync-qr.js','text/javascript; charset=utf-8'], '/atlas-import.js': ['atlas-import.js', 'text/javascript; charset=utf-8'], '/terminal-screen.js': ['terminal-screen.js','text/javascript; charset=utf-8'], '/integrations.js': ['integrations.js', 'text/javascript; charset=utf-8'], '/domains.js': ['domains.js', 'text/javascript; charset=utf-8'], '/hosting.js': ['hosting.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/tutorial-instalacao.html': ['tutorial-instalacao.html', 'text/html; charset=utf-8'] }
   Object.assign(paths, { '/maintenance-worker.js':['maintenance-worker.js','text/javascript; charset=utf-8'], '/maintenance-offline.html':['maintenance-offline.html','text/html; charset=utf-8'], '/maintenance-offline.js':['maintenance-offline.js','text/javascript; charset=utf-8'], '/maintenance-offline.css':['maintenance-offline.css','text/css; charset=utf-8'] })
   paths['/personal-vault.html']=['personal-vault.html','text/html; charset=utf-8']
   for (const name of ['app','crypto-client','portable-backup','email-catalog','instance-brand','security-records','managers','atlas-migration','browser-passwords','env-import','password-audit','import-tools','preferences']) paths['/personal-vault/'+name+'.js']=['personal-vault/'+name+'.js','text/javascript; charset=utf-8']

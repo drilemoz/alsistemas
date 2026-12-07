@@ -1,3 +1,11 @@
+## 3.0.89 — Pareamento guiado e cópia do convite
+
+- Sentinela usa exclusivamente convite temporário na interface administrativa. QR em destaque, botão copiar com retorno e fallback, instruções para mesmo celular e aviso de QR indisponível. Credencial técnica manual permanece para outros clientes. Sem alteração de API, permissões ou banco.
+
+## 3.0.88 — QR de convite do Uai Sentinela
+
+- QR local no navegador para convite temporário do Sentinela; sem API externa, sem QR de credencial manual. O envelope `alsistemas-sync-v1:` não contém URL. Ao fechar o diálogo ou limpar a sessão, o canvas é apagado. Código manual e protocolo 1 preservados. Encoder MIT empacotado; sem dependências npm novas ou migração. Compatível com Sentinela 1.0.466; homologação real pendente.
+
 ## 3.0.87 — Aparelhos: diagnóstico e contrato de integração (3.0.86–3.0.87 agrupadas)
 
 - Diagnóstico administrativo sob demanda, com estado do vínculo, tempo desde o relatório, intervalo declarado, sequência, pendências e orientações. Sem comandos remotos, novos dados coletados, migração ou dependências. Contrato consolidado e roteiro de validação Android em `vps/docs/APARELHOS-3.0.87.md`. Integração real pendente do código Android e testes em ambiente real.
