@@ -1,3 +1,18 @@
+## 3.0.53 — GitHub e APIs: configuração de credenciais compacta
+
+- Engrenagem no módulo GitHub abre diretamente o mesmo diálogo seguro da Central de APIs, sem navegação intermediária. Visão compacta de autenticação, latência, datas, histórico recolhido e edição por ícone. Desconexão fica em seção específica com confirmação existente.
+- Formulário de credenciais padronizado para provedores não Atlas; campos e validações específicas preservados. Sem mudanças no backend (exceto versão), endpoints, dependências, banco ou workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.53.md`.
+
+## 3.0.52 — GitHub: renovação visual mobile
+
+- Reorganização visual da página GitHub com cartões mais limpos, ações compactas e filtros/resultados mais legíveis no celular. Repositórios autorizados e catálogo privado agora usam chips de estado e melhor hierarquia visual.
+- Pop-up do repositório renovado com ações resumidas (Builds, APKs, ZIP/branch e Releases), destaque da seção ativa e listas de arquivos mais claras. Sem mudanças de API, autenticação, banco, dependências ou workflow. Consulte `vps/docs/GITHUB-VISUAL-3.0.52.md`.
+
+## 3.0.51 — Início: indicadores e alertas dos aparelhos (3.0.50–3.0.51 agrupadas)
+
+- Resumo administrativo independente das métricas da VPS: vínculos, aplicativos, comunicação recente, pendências declaradas e alertas por tipo, com distribuição visual e atalhos. Consulta ao entrar ou atualizar manualmente; sem polling extra do Atlas, sem dados de vínculos inativos nos alertas/pendências.
+- Gráfico das últimas dez amostras válidas de pendências no histórico individual, sem nova consulta. Sem coleta adicional, endpoints, dependências, migração ou alterações no workflow. Consulte `vps/docs/APARELHOS-3.0.51.md`.
+
 ## 3.0.49 — Aparelhos: categorias e diagnóstico (3.0.48–3.0.49 agrupadas)
 
 - Detalhes do vínculo com grade de três colunas, oito categorias e seleção individual; histórico sob demanda e estados anteriores preservados.

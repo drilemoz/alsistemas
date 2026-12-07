@@ -1354,3 +1354,76 @@ button.depend-history-row{display:grid;text-align:left;grid-template-columns:min
 
 /* 3.0.49 — categorias dos aparelhos */
 .device-category-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}.device-category-grid .device-category{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:76px;padding:8px 3px;gap:6px;font-size:.78rem;line-height:1.2;white-space:normal;overflow-wrap:anywhere;text-align:center}.device-category .icon{width:22px;height:22px;color:var(--accent);flex:none}.device-category[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--bg)}.device-category:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.device-category-panels{min-width:0}.device-category-panels .device-detail-section{margin-top:8px}
+
+/* 3.0.51 — resumo de aparelhos e gráfico do histórico */
+.overview-device-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.overview-device-stats .stat{min-width:0;padding:10px 8px;display:flex;flex-direction:column;gap:5px;overflow-wrap:anywhere}
+.overview-device-stats .stat strong{font-size:1.3rem;line-height:1.2;font-variant-numeric:tabular-nums}
+.overview-device-distribution,.device-history-chart{display:grid;gap:8px;margin:12px 0}
+.overview-device-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center}
+.overview-device-bar progress{width:100%;min-width:0;height:10px;accent-color:var(--accent,#1765c0)}
+.overview-devices .host-section-heading{flex-wrap:wrap}
+
+.overview-device-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.overview-device-actions button{flex:1 1 auto}
+
+
+/* GitHub visual refresh */
+#page-github>.dialog-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 12px}
+#page-github>.dialog-actions button{width:100%;min-height:52px;border-radius:14px;justify-content:flex-start;padding-inline:14px}
+#page-github>p>button[data-tab="apis"]{border-radius:14px;padding-inline:14px}
+#page-github>label,#github-results>label{display:grid;gap:6px}
+#page-github>label input,#github-results>label input{margin-top:0;border-radius:14px;padding-inline:14px}
+#github-results{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:16px;margin:16px 0}
+.github-card{border-radius:18px;box-shadow:0 8px 20px rgba(0,0,0,.04)}
+.github-card-head{display:flex;flex-direction:column;gap:10px;margin-bottom:8px}
+.github-card-title{min-width:0}.github-card-title h3,.github-card-title strong{margin:0;display:block;line-height:1.25;font-size:1.04rem}.github-card-title p{margin:4px 0 0}
+.github-chip-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.github-pill{border-radius:999px;background:color-mix(in srgb,var(--accent) 8%,var(--surface));border-color:color-mix(in srgb,var(--accent) 18%,var(--border));color:var(--text)}
+.github-pill.good{background:color-mix(in srgb,var(--success) 13%,var(--surface));border-color:color-mix(in srgb,var(--success) 24%,var(--border));color:var(--success)}
+.github-fact-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin:10px 0}
+.github-fact{border:1px solid var(--border);border-radius:14px;background:var(--bg);padding:10px 12px;display:flex;flex-direction:column;gap:3px;min-width:0}.github-fact strong{font-size:.92rem;overflow-wrap:anywhere}
+.github-card-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.github-card-actions button,.github-card-actions .button-link{min-width:0}
+.github-compact-action{border-radius:12px;padding-inline:10px}
+.github-inline-result{margin-top:12px;padding-top:10px;border-top:1px dashed var(--border)}
+.github-download-row{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--border)}
+.github-download-row:last-child{border-bottom:0}
+.github-home-panel{padding-top:2px}
+#github-repo-dialog .popup-scroll{display:grid;gap:12px}
+#github-repo-dialog .module-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#github-repo-dialog .module-actions button{width:100%;justify-content:flex-start;min-height:48px;border-radius:14px;padding-inline:12px}
+#github-repo-dialog .module-actions+.module-actions{margin-top:0}
+#github-repo-link{font-weight:600;display:inline-block;margin-top:-2px}
+.github-section-active{background:color-mix(in srgb,var(--accent) 18%,transparent)!important;border-color:color-mix(in srgb,var(--accent) 36%,var(--border))!important;color:var(--accent)!important}
+#github-repo-result>.github-fact-grid,#github-repo-result .github-download-row,#github-repo-result>.hosting-stages{margin-top:10px}
+#github-repo-result>.hosting-stages>.panel{border-radius:16px}
+#development-list{display:grid;gap:12px}
+#development-list .github-card .dialog-actions{margin-top:12px}
+@media(max-width:600px){#github-repo-dialog .module-actions{grid-template-columns:1fr}#page-github>.dialog-actions{grid-template-columns:1fr 1fr}.github-fact-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:430px){#page-github>.dialog-actions,.github-fact-grid{grid-template-columns:1fr}.github-card-actions{display:grid;grid-template-columns:1fr 1fr}#github-repo-dialog .dialog-body{padding:16px}}
+
+
+/* 3.0.53 — credenciais compactas, sem interferir no formulário Atlas. */
+#page-github .github-config-button{margin-left:auto}
+#vault-credentials-section{min-width:0}
+#vault-credentials-section .provider-summary{display:grid;gap:10px;min-width:0}
+.provider-state{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:12px;padding:12px;min-width:0;background:var(--bg)}
+.provider-state>.icon{width:26px;height:26px;flex:none;color:var(--muted)}
+.provider-ok>.icon{color:var(--success)}.provider-failed>.icon{color:var(--danger)}
+.provider-state-text{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}.provider-state-text strong{font-size:.95rem}
+.provider-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.provider-fact{display:grid;gap:4px;border:1px solid var(--border);border-radius:10px;padding:9px;min-width:0;overflow-wrap:anywhere}
+.provider-fact:first-child{grid-column:1/-1}.provider-fact strong{font-size:.84rem;font-variant-numeric:tabular-nums}.provider-fact:first-child strong{font-size:1.15rem}
+#vault-dialog .provider-actionbar{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px;margin:12px 0}
+#vault-dialog .provider-actionbar button{min-height:44px;min-width:0;gap:6px}
+.provider-disclosure{border-top:1px solid var(--border);padding:10px 0;margin:0;min-width:0}
+.provider-disclosure summary{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.86rem;font-weight:600;min-height:32px;list-style:none}
+.provider-disclosure summary::-webkit-details-marker{display:none}.provider-disclosure summary::after{content:'›';font-size:1.2rem;margin-left:auto;color:var(--muted)}.provider-disclosure[open] summary::after{transform:rotate(90deg)}
+.provider-disclosure summary .icon{width:18px;height:18px;color:var(--muted);flex:none}.provider-disclosure p{margin:8px 0 0}.provider-disclosure #vault-provider-history{margin-top:8px}
+.provider-history-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:start;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)}.provider-history-row:last-child{border-bottom:0}.provider-history-row .icon{width:18px;height:18px}.provider-history-text{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.provider-history-text strong{font-size:.83rem}
+#vault-dialog .provider-danger-button{color:var(--danger);margin-top:8px}
+#vault-dialog .provider-form-heading h3{margin:0 0 4px;font-size:1rem}#vault-dialog .provider-form-heading p{margin:0 0 14px}
+#vault-dialog .provider-form-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}#vault-dialog .provider-form-actions button{flex:1 1 auto;min-height:44px;min-width:0;gap:6px}
+#vault-dialog .provider-security-note{margin-top:12px}#vault-dialog #vault-status{margin:0 0 10px;overflow-wrap:anywhere}
+#vault-dialog .provider-summary>p{margin:0;overflow-wrap:anywhere}
+@media(max-width:360px){.provider-fact{padding:7px}.provider-fact strong{font-size:.78rem}.provider-history-row{grid-template-columns:16px minmax(0,1fr) auto;gap:6px}}
