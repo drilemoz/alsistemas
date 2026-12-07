@@ -1,3 +1,7 @@
+## 3.0.90 — Intervalos negociados de sincronização
+
+- A API anuncia os intervalos aceitos em `reportIntervals`, incluindo 5 e 10 minutos. Preserva os intervalos anteriores e o protocolo 1. Nenhuma alteração de permissões, escopo, banco ou QR. Atualize o painel antes de habilitar intervalos curtos no Sentinela 1.0.469.
+
 ## 3.0.89 — Pareamento guiado e cópia do convite
 
 - Sentinela usa exclusivamente convite temporário na interface administrativa. QR em destaque, botão copiar com retorno e fallback, instruções para mesmo celular e aviso de QR indisponível. Credencial técnica manual permanece para outros clientes. Sem alteração de API, permissões ou banco.

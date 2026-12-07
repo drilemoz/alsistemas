@@ -99,7 +99,7 @@ const backupMeta = ({values,...item}) => ({...item,bytes:Buffer.byteLength(JSON.
 const casField = (app,field,revision) => app[field]?{[`${field}.revision`]:revision}:{[field]:{$exists:false}}
 const defaultAlertPreferences = {lowBattery:true,lateReport:true,syncError:true,batteryThreshold:15,lateMinutes:10}
 const alertPreferences = d => ({...defaultAlertPreferences,...d.alertPreferences})
-const reportIntervals = [15,30,60,120,240,480,1440]
+const reportIntervals = [5,10,15,30,60,120,240,480,1440]
 function normalizeSyncPolicy(v) {
   if(!keys(v,'consent,intervalMinutes')||v.consent!==true||!(v.intervalMinutes===null||reportIntervals.includes(v.intervalMinutes)))throw fail('Intervalo informado inválido ou não autorizado.')
   return {intervalMinutes:v.intervalMinutes}
@@ -278,7 +278,7 @@ export function createSync({withDb, now=()=>new Date()}) {
       if(!keys(input,'consent')||input.consent!==true)throw fail('Confirme a consulta no aplicativo.')
       return withDb(async db=>{
         const device=await authorizedApp(db,authorization,now().toISOString())
-        return {appId:device.appId,protocol:1,operations:['report','preferences/pull','preferences/push','capabilities'],externalProviders:[],reportExtensions:['resources','location','applications','batteryDetails','networkDetails','healthHistory','syncPolicy']}
+        return {appId:device.appId,protocol:1,operations:['report','preferences/pull','preferences/push','capabilities'],externalProviders:[],reportExtensions:['resources','location','applications','batteryDetails','networkDetails','healthHistory','syncPolicy'],reportIntervals:[...reportIntervals]}
       })
     },
     async backups(appId) {

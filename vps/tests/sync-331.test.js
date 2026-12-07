@@ -189,3 +189,11 @@ test('diagnóstico atualizado, intervalo distinto da janela de comunicação, v�
  const invite=await a.invite({appId:'uai-sentinela',label:'Convite',confirm:'VINCULAR'});assert.equal((await a.diagnosis(invite.deviceId)).link,'pairing_pending');f.advance(600001);assert.equal((await a.diagnosis(invite.deviceId)).link,'expired');
  await a.revoke({deviceId:one.deviceId,confirm:'REVOGAR'});d=await a.diagnosis(one.deviceId);assert.equal(d.link,'revoked');assert.equal(d.lastSeen,null);assert.equal(d.appVersion,null);assert.equal(d.sequence,null);assert.equal(d.intervalMinutes,null);
 });
+
+
+test('intervalos curtos são anunciados e validados sem alterar protocolo',async()=>{
+ const f=fixture(),a=f.api;await a.register({appId:'uai-sentinela',name:'Uai Sentinela'});const one=await enroll(a),b='Bearer '+one.token;
+ assert.deepEqual((await a.capabilities(b,{consent:true})).reportIntervals,[5,10,15,30,60,120,240,480,1440]);
+ for(const [i,minutes] of [5,10,15].entries()){await a.report(b,{...report,sequence:i+1,syncPolicy:{consent:true,intervalMinutes:minutes}});assert.equal((await a.diagnosis(one.deviceId)).intervalMinutes,minutes);}
+ for(const minutes of [0,1,4,6,9,11,14,5.5,'5'])await assert.rejects(a.report(b,{...report,sequence:4,syncPolicy:{consent:true,intervalMinutes:minutes}}),e=>e.status===400);
+});

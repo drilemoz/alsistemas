@@ -1,3 +1,7 @@
+## 3.0.90 — Intervalos negociados de sincronização
+
+- A API anuncia os intervalos aceitos em `reportIntervals`, incluindo 5 e 10 minutos. Preserva os intervalos anteriores e o protocolo 1. Nenhuma alteração de permissões, escopo, banco ou QR. Atualize o painel antes de habilitar intervalos curtos no Sentinela 1.0.469.
+
 ## 3.0.89 — QR de convite do Uai Sentinela
 
 - QR local no navegador para convite temporário do Sentinela; sem API externa, sem QR de credencial manual. O envelope `alsistemas-sync-v1:` não contém URL. Ao fechar o diálogo ou limpar a sessão, o canvas é apagado. Código manual e protocolo 1 preservados. Encoder MIT empacotado; sem dependências npm novas ou migração. Compatível com Sentinela 1.0.466; homologação real pendente.

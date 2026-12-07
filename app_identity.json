@@ -1,7 +1,7 @@
 {
   "name": "al-sistemas",
   "displayName": "AL Sistemas",
-  "version": "3.0.89",
+  "version": "3.0.90",
   "repository": "drilemoz/alsistemas",
   "framework": "Node.js",
   "projectType": "web"
