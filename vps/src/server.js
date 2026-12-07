@@ -37,7 +37,7 @@ import { createVault } from './vault/index.js'
 import { getPersonalVault, savePersonalVault, MAX_VAULT_BYTES } from './vault/personal.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.37'
+const VERSION = '3.0.39'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -270,13 +270,13 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         return serveUi(req, res)
       }
       // Native device endpoint: exact route, bearer only, no cookie or browser origin.
-      if (['/api/sync/v1/report','/api/sync/v1/pair','/api/sync/v1/preferences/pull','/api/sync/v1/preferences/push'].includes(path)) {
+      if (['/api/sync/v1/report','/api/sync/v1/pair','/api/sync/v1/preferences/pull','/api/sync/v1/preferences/push','/api/sync/v1/capabilities'].includes(path)) {
         if(req.method!=='POST')return fail(res,405,'Método não permitido.')
         if(req.headers.origin||req.headers.cookie||req.headers['sec-fetch-site'])return fail(res,403,'Use a API nativa do dispositivo.')
         const pairing=path.endsWith('/pair')
         if(!limit(ip,pairing?'sync-pair':'sync-report',pairing?30:180))return fail(res,429,'Limite de relatórios atingido.')
         if(!pairing&&!/^Bearer [a-f0-9]{32}\.[a-f0-9]{64}$/.test(req.headers.authorization||''))return fail(res,401,'Credencial de dispositivo necessária.')
-        try{const input=await body(req,2048);const method=path.endsWith('/preferences/pull')?'pullPreferences':path.endsWith('/preferences/push')?'pushPreferences':'report';return json(res,200,pairing?await vault.sync.pair(input):await vault.sync[method](req.headers.authorization,input))}catch(e){return fail(res,e.status||503,e.status?e.message:'Sincronização indisponível.')}
+        try{const input=await body(req,2048);const method=path.endsWith('/preferences/pull')?'pullPreferences':path.endsWith('/preferences/push')?'pushPreferences':path.endsWith('/capabilities')?'capabilities':'report';return json(res,200,pairing?await vault.sync.pair(input):await vault.sync[method](req.headers.authorization,input))}catch(e){return fail(res,e.status||503,e.status?e.message:'Sincronização indisponível.')}
       }
       if (!csrfSafe.has(req.method) && !acceptedOrigin(req)) return fail(res, 403, 'Origem não autorizada')
       if (path === '/api/status' && req.method === 'GET') return json(res, 200, { version: VERSION, configured: !!readJson('admin.json'), totpRequired: true, trustedDevice: !!findTrusted(cookies(req).als_trusted) })
@@ -339,10 +339,11 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
         try {
           if(path==='/api/sync/admin/overview'&&req.method==='GET')return json(res,200,await vault.sync.list())
           if(path==='/api/sync/admin/history'&&req.method==='GET')return json(res,200,await vault.sync.history(new URL(req.url,'http://localhost').searchParams.get('deviceId')))
-          const operations={'/api/sync/admin/invites':'invite','/api/sync/admin/applications':'register','/api/sync/admin/devices':'enroll','/api/sync/admin/revoke':'revoke'}
+          if(path==='/api/sync/admin/backups'&&req.method==='GET')return json(res,200,await vault.sync.backups(new URL(req.url,'http://localhost').searchParams.get('appId')))
+          const operations={'/api/sync/admin/backups/create':'createBackup','/api/sync/admin/backups/restore':'restoreBackup','/api/sync/admin/backups/delete':'deleteBackup','/api/sync/admin/invites':'invite','/api/sync/admin/applications':'register','/api/sync/admin/devices':'enroll','/api/sync/admin/revoke':'revoke'}
           if(req.method!=='POST'||!Object.hasOwn(operations,path))return fail(res,405,'Operação não permitida.')
           const op=operations[path], result=await vault.sync[op](await body(req,2048))
-          audit('sync_'+op,{ip,success:true});return json(res,op==='revoke'?200:201,result)
+          audit('sync_'+op,{ip,success:true});return json(res,['revoke','restoreBackup','deleteBackup'].includes(op)?200:201,result)
         }catch(e){return fail(res,e.status||503,e.status?e.message:'Central de Sincronização indisponível.')}
       }
       if (path === '/api/development/projects' && req.method === 'GET') return json(res,200,listDevelopmentProjects())

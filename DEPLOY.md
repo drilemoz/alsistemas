@@ -1,3 +1,9 @@
+## 3.0.39 — Central de Sincronização: backups e alertas (3.0.38–3.0.39 agrupadas)
+
+- Backups administrativos das preferências autorizadas, até 10 por aplicativo, com restauração condicional, exclusão explícita e estimativa de bytes JSON. Sem cópia de segredos ou dados arbitrários.
+- Alertas calculados no painel por bateria baixa recente, relatório atrasado e último erro de sincronização. Descoberta autenticada de operações internas da API; provedores externos ainda não expostos.
+- Mesmo Atlas, sem migração obrigatória, novas dependências ou mudanças no workflow. Consulte `vps/docs/SINCRONIZACAO-3.0.39.md`. Homologação Android/VPS pendente.
+
 ## 3.0.37 — Central de Sincronização: preferências bidirecionais (3.0.36–3.0.37 agrupadas)
 
 - API nativa de leitura e atualização de preferências não sensíveis compartilhadas entre dispositivos autorizados do mesmo aplicativo, com consentimento a cada operação, revisão otimista, conflitos HTTP 409, recibos idempotentes limitados a 50 e validação estrita de tema, idioma, escala de texto e animações.

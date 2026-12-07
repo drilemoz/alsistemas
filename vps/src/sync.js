@@ -35,6 +35,17 @@ function preferencePatch(value) {
 }
 const emptySettings = () => ({revision:0,values:{},receipts:[],updatedAt:null})
 const snapshot = state => ({revision:state.revision,values:state.values,updatedAt:state.updatedAt})
+const emptyBackups = () => ({revision:0,items:[]})
+const backupMeta = ({values,...item}) => ({...item,bytes:Buffer.byteLength(JSON.stringify(values),'utf8')})
+const casField = (app,field,revision) => app[field]?{[`${field}.revision`]:revision}:{[field]:{$exists:false}}
+function deviceAlerts(d,time) {
+  if(d.revokedAt||d.pairingPending||new Date(d.expiresAt).getTime()<=time)return []
+  const alerts=[]
+  if(d.lastSeen&&time-new Date(d.lastSeen).getTime()>600000)alerts.push('no_recent_report')
+  if(d.telemetry&&Number.isInteger(d.telemetry.batteryPercent)&&d.telemetry.batteryPercent<=15&&time-new Date(d.telemetry.serverTime).getTime()<=600000)alerts.push('low_battery')
+  if(d.report?.state==='error')alerts.push('sync_error')
+  return alerts
+}
 async function authorizedApp(db,authorization,time) {
   const match=typeof authorization==='string'&&/^Bearer ([a-f0-9]{32})\.([a-f0-9]{64})$/.exec(authorization)
   if(!match)throw fail('Credencial de dispositivo inválida.',401)
@@ -48,10 +59,10 @@ export function createSync({withDb, now=()=>new Date()}) {
   return {
     async list() {
       return withDb(async db => {
-        const applications = await db.collection('applications').find({}, {projection:{_id:1,name:1,createdAt:1,settingsSync:1}}).sort({_id:1}).limit(100).toArray()
+        const applications = await db.collection('applications').find({}, {projection:{_id:1,name:1,createdAt:1,settingsSync:1,settingsBackups:1}}).sort({_id:1}).limit(100).toArray()
         const devices = await db.collection('devices').find({}, {projection}).sort({createdAt:-1}).limit(200).toArray()
         const time = now().getTime()
-        return {database:SYNC_DB, applications:applications.map(({settingsSync,...a})=>({...a,settingsRevision:settingsSync?.revision||0,settingsUpdatedAt:settingsSync?.updatedAt||null})), devices:devices.map(d=>({...d, status:d.revokedAt?'revogado':new Date(d.expiresAt).getTime()<=time?'expirado':d.pairingPending?'pareamento pendente':!d.lastSeen?'aguardando':time-new Date(d.lastSeen).getTime()<=600000?'recente':'sem comunicação'}))}
+        return {database:SYNC_DB, applications:applications.map(({settingsSync,settingsBackups,...a})=>({...a,backupCount:settingsBackups?.items.length||0,settingsRevision:settingsSync?.revision||0,settingsUpdatedAt:settingsSync?.updatedAt||null})), devices:devices.map(d=>({...d, alerts:deviceAlerts(d,time), status:d.revokedAt?'revogado':new Date(d.expiresAt).getTime()<=time?'expirado':d.pairingPending?'pareamento pendente':!d.lastSeen?'aguardando':time-new Date(d.lastSeen).getTime()<=600000?'recente':'sem comunicação'}))}
       })
     },
     async register(input) {
@@ -149,6 +160,62 @@ export function createSync({withDb, now=()=>new Date()}) {
         const result=await c.updateOne({_id:device.appId,...(app.settingsSync?{'settingsSync.revision':state.revision}:{settingsSync:{$exists:false}})},{$set:{settingsSync:next}})
         if(!result.matchedCount)throw fail('Revisão alterada; consulte as preferências ou repita a operação.',409)
         return {...snapshot(next),duplicate:false,appliedRevision:revision}
+      })
+    },
+    async capabilities(authorization,input) {
+      if(!keys(input,'consent')||input.consent!==true)throw fail('Confirme a consulta no aplicativo.')
+      return withDb(async db=>{
+        const device=await authorizedApp(db,authorization,now().toISOString())
+        return {appId:device.appId,protocol:1,operations:['report','preferences/pull','preferences/push','capabilities'],externalProviders:[]}
+      })
+    },
+    async backups(appId) {
+      if(!id(appId))throw fail('Aplicativo inválido.')
+      return withDb(async db=>{
+        const app=await db.collection('applications').findOne({_id:appId},{projection:{settingsSync:1,settingsBackups:1}})
+        if(!app)throw fail('Aplicativo inexistente.',404)
+        const b=app.settingsBackups||emptyBackups(), items=b.items.map(backupMeta)
+        return {appId,revision:b.revision,settingsRevision:app.settingsSync?.revision||0,limit:10,items,bytes:items.reduce((n,item)=>n+item.bytes,0)}
+      })
+    },
+    async createBackup(input) {
+      if(!keys(input,'appId,baseRevision,confirm')||!id(input.appId)||!counter(input.baseRevision)||input.confirm!=='BACKUP')throw fail('Backup inválido.')
+      return withDb(async db=>{
+        const c=db.collection('applications'), app=await c.findOne({_id:input.appId})
+        if(!app)throw fail('Aplicativo inexistente.',404)
+        const state=app.settingsSync||emptySettings(), b=app.settingsBackups||emptyBackups()
+        if(state.revision!==input.baseRevision||b.items.length>=10||b.revision>=1000000000)throw fail('Revisão alterada ou limite de backups atingido.',409)
+        const item={id:randomBytes(16).toString('hex'),createdAt:now().toISOString(),sourceRevision:state.revision,values:{...state.values}}
+        const result=await c.updateOne({_id:input.appId,...casField(app,'settingsSync',state.revision),...casField(app,'settingsBackups',b.revision)},{$set:{settingsBackups:{revision:b.revision+1,items:[item,...b.items]}}})
+        if(!result.matchedCount)throw fail('Dados alterados; atualize antes de continuar.',409)
+        return backupMeta(item)
+      })
+    },
+    async restoreBackup(input) {
+      if(!keys(input,'appId,backupId,baseRevision,confirm')||!id(input.appId)||!deviceId(input.backupId)||!counter(input.baseRevision)||input.confirm!=='RESTAURAR')throw fail('Restauração inválida.')
+      return withDb(async db=>{
+        const c=db.collection('applications'),app=await c.findOne({_id:input.appId})
+        if(!app)throw fail('Aplicativo inexistente.',404)
+        const state=app.settingsSync||emptySettings(),b=app.settingsBackups||emptyBackups(),item=b.items.find(x=>x.id===input.backupId)
+        if(!item)throw fail('Backup inexistente.',404)
+        if(state.revision!==input.baseRevision||state.revision>=1000000000)throw fail('Revisão alterada ou limite atingido.',409)
+        const next={...state,revision:state.revision+1,values:{...item.values},updatedAt:now().toISOString()}
+        const result=await c.updateOne({_id:input.appId,...casField(app,'settingsSync',state.revision),...casField(app,'settingsBackups',b.revision)},{$set:{settingsSync:next}})
+        if(!result.matchedCount)throw fail('Dados alterados; atualize antes de continuar.',409)
+        return {revision:next.revision,updatedAt:next.updatedAt}
+      })
+    },
+    async deleteBackup(input) {
+      if(!keys(input,'appId,backupId,backupRevision,confirm')||!id(input.appId)||!deviceId(input.backupId)||!counter(input.backupRevision)||input.confirm!=='EXCLUIR')throw fail('Exclusão inválida.')
+      return withDb(async db=>{
+        const c=db.collection('applications'),app=await c.findOne({_id:input.appId})
+        if(!app)throw fail('Aplicativo inexistente.',404)
+        const b=app.settingsBackups||emptyBackups()
+        if(b.revision!==input.backupRevision||b.revision>=1000000000)throw fail('Lista alterada; atualize antes de continuar.',409)
+        if(!b.items.some(x=>x.id===input.backupId))throw fail('Backup inexistente.',404)
+        const result=await c.updateOne({_id:input.appId,...casField(app,'settingsBackups',b.revision)},{$set:{settingsBackups:{revision:b.revision+1,items:b.items.filter(x=>x.id!==input.backupId)}}})
+        if(!result.matchedCount)throw fail('Lista alterada; atualize antes de continuar.',409)
+        return {deleted:true}
       })
     },
     async report(authorization,input) {
