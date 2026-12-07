@@ -1,3 +1,42 @@
+## 3.0.31 — Central de Sincronização (3.0.30–3.0.31 agrupadas)
+
+- Módulo nativo em Módulos → Sincronização, catálogo de aplicativos, vínculo manual de dispositivos autorizados, credenciais individuais com hash e validade de 90 dias, revogação e última comunicação.
+- API v1 nativa autenticada por bearer, relatório estritamente limitado a versão, sequência, estado e contadores; retransmissão idempotente, proteção contra sequência conflitante. Rotas administrativas mantêm sessão, origem e CSRF. Banco lógico `alsistemas_sync` no Atlas existente, reservado contra alterações pelo explorador genérico. Requer permissão no banco.
+- Não inclui cliente Android, GPS, telemetria de bateria, histórico detalhado, backup de conteúdo, gateway de APIs ou transferência bidirecional. Os contadores são declarados pelo cliente. Sem dependências novas nem alterações do workflow, portal ou atualizador. Corrigido o acesso estático a `preferences.js` do Meu Cofre.
+- Consulte `vps/docs/SINCRONIZACAO-3.0.31.md` para contrato, configuração, limitações e próximos passos. Validação real na VPS e no Android pendente.
+
+## 3.0.29 — Meu Cofre: preferências e troca de senha
+
+- Preferências cifradas de tema, visualização (compacta, cartões ou lista detalhada) e bloqueio automático de 1 a 30 minutos, preservando os catálogos e a compatibilidade com backups anteriores.
+- Troca voluntária da senha exclusiva com autenticação da senha atual sobre o snapshot persistido, confirmação, revisão condicional e recifragem integral no navegador. Bloqueio após sucesso. Backups anteriores mantêm a senha antiga.
+- Bloqueio por inatividade não pode ser prorrogado após expiração; operações assíncronas verificam a sessão e o prazo. Sem dependências novas ou mudanças na estrutura Atlas. Consulte `vps/docs/MEU-COFRE-3.0.29.md`.
+
+## 3.0.28 — Central de APIs: portabilidade e recuperação
+
+- Backup JSON autenticado por AES-256-GCM e scrypt com senha independente (mínimo 16 caracteres). Inclui chave mestra, URI Atlas, vínculo do Meu Cofre e marcador Spaceship central; não copia documentos do Atlas.
+- Recuperação em instalação limpa com senha administrativa, prévia sem gravação, teste do Atlas e validação de todas as credenciais cifradas. Bloqueia chave divergente e configuração ativa; não grava no MongoDB. Arquivo .env anterior permanece disponível.
+- Consulte `vps/docs/RECUPERACAO-3.0.28.md`. Workflow e dependências mantidos.
+
+## 3.0.27 — Meu Cofre: importação, auditoria e Central de APIs
+
+- Importação CSV (senhas exportadas de navegadores) e `.env` no navegador desbloqueado, com prévia sem segredos, seleção explícita e adição sem substituir registros existentes. Limites originais mantidos: 500 registros no cofre, 2 MiB de CSV e 128 KiB de ENV.
+- Auditoria local de senhas potencialmente fracas, contas duplicadas e reutilização, sem consulta a vazamentos nem exclusão automática.
+- Cópia seletiva de um token/chave simples para a Central de APIs com consentimento, teste de conexão e inserção sem sobrescrita. Credenciais compostas e URI Atlas ficam fora deste fluxo.
+- Persistência Atlas, formato cifrado, coleções originais, workflow e dependências preservados. Consulte `vps/docs/MEU-COFRE-3.0.27.md`.
+
+## 3.0.26 — Meu Cofre: persistência no MongoDB Atlas
+
+- Vinculação explícita de banco existente pela conexão central Atlas. Verificação sem escrita; confirmação antes da ativação.
+- Migração por cópia cifrada do Drilemoz Vault original ou do arquivo local, sem modificar as coleções originais. Destino: `als_personal_vault`, documento `owner`.
+- Revisões condicionais, proteção contra sobrescrita e ausência de fallback local depois de ativar Atlas.
+- Consulte `vps/docs/MEU-COFRE-3.0.26.md` para migração, restauração em nova VPS e limitações.
+
+## 3.0.25 — Meu Cofre: gerenciadores especializados
+
+- Gerenciadores por categoria com ícones e contadores, favoritos, busca por contas associadas e criação no contexto da categoria. Campos específicos de perguntas/respostas, múltiplos e-mails e códigos de recuperação com estados disponível/usado/revogado; importação por texto com formatos do Vault original. Segredos mascarados inicialmente.
+- Catálogos cifrados de e-mails e projetos com cadastro, edição, remoção e sugestões nos formulários. Alterações no catálogo não modificam vínculos existentes. Preserva metadados avançados e formato de backup v1/v2; sem mudanças no servidor, atualizador, Nginx ou dependências.
+- Consulte `vps/docs/MEU-COFRE-3.0.25.md`. Importação de senhas de navegadores, .env, auditoria e integração seletiva com APIs permanecem para próxima etapa.
+
 ## 3.0.24 — Integração inicial Drilemoz Vault (Meu Cofre)
 
 - Módulo nativo no painel, com importação dos backups criptografados v1/v2 do Meu Cofre 0.18.7, senha exclusiva, desbloqueio no navegador, pesquisa, categorias, edição, exclusão, exportação e bloqueio automático. Reutiliza os cinco módulos de criptografia e validação do projeto original; sem Next.js adicional.

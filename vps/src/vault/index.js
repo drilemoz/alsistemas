@@ -1,3 +1,6 @@
+import { createSync, SYNC_DB } from '../sync.js'
+import {encryptRecovery,decryptRecovery,validateRecovery} from './recovery.js'
+import {createPersonalAtlas} from './personal-atlas.js'
 import {advancedProviders,normalizeAdvanced} from './advanced-connections.js'
 import fs from 'node:fs'
 import { splitAtlasUri } from '../../public/atlas-import.js'
@@ -30,7 +33,7 @@ function master(create=false){
   catch(e){if(e.code!=='ENOENT')throw e;if(!create||readJson(CONFIG))throw error('Chave mestra ausente. Restaure o backup.',503);fs.mkdirSync(dataPath('.'),{recursive:true,mode:0o700});try{fs.writeFileSync(dataPath(KEY),crypto.randomBytes(32),{flag:'wx',mode:0o600})}catch(e){if(e.code!=='EEXIST')throw e}return master()}
 }
 function seal(value,context,create=false){const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',master(create),iv);cipher.setAAD(Buffer.from(context));return {v:1,iv:iv.toString('base64'),data:Buffer.concat([cipher.update(value,'utf8'),cipher.final()]).toString('base64'),tag:cipher.getAuthTag().toString('base64')}}
-function open(value,context){try{if(value.v!==1)throw Error();const decipher=crypto.createDecipheriv('aes-256-gcm',master(),Buffer.from(value.iv,'base64'));decipher.setAAD(Buffer.from(context));decipher.setAuthTag(Buffer.from(value.tag,'base64'));return Buffer.concat([decipher.update(Buffer.from(value.data,'base64')),decipher.final()]).toString('utf8')}catch{throw error('Não foi possível abrir a configuração criptografada.',503)}}
+function open(value,context,key){try{if(value.v!==1)throw Error();const decipher=crypto.createDecipheriv('aes-256-gcm',key??master(),Buffer.from(value.iv,'base64'));decipher.setAAD(Buffer.from(context));decipher.setAuthTag(Buffer.from(value.tag,'base64'));return Buffer.concat([decipher.update(Buffer.from(value.data,'base64')),decipher.final()]).toString('utf8')}catch{throw error('Não foi possível abrir a configuração criptografada.',503)}}
 function uriCheck(uri){
   if(typeof uri!=='string'||uri.length>2048||/[\x00-\x20]/.test(uri)||!/^mongodb(?:\+srv)?:\/\//.test(uri))throw error('Informe uma URI MongoDB válida.',400)
   // Nesta fase, aceitar Atlas/SRV ou localhost; não expor um conector de rede genérico.
@@ -91,7 +94,7 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
   function repoPath(repo){if(!validateRepo(repo)||repo.split('/')[1]==='.')throw error('Repositório inválido.',400);return '/repos/'+repo}
   function resultList(data,key){if(!Array.isArray(data?.[key])||data[key].length>30)throw error('Resposta GitHub inválida.',502);return data[key]}
   const github=createGithubManager({token:githubToken,fetcher})
-  async function selected(client,db,name){if(!name||name===DB)return db;const names=await mongoDatabases(client);if(!names.includes(name))throw error('Banco não autorizado.',403);return client.db(name)}
+  async function selected(client,db,name){if(name===SYNC_DB)throw error('Banco reservado à Central de Sincronização.',403);if(!name||name===DB)return db;const names=await mongoDatabases(client);if(!names.includes(name))throw error('Banco não autorizado.',403);return client.db(name)}
   const activeProviders=[...Object.keys(providerVariables),...structuredProviders]
   function secretValue(provider,doc){if(!doc?.encrypted)return null;const value=open(doc.encrypted,'provider:'+provider);if(!structuredProviders.includes(provider))return value;try{const pair=JSON.parse(value);if(provider==='cloudinary')return cloudinaryCredentials(pair);if(pair&&typeof pair.apiKey==='string'&&typeof pair.apiSecret==='string')return pair}catch{}return null}
   async function stored(provider){return use(current(),async db=>secretValue(provider,await db.collection('api_credentials').findOne({_id:provider})))}
@@ -99,19 +102,23 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
     // Existing DNS integration remains usable if Atlas was never configured or no pair has migrated.
     const central=!!readJson(SHIP_CENTRAL);if(!readJson(CONFIG)){if(central)throw error('Reconecte o Atlas para usar a Spaceship central.',409);return readLegacySpaceship()}try{const pair=await stored('spaceship');if(pair)return pair;if(central)throw error('Cadastre novamente a Spaceship no cofre atual.',409);return readLegacySpaceship()}catch(e){if(central)throw e;const legacy=readLegacySpaceship();if(legacy)return legacy;throw e}
   }
-  async function verifiedSave(provider,secret){
+  async function verifiedSave(provider,secret,createOnly=false){
     if(!activeProviders.includes(provider))throw error('Provedor inválido.',400)
     const uri=current()
+    if(createOnly&&await use(uri,db=>db.collection('api_credentials').findOne({_id:provider})))throw error('Credencial já cadastrada. Gerencie a substituição na Central de APIs.',409)
     const result=await probeProvider(provider,secret,fetcher)
     if(current()!==uri)throw error('A conexão MongoDB mudou durante o teste. Tente novamente.',409)
     const value=provider==='spaceship'?JSON.stringify({apiKey:secret.apiKey,apiSecret:secret.apiSecret}):provider==='cloudinary'?JSON.stringify(cloudinaryCredentials(secret)):advancedProviders.includes(provider)?normalizeAdvanced(provider,secret):validateSecret(secret)
-    await use(uri,async db=>{await db.collection('api_credentials').updateOne({_id:provider},{$set:{encrypted:seal(value,'provider:'+provider),updatedAt:new Date().toISOString(),lastCheck:result,checkHistory:[result]}},{upsert:true});if(provider==='spaceship')writeJson(SHIP_CENTRAL,{configured:true})})
+    await use(uri,async db=>{const collection=db.collection('api_credentials'),fields={encrypted:seal(value,'provider:'+provider),updatedAt:new Date().toISOString(),lastCheck:result,checkHistory:[result]};if(createOnly){try{await collection.insertOne({_id:provider,...fields})}catch(e){if(e.code===11000)throw error('Credencial cadastrada durante a operação. Nenhuma substituição realizada.',409);throw e}}else await collection.updateOne({_id:provider},{$set:fields},{upsert:true});if(provider==='spaceship')writeJson(SHIP_CENTRAL,{configured:true})})
     return {provider,saved:true,...result}
   }
   async function importPreview(text){const parsed=parseEnv(text);return {providers:Object.keys(parsed.entries),invalid:parsed.invalid,ignored:parsed.ignored,configured:!!readJson(CONFIG)}}
   return {
+    sync:createSync({withDb:fn=>use(current(),(_,client)=>fn(client.db(SYNC_DB)))}),
+    personalAtlas:createPersonalAtlas({use,current,clusterOf:uri=>connectionInfo(uri).cluster}),
     vercel:createVercelManager({token:()=>stored('vercel'),fetcher}),
     github,spaceshipCredentials,spaceshipCentral:()=>!!readJson(SHIP_CENTRAL),
+    async personalTransfer(input){if(!input||Object.keys(input).sort().join(',')!=='confirm,provider,secret'||input.confirm!=='COPIAR'||!Object.hasOwn(providerVariables,input.provider)||advancedProviders.includes(input.provider))throw error('Seleção ou confirmação inválida.',400);validateSecret(input.secret);return verifiedSave(input.provider,input.secret,true)},
     async providerSave(input){if(!input||!activeProviders.includes(input.provider))throw error('Provedor inválido.',400);const {provider}=input;const fields=Object.keys(input).sort().join(',');if(provider==='spaceship'){if(fields!=='apiKey,apiSecret,provider')throw error('Informe as duas chaves da Spaceship.',400);return verifiedSave(provider,{apiKey:input.apiKey,apiSecret:input.apiSecret})}if(provider==='cloudinary'){if(fields!=='apiKey,apiSecret,cloudName,provider')throw error('Informe Cloud Name, API Key e API Secret.',400);return verifiedSave(provider,{cloudName:input.cloudName,apiKey:input.apiKey,apiSecret:input.apiSecret})}if(fields!=='provider,secret')throw error('Campos inválidos.',400);return verifiedSave(provider,input.secret)},
     async providerCheck(input){
       if(!input||Object.keys(input).join(',')!=='provider'||!activeProviders.includes(input.provider))throw error('Provedor inválido.',400)
@@ -125,6 +132,34 @@ export function createVault({fetcher=fetch,clientFactory=(uri)=>new (driver())(u
     async providerOverview(){const list=readJson(CONFIG)?await use(current(),async db=>{const docs=await db.collection('api_credentials').find({_id:{$in:providers}}).limit(providers.length).toArray();return docs.filter(d=>providers.includes(d._id)).map(d=>({provider:d._id,updatedAt:d.updatedAt,lastCheck:d.lastCheck||null,history:Array.isArray(d.checkHistory)?d.checkHistory.slice(0,20):d.lastCheck?[d.lastCheck]:[],configured:!structuredProviders.includes(d._id)||!!secretValue(d._id,d)}))}):[];if(!list.some(d=>d.provider==='spaceship'&&d.configured)&&!readJson(SHIP_CENTRAL)&&spaceshipStatus().configured){const old=list.find(d=>d.provider==='spaceship');if(old){old.configured=true;old.legacy=true}else list.push({provider:'spaceship',configured:true,legacy:true})}return list},
     importPreview,
     async importEnv(input){if(!input||Object.keys(input).sort().join(',')!=='selected,text'||!Array.isArray(input.selected)||input.selected.length<1||input.selected.length>activeProviders.length+1||new Set(input.selected).size!==input.selected.length)throw error('Seleção inválida.',400);const parsed=parseEnv(input.text);if(input.selected.some(p=>!Object.hasOwn(parsed.entries,p)))throw error('Seleção contém credenciais ausentes ou inválidas.',400);const results=[];const ordered=[...input.selected].sort((a,b)=>a==='mongo'?-1:b==='mongo'?1:0);for(const p of ordered){try{if(p==='mongo')await this.configure({uri:parsed.entries[p]});else await verifiedSave(p,parsed.entries[p]);results.push({provider:p,saved:true})}catch(e){results.push({provider:p,saved:false,message:e.status?e.message:'Falha na operação.'});if(p==='mongo'){for(const next of ordered.filter(x=>x!=='mongo'))results.push({provider:next,saved:false,message:'Importação interrompida: conexão MongoDB não confirmada.'});break}}}return {results}},
+    async exportRecovery(password){
+      if(busy)throw error('Outra operação do cofre está em andamento.',409)
+      const uri=current(),key=master(),atlas=readJson('personal-vault-atlas.json'),spaceshipCentral=!!readJson(SHIP_CENTRAL)
+      const payload={uri,key:key.toString('base64url'),atlas,spaceshipCentral};key.fill(0)
+      const validated=validateRecovery(payload,uriCheck,u=>connectionInfo(u).cluster);validated.key.fill(0)
+      return encryptRecovery(payload,password)
+    },
+    async restoreRecovery(file,password,preview=false){
+      const payload=await decryptRecovery(file,password)
+      const {key,uri,atlas,spaceshipCentral}=validateRecovery(payload,uriCheck,u=>connectionInfo(u).cluster)
+      function checkLocal(){
+        if(readJson(CONFIG))throw error('Já existe conexão MongoDB configurada. A recuperação não substitui uma instalação ativa.',409)
+        if(fs.existsSync(dataPath(KEY))){const old=master();try{if(!crypto.timingSafeEqual(old,key))throw error('Esta instalação possui outra chave mestra. Use uma VPS limpa.',409)}finally{old.fill(0)}}
+        const oldAtlas=readJson('personal-vault-atlas.json');if(oldAtlas&&(!atlas||oldAtlas.cluster!==atlas.cluster||oldAtlas.database!==atlas.database))throw error('Já existe outro vínculo do Meu Cofre. Use uma VPS limpa.',409)
+        if(atlas&&readJson('personal-vault.json'))throw error('Existe um cofre local. Exporte-o antes e use uma instalação limpa.',409)
+        if(readJson(SHIP_CENTRAL)&&!spaceshipCentral)throw error('Existe uma configuração Spaceship incompatível. Use uma VPS limpa.',409)
+      }
+      try{checkLocal();return await use(uri,async(db,client)=>{
+        await db.command({ping:1});const docs=await db.collection('api_credentials').find({}).limit(101).toArray();if(docs.length>100)throw error('Quantidade de credenciais inesperada. Recuperação interrompida.',409)
+        for(const doc of docs){if(!providers.includes(doc._id)||!doc.encrypted)throw error('Credencial desconhecida no Atlas. Recuperação interrompida.',409);try{open(doc.encrypted,'provider:'+doc._id,key)}catch{throw error('A chave do backup não corresponde às credenciais atuais do Atlas.',409)}}
+        let remote=false;if(atlas){const vaultDb=client.db(atlas.database);const list=await vaultDb.listCollections({type:'collection'},{nameOnly:true,authorizedCollections:true}).toArray();if(!list.length)throw error('Banco do Meu Cofre indisponível ou vazio.',409);remote=!!(await vaultDb.collection('als_personal_vault').findOne({_id:'owner'},{projection:{_id:1}}))}
+        checkLocal();const result={cluster:connectionInfo(uri).cluster||'',database:DB,providers:docs.map(d=>d._id),personalDatabase:atlas?.database||null,personalRemote:remote,restored:false};if(preview)return result
+        // Write bootstrap last. If interrupted, the same backup can resume with the identical key and binding.
+        fs.mkdirSync(dataPath('.'),{recursive:true,mode:0o700});if(!fs.existsSync(dataPath(KEY)))fs.writeFileSync(dataPath(KEY),key,{flag:'wx',mode:0o600})
+        if(atlas)writeJson('personal-vault-atlas.json',atlas);if(spaceshipCentral)writeJson(SHIP_CENTRAL,{configured:true})
+        writeJson(CONFIG,seal(uri,'mongo-bootstrap'));return {...result,restored:true}
+      })}finally{key.fill(0)}
+    },
     async exportEnv(){const lines=['# AL Sistemas — credenciais privadas. Não compartilhe nem envie ao GitHub.'];let count=0;if(readJson(CONFIG)){const uri=current();lines.push(envLine('MONGODB_URI',uri));count++;await use(uri,async db=>{const docs=await db.collection('api_credentials').find({_id:{$in:providers}}).limit(providers.length).toArray();for(const doc of docs){if(!providers.includes(doc._id)||!doc.encrypted)continue;const value=secretValue(doc._id,doc);if(doc._id==='spaceship'){if(value){lines.push(envLine('SPACESHIP_API_KEY',value.apiKey),envLine('SPACESHIP_API_SECRET',value.apiSecret));count+=2}else{lines.push(envLine('SPACESHIP_LEGACY_TOKEN',open(doc.encrypted,'provider:spaceship')));count++}}else if(doc._id==='cloudinary'){if(value){lines.push(envLine('CLOUDINARY_CLOUD_NAME',value.cloudName),envLine('CLOUDINARY_API_KEY',value.apiKey),envLine('CLOUDINARY_API_SECRET',value.apiSecret));count+=3}}else{lines.push(envLine(providerVariables[doc._id],value));count++}}})}const legacy=readLegacySpaceship();if(legacy){const hasPair=lines.some(l=>l.startsWith('SPACESHIP_API_KEY='));lines.push(envLine(hasPair?'SPACESHIP_LEGACY_API_KEY':'SPACESHIP_API_KEY',legacy.apiKey),envLine(hasPair?'SPACESHIP_LEGACY_API_SECRET':'SPACESHIP_API_SECRET',legacy.apiSecret));count+=2}if(!count)throw error('Nenhuma credencial cadastrada para exportar.',409);return lines.join('\n')+'\n'},
     async mongoDatabases(){return use(current(),(_,client)=>mongoDatabases(client))},
     async mongoCollections(name){return use(current(),async(db,client)=>mongoCollections(await selected(client,db,name),name||DB))},

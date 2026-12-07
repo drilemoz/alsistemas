@@ -1,6 +1,6 @@
 // Administrative, bounded, read-only browser for the configured database.
 const fail=(message,status=400)=>Object.assign(new Error(message),{status})
-export function visibleCollection(name){return typeof name==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$/.test(name)&&!/(?:^|[._-])(?:api|vault|credential[s]?|secret[s]?|token[s]?|session[s]?|password[s]?|auth)(?:$|[._-])/i.test(name)&&!/^system(?:\.|$)/i.test(name)}
+export function visibleCollection(name){return typeof name==='string'&&!['users','entries','vault_settings','als_personal_vault'].includes(name.toLowerCase())&&/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$/.test(name)&&!/(?:^|[._-])(?:api|vault|credential[s]?|secret[s]?|token[s]?|session[s]?|password[s]?|auth)(?:$|[._-])/i.test(name)&&!/^system(?:\.|$)/i.test(name)}
 const plainNumber=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0?n:null
 export async function mongoCollections(db,database='alsistemas'){
   const list=await db.listCollections({type:'collection'},{nameOnly:true,authorizedCollections:true}).toArray();return {database,collections:list.map(x=>x.name).filter(visibleCollection).sort().slice(0,200)}
@@ -27,7 +27,7 @@ export async function inspectMongo(db,params){
 
 // Access only databases actually returned by Atlas for the configured user.
 export async function mongoDatabases(client){
-  try{const r=await client.db('admin').admin().listDatabases({nameOnly:true,authorizedDatabases:true});return [...new Set(['alsistemas',...r.databases.map(d=>d.name).filter(n=>typeof n==='string'&&/^[A-Za-z0-9_-]{1,63}$/.test(n)&&!['admin','local','config'].includes(n.toLowerCase()))])].sort().slice(0,100)}catch{return ['alsistemas']}
+  try{const r=await client.db('admin').admin().listDatabases({nameOnly:true,authorizedDatabases:true});return [...new Set(['alsistemas',...r.databases.map(d=>d.name).filter(n=>typeof n==='string'&&/^[A-Za-z0-9_-]{1,63}$/.test(n)&&!['admin','local','config','alsistemas_sync'].includes(n.toLowerCase()))])].sort().slice(0,100)}catch{return ['alsistemas']}
 }
 function documentValue(v,depth=0){if(depth>12)throw fail('JSON profundo demais.');if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return v;if(Array.isArray(v)){if(v.length>500)throw fail('Array grande demais.');return v.map(x=>documentValue(x,depth+1))}if(!v||typeof v!=='object')throw fail('JSON inválido.');const entries=Object.entries(v);if(entries.length>200||entries.some(([k])=>!k||k.startsWith('$')||k.includes('.')||k.includes('\0')||['__proto__','constructor','prototype'].includes(k)))throw fail('Chaves de documento inválidas.');return Object.fromEntries(entries.map(([k,x])=>[k,documentValue(x,depth+1)]))}
 function doc(v){if(!v||Array.isArray(v)||typeof v!=='object')throw fail('Informe um objeto JSON.');return documentValue(v)}
