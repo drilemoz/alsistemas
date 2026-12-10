@@ -9,10 +9,11 @@ import shutil
 import stat
 import tempfile
 import zipfile
+import zlib
 from datetime import datetime, timezone
 
-MAX_ZIP = 32 * 1024 * 1024
-MAX_EXPANDED = 96 * 1024 * 1024
+MAX_ZIP = 128 * 1024 * 1024
+MAX_EXPANDED = 512 * 1024 * 1024
 MAX_ENTRIES = 3000
 SAFE_COMPONENT = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.@ -]{0,119}$', re.ASCII)
 SECRET = re.compile(r'(?:^|[._-])(?:secrets?|credentials?|private[_-]?key|passwd|config[_-]?local)(?:[._-]|$)|\.(?:env|pem|key|p12|pfx|sql|sqlite3?|ini|bak|zip|tar|gz)$', re.I)
@@ -41,7 +42,7 @@ def read_hosting(target, uid=0):
 def archive_entries(archive, site_type):
     infos = archive.infolist()
     if not infos or len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_EXPANDED:
-        raise HostingError('ZIP vazio ou acima do limite expandido de 96 MiB e 3.000 itens.')
+        raise HostingError('ZIP vazio ou acima do limite expandido de 512 MiB e 3.000 itens.')
     paths = []
     for info in infos:
         raw = info.orig_filename
@@ -50,7 +51,7 @@ def archive_entries(archive, site_type):
         if (len(raw) > 300 or len(parts) > 18 or any(not SAFE_COMPONENT.fullmatch(p) or p.endswith((' ', '.')) or SECRET.search(p) for p in parts)
             or stat.S_IFMT(mode) not in (0,stat.S_IFDIR if info.is_dir() else stat.S_IFREG)
             or info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED)):
-            raise HostingError('ZIP contém caminho, extensão ou entrada não permitida.')
+            raise HostingError('ZIP contém caminho, extensão ou entrada não permitida: '+ascii(raw[:180]))
         paths.append((info,parts))
     wrapper = all(parts[0] == 'public' and (len(parts) > 1 or info.is_dir()) for info,parts in paths)
     seen = {}
@@ -116,7 +117,7 @@ def source_profile(archive):
     """Inspect names and bounded manifest only; never extract or execute source."""
     infos = archive.infolist()
     if not infos or len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_EXPANDED:
-        raise HostingError('ZIP vazio ou acima do limite expandido de 96 MiB e 3.000 itens.')
+        raise HostingError('ZIP vazio ou acima do limite expandido de 512 MiB e 3.000 itens.')
     paths = {}
     folded = {}
     for info in infos:
@@ -231,8 +232,9 @@ def node_candidate(archive, target, temp, uid, sha256):
             shutil.copyfileobj(stream,out,131072)
         dest.chmod(0o600)
         count += 1
-    if archive.testzip() is not None:
-        raise HostingError('ZIP inválido ou arquivo interno corrompido.')
+    bad = archive.testzip()
+    if bad is not None:
+        raise HostingError('ZIP inválido ou arquivo interno corrompido: '+ascii(bad[:180]))
     blockers = []
     major = None
     if profile['node'] and re.fullmatch(r'(22|24)(?:\.[xX*])?',profile['node']):
@@ -265,20 +267,21 @@ def node_candidate(archive, target, temp, uid, sha256):
 
 def inspect_archive(archive, site_type):
     profile = source_profile(archive)
-    if archive.testzip() is not None:
-        raise HostingError('ZIP inválido ou arquivo interno corrompido.')
+    bad = archive.testzip()
+    if bad is not None:
+        raise HostingError('ZIP inválido ou arquivo interno corrompido: '+ascii(bad[:180]))
     if profile:
         # Static exports can contain a manifest; preserve existing allowed publication.
         try:
             entries = list(archive_entries(archive,site_type))
         except HostingError:
             return {'ok':True,'publishable':False,**profile}
-        return {'ok':True,'publishable':True,'technology':site_type,'files':sum(not i.is_dir() for i,_ in entries),'warnings':[]}
+        return {'ok':True,'publishable':True,'technology':site_type,'files':sum(not i.is_dir() for i,_ in entries),'expandedBytes':sum(i.file_size for i,_ in entries if not i.is_dir()),'zipVerified':True,'warnings':[]}
     try:
         entries = list(archive_entries(archive,site_type))
     except HostingError as error:
         return {'ok':True,'publishable':False,'technology':'unknown','warnings':[str(error)]}
-    return {'ok':True,'publishable':True,'technology':site_type,'files':sum(not i.is_dir() for i,_ in entries),'warnings':[]}
+    return {'ok':True,'publishable':True,'technology':site_type,'files':sum(not i.is_dir() for i,_ in entries),'expandedBytes':sum(i.file_size for i,_ in entries if not i.is_dir()),'zipVerified':True,'warnings':[]}
 
 
 def swap_directories(first, second):
@@ -322,7 +325,9 @@ def deploy(task,target,data,uid=0,upload_uid=None,inspect_only=False,prepare_onl
         with os.fdopen(os.open(source,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),'rb') as f, bundle.open('xb') as out:
             st = os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_uid != upload_uid or st.st_nlink != 1 or not 22 <= st.st_size <= MAX_ZIP:
-                raise HostingError('Upload não é um ZIP regular dentro do limite de 32 MiB.')
+                raise HostingError('Upload não é um ZIP regular dentro do limite de 128 MiB.')
+            if shutil.disk_usage(temp).free < st.st_size + 32*1024*1024:
+                raise HostingError('Espaço insuficiente na VPS para verificar o ZIP.')
             h = hashlib.sha256()
             count = 0
             while chunk := f.read(131072):
@@ -345,6 +350,9 @@ def deploy(task,target,data,uid=0,upload_uid=None,inspect_only=False,prepare_onl
                         label = {'nextjs':'Next.js','vite':'Vite','nodejs':'Node.js'}[profile['technology']]
                         raise HostingError(f'Projeto {label} detectado. A publicação atual aceita HTML/PHP, não código-fonte Node.js. Use Analisar ZIP para ver as pendências.')
                     raise
+                expanded = sum(item.file_size for item,_ in files if not item.is_dir())
+                if shutil.disk_usage(temp).free < expanded + 32*1024*1024:
+                    raise HostingError('Espaço insuficiente na VPS para descompactar o ZIP.')
                 for item,parts in files:
                     path = staged.joinpath(*parts)
                     folder = path if item.is_dir() else path.parent
@@ -355,8 +363,10 @@ def deploy(task,target,data,uid=0,upload_uid=None,inspect_only=False,prepare_onl
                     if not item.is_dir():
                         with archive.open(item) as payload, path.open('xb') as out:
                             shutil.copyfileobj(payload,out,131072)
+                        if path.stat().st_size != item.file_size:
+                            raise HostingError('Tamanho divergente após extração: '+ascii(item.filename[:180]))
                         path.chmod(0o644)
-        except (zipfile.BadZipFile,NotImplementedError,RuntimeError) as error:
+        except (zipfile.BadZipFile,NotImplementedError,RuntimeError,EOFError,zlib.error) as error:
             raise HostingError('ZIP inválido ou arquivo interno corrompido.') from error
         trusted_folder(public,uid)
         rotated = temp / 'older-release'
@@ -371,7 +381,7 @@ def deploy(task,target,data,uid=0,upload_uid=None,inspect_only=False,prepare_onl
             os.rename(staged,previous)
             installed_previous = True
             result = {'ok':True,'publishedAt':datetime.now(timezone.utc).isoformat(),
-                      'files':sum(not item.is_dir() for item,_ in files)}
+                      'files':sum(not item.is_dir() for item,_ in files),'expandedBytes':expanded,'zipVerified':True,'extracted':True}
             write_release_status(target,result)
         except OSError:
             if exchanged:

@@ -406,7 +406,7 @@ function openManagedHosting(project) {
   hpUploading = hpBusyDns = hpRetrying = false
   $('hosting-file').value = ''
   $('hosting-file-name').textContent = ''
-  $('hosting-file-note').textContent = 'Até 32 MiB.'
+  $('hosting-file-note').textContent = 'Até 128 MiB.'
   $('hosting-upload-progress').hidden = true
   hpPublishScroll = 0
   $('hosting-retry-review').hidden = true
@@ -480,9 +480,9 @@ function hpChooseFile(file) {
   hpResetNode()
   hpFile = null
   $('hosting-upload-progress').hidden = true
-  if (!/\.zip$/i.test(file.name) || file.size < 22 || file.size > 32*1024*1024) {
-    $('hosting-file-note').textContent = 'Até 32 MiB.'
-    hpFeedback('hosting-upload-result','Arquivo não selecionado','failed','Escolha um ZIP válido de até 32 MiB.')
+  if (!/\.zip$/i.test(file.name) || file.size < 22 || file.size > 128*1024*1024) {
+    $('hosting-file-note').textContent = 'Até 128 MiB.'
+    hpFeedback('hosting-upload-result','Arquivo não selecionado','failed','Escolha um ZIP válido de até 128 MiB.')
     hpControls()
     return
   }
@@ -504,7 +504,7 @@ $('hosting-clear-file').addEventListener('click',() => {
   hpInspection = null
   hpResetNode()
   hpFile = null
-  $('hosting-file-note').textContent = 'Até 32 MiB.'
+  $('hosting-file-note').textContent = 'Até 128 MiB.'
   hpFeedback('hosting-upload-result')
   hpControls()
   $('hosting-open-upload').focus()
@@ -782,25 +782,39 @@ function hpUpload(name,file,progress,valid,inspect = false, prepare = false) {
   return new Promise((resolve,reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST',hpApi(name,prepare ? '/node-prepare' : inspect ? '/inspect' : '/upload'))
-    xhr.timeout = 125000
+    xhr.timeout = 3600000 // Até 1 hora para conexões móveis; o proxy limita inatividade.
     xhr.setRequestHeader('Content-Type','application/zip')
     xhr.setRequestHeader('X-CSRF-Token',csrf)
-    xhr.upload.onprogress = event => {
-      if (event.lengthComputable && valid() && !progress.hidden && progress.hasAttribute('value'))
-        progress.value = Math.min(100,Math.round(100*event.loaded/event.total))
+    const started = performance.now()
+    const operation = prepare ? 'Enviando para preparação' : inspect ? 'Enviando para análise' : 'Enviando para publicação'
+    const paint = loaded => {
+      if (!valid()) return
+      const total = file.size
+      const bytes = Math.min(total,Math.max(0,loaded))
+      const elapsed = Math.max(0,(performance.now()-started)/1000)
+      const speed = elapsed >= 0.25 ? bytes/elapsed : 0
+      const remaining = speed > 0 ? Math.ceil((total-bytes)/speed) : null
+      const percent = Math.min(100,Math.floor(100*bytes/total))
+      progress.value = percent
+      const duration = seconds => Math.floor(seconds/60)+' min '+Math.floor(seconds%60)+' s'
+      hpFeedback('hosting-upload-result',operation+' · '+percent+'%','working',
+        projectReadableSize(bytes)+' de '+projectReadableSize(total)+' · '+(speed>0?projectReadableSize(speed)+'/s':'Calculando velocidade…')+' · Tempo: '+duration(elapsed)+(remaining!==null?' · Restante estimado: '+duration(remaining):''))
     }
+    paint(0)
+    xhr.upload.onprogress = event => paint(event.loaded)
     xhr.upload.onload = () => {
       if (!valid()) return
       progress.removeAttribute('value')
-      hpFeedback('hosting-upload-result',prepare ? 'Preparando código em área privada…' : inspect ? 'Analisando estrutura do ZIP…' : 'Validando e publicando na VPS…','working')
+      hpFeedback('hosting-upload-result',prepare ? 'Preparando código em área privada…' : inspect ? 'Verificando integridade do ZIP…' : 'Validando e publicando na VPS…','working','Envio 100% · '+projectReadableSize(file.size)+' enviados. '+(inspect?'O servidor está lendo e descompactando o conteúdo para testar a integridade (CRC).':'Aguardando a verificação e extração no servidor.'))
     }
+    xhr.onabort = () => reject(new Error('Envio interrompido. Confira o status antes de reenviar.'))
     xhr.onerror = () => reject(new Error('Conexão interrompida. Confira o status antes de reenviar.'))
     xhr.ontimeout = () => reject(new Error('O envio excedeu o tempo limite. Confira o status antes de reenviar.'))
     xhr.onload = () => {
       let response = {}
       try { response = JSON.parse(xhr.responseText) } catch { /* erro HTTP fora do painel */ }
       if (xhr.status >= 200 && xhr.status < 300 && response.ok && (prepare ? ['blocked','prepared'].includes(response.state) : inspect ? typeof response.publishable === 'boolean' : Number.isInteger(response.files))) resolve(response)
-      else reject(new Error(response.error || 'Upload não concluído (HTTP ' + xhr.status + ').'))
+      else reject(new Error(response.error || (xhr.status===413?'O proxy recusou o tamanho do ZIP. Confira se a atualização do Nginx foi aplicada.':'Upload não concluído (HTTP ' + xhr.status + ').')))
     }
     xhr.send(file)
   })
@@ -823,7 +837,7 @@ async function hpInspectZip() {
     hpInspection = result
     const label = ({nextjs:'Next.js',vite:'Vite',nodejs:'Node.js',static:'HTML estático',php:'PHP',unknown:'Formato incompatível'})[result.technology] || 'ZIP'
     const isNode=['nextjs','vite','nodejs'].includes(result.technology)&&!result.publishable
-    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : isNode ? 'Código reconhecido' : 'ZIP incompatível'),result.publishable||isNode?'success':'failed',result.publishable?'Pronto para publicação HTML/PHP.':isNode?(hpAutoEligible()?'ZIP reconhecido. Use Publicar aplicação para resolver as pendências automaticamente.':(result.preflight?.blockedNames?.length?'ZIP bloqueado: '+result.preflight.blockedNames.join(', '):'Confira o diagnóstico para identificar o bloqueio.')):'Revise a lista de verificações.')
+    hpFeedback('hosting-upload-result',label + ' · ' + (result.publishable ? 'Compatível' : isNode ? 'Código reconhecido' : 'ZIP incompatível'),result.publishable||isNode?'success':'failed',result.publishable?(result.zipVerified?'Integridade verificada · '+hpFileCount(result.files)+' · '+projectReadableSize(result.expandedBytes)+' descompactados. Pronto para publicar.':'Pronto para publicação HTML/PHP.'):isNode?(hpAutoEligible()?'ZIP reconhecido. Use Publicar aplicação para resolver as pendências automaticamente.':(result.preflight?.blockedNames?.length?'ZIP bloqueado: '+result.preflight.blockedNames.join(', '):'Confira o diagnóstico para identificar o bloqueio.')):'Revise a lista de verificações.')
     hpChecklistData={}
     hpPaintChecklist()
     $('hosting-file-note').textContent=result.publishable?'A publicação substituirá public/ e guardará a versão anterior.':isNode?'O código Node.js será preparado fora da pasta pública.':'Troque o ZIP após corrigir as pendências.' 
@@ -1105,8 +1119,8 @@ $('hosting-upload-submit').addEventListener('click',async () => {
     hpInspection = null
     hpResetNode()
     hpFile = null
-    $('hosting-file-note').textContent = 'Até 32 MiB. A versão anterior é guardada a cada publicação.'
-    hpFeedback('hosting-upload-result','Publicação concluída','success',hpFileCount(result.files) + '.')
+    $('hosting-file-note').textContent = 'Até 128 MiB. A versão anterior é guardada a cada publicação.'
+    hpFeedback('hosting-upload-result','Publicação concluída','success',hpFileCount(result.files) + (result.extracted?' descompactados em public/ · '+projectReadableSize(result.expandedBytes)+' · integridade verificada.':'.'))
   } catch (error) {
     if (valid()) hpFeedback('hosting-upload-result','Não foi possível publicar','failed',error.message)
   } finally {

@@ -38,7 +38,7 @@ import { createVault } from './vault/index.js'
 import { getPersonalVault, savePersonalVault, MAX_VAULT_BYTES } from './vault/personal.js'
 import { createPortalServer, getContent, saveContent, PORTAL_HOST, PORTAL_PORT } from './portal/index.js'
 
-const VERSION = '3.0.90'
+const VERSION = '3.0.91'
 const PORT = Number(process.env.ALS_PORT || 8181)
 const HOST = '127.0.0.1' // Nunca expor Node diretamente à Internet.
 const origin = process.env.ALS_ORIGIN || 'http://localhost:8181'
@@ -125,12 +125,12 @@ async function body(req, maximum = 8192) {
     return value
   } catch { throw Object.assign(new Error('JSON inválido'), { status: 400 }) }
 }
-async function uploadZip(req, onPercent = () => {}, min = 512) {
+const HOSTING_MAX_ZIP = 128 * 1024 * 1024
+async function uploadZip(req, onPercent = () => {}, min = 512, maximum = 32 * 1024 * 1024) {
   // Content-Length conhecido, tamanho rígido e fluxo sem carregar dezenas de MB na RAM.
-  const maximum = 32 * 1024 * 1024
   const length = Number(req.headers['content-length'])
   if (!Number.isSafeInteger(length) || length < min || length > maximum)
-    throw Object.assign(new Error('ZIP vazio ou acima do limite de 32 MiB'), { status: 413 })
+    throw Object.assign(new Error(`ZIP vazio ou acima do limite de ${maximum / (1024 * 1024)} MiB`), { status: 413 })
   if (req.headers['content-type'] !== 'application/zip' && req.headers['content-type'] !== 'application/octet-stream')
     throw Object.assign(new Error('Tipo de arquivo inválido; selecione um ZIP'), { status: 415 })
   const name = `upload-${crypto.randomBytes(12).toString('hex')}.zip`
@@ -195,7 +195,7 @@ function runTask(task) {
     let output = ''; let error = ''; let overflow = false
     const outputLimit = task.action === 'inspect_project_zip' ? 2200000 : ['node_dependencies_logs','node_build_logs','node_process_logs'].includes(task.action) ? 131072 : ['project_file_explorer','project_diagnostics','database_inventory'].includes(task.action) ? 262144 : ['list_backups','inspect_external_project','portal_backup_inventory'].includes(task.action) ? 65536 : task.action === 'list_domain_redirects' ? 98304 : task.action === 'other_project_permissions' ? 65536 : 8192
     let outputBytes = 0, errorBytes = 0
-    const deadline = task.action.startsWith('node_proxy_') ? 150000 : ['enable_project_tls','institutional_portal'].includes(task.action) ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
+    const deadline = ['inspect_project_zip','prepare_node_zip','publish_project_zip'].includes(task.action) ? 240000 : task.action.startsWith('node_proxy_') ? 150000 : ['enable_project_tls','institutional_portal'].includes(task.action) ? 130000 : task.action.endsWith('_domain_redirect') ? 60000 : task.action === 'backup_project' ? 120000 : ['restore_project_code', 'backup_external_code'].includes(task.action) ? 120000 : 45000
     const timer = setTimeout(() => { killSubprocessGroup(); reject(new Error('Tarefa excedeu limite de execução')) }, deadline)
     proc.stdout.setEncoding('utf8'); proc.stderr.setEncoding('utf8')
     function tooMuch() { if (!overflow) { overflow = true; killSubprocessGroup() } }
@@ -1237,7 +1237,7 @@ export function createServer({ taskRunner = runTask, spaceshipOptions, diagnosti
           if (!limit(ip,'hosting-upload',12)) return fail(res,429,'Muitos envios de ZIP.')
           let saved
           try {
-            saved = await uploadZip(req,undefined,22)
+            saved = await uploadZip(req,undefined,22,HOSTING_MAX_ZIP)
             const result = await taskRunner({action:operation === 'inspect' ? 'inspect_project_zip' : operation === 'node-prepare' ? 'prepare_node_zip' : 'publish_project_zip',name,upload:saved.name,sha256:saved.sha256})
             audit(operation === 'inspect' ? 'project_zip_inspected' : operation === 'node-prepare' ? 'node_candidate_prepared' : 'project_files_published',{name,ip,success:true})
             return json(res,200,result)

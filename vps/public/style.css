@@ -819,7 +819,8 @@ button.dependency-category:hover,button.dependency-category:focus-visible{border
 .hosting-file-picker{width:100%;min-height:43px;border-style:dashed;color:var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--surface))}
 .hosting-file-picker .icon{width:16px;height:16px}
 .hosting-upload-controls p{margin:.42rem 0 0}
-.hosting-files progress{display:block;width:100%;height:.6rem;margin:.45rem 0 .6rem;accent-color:var(--accent)}
+.hosting-files progress[hidden]{display:none!important}
+.hosting-files progress{display:block;width:100%;height:.8rem;margin:.45rem 0 .6rem;accent-color:var(--accent)}
 .hosting-footer{padding-top:.65rem}
 .hosting-footer button,.hosting-footer .button-link{min-height:42px;min-width:0;flex:1;text-align:center}
 .hosting-footer a{text-decoration:none}

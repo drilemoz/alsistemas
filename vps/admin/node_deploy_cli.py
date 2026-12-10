@@ -99,12 +99,19 @@ def snapshot_zip(source, dest):
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as src:
         info = os.fstat(src.fileno())
         if not stat.S_ISREG(info.st_mode) or not 22 <= info.st_size <= hosting.MAX_ZIP:
-            raise hosting.HostingError('ZIP inválido ou acima do limite de 32 MiB.')
-        data = src.read(hosting.MAX_ZIP + 1)
-    if len(data) > hosting.MAX_ZIP:
-        raise hosting.HostingError('ZIP acima do limite de 32 MiB.')
-    dest.write_bytes(data)
-    return hashlib.sha256(data).hexdigest()
+            raise hosting.HostingError('ZIP inválido ou acima do limite de 128 MiB.')
+        digest = hashlib.sha256()
+        count = 0
+        with dest.open('wb') as out:
+            while chunk := src.read(131072):
+                count += len(chunk)
+                if count > hosting.MAX_ZIP:
+                    raise hosting.HostingError('ZIP acima do limite de 128 MiB.')
+                digest.update(chunk)
+                out.write(chunk)
+        if count != info.st_size:
+            raise hosting.HostingError('ZIP incompleto ou alterado durante a leitura.')
+    return digest.hexdigest()
 
 
 def validate_manifest(package):

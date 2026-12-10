@@ -23,13 +23,15 @@ server {
 
     def test_inserts_only_upload_locations(self):
         updated = mod.new_config(self.owned)
-        self.assertEqual(updated.count('client_max_body_size 32m;'), 4)
+        self.assertEqual(updated.count('client_max_body_size 32m;'), 3)
         self.assertEqual(updated.count('client_max_body_size 64k;'), 1)
         self.assertEqual(updated.count('client_max_body_size 11m;'), 1)
         self.assertIn('location = /api/personal-vault {', updated)
         for endpoint in mod.ENDPOINTS:
             self.assertIn(f'location = {endpoint} {{', updated)
         self.assertIn(mod.HOSTING_LOCATION,updated)
+        self.assertEqual(updated.count('client_max_body_size 128m;'),1)
+        self.assertIn('proxy_read_timeout 300s;',updated)
         self.assertEqual(mod.new_config(updated), updated)
 
     def test_migrates_previous_two_endpoints(self):
@@ -39,8 +41,13 @@ server {
         legacy = full[:pos] + full[end:]
         current = mod.new_config(legacy)
         self.assertEqual(current.count(mod.HOSTING_LOCATION),1)
-        self.assertEqual(current.count('client_max_body_size 32m;'),4)
+        self.assertEqual(current.count('client_max_body_size 32m;'),3)
         self.assertEqual(mod.new_config(current),current)
+
+    def test_migrates_existing_32m_hosting(self):
+        full = mod.new_config(self.owned)
+        old = full.replace('client_max_body_size 128m;', 'client_max_body_size 32m;').replace('   client_body_timeout 120s;\n   proxy_send_timeout 120s;\n   proxy_read_timeout 300s;', '   proxy_read_timeout 120s;')
+        self.assertEqual(mod.new_config(old),full)
 
     def test_migrates_upload_only_hosting_route(self):
         full = mod.new_config(self.owned)

@@ -564,7 +564,7 @@ server {
  ssl_certificate_key /etc/letsencrypt/live/$DOMAIN/privkey.pem;
  add_header Strict-Transport-Security "max-age=31536000" always;
  client_max_body_size 64k;
- # Somente os endpoints autenticados de upload aceitam ZIPs de até 32 MiB.
+ # Limites isolados: hospedagem 128 MiB; atualizações e GitHub 32 MiB.
  location = /api/updates/upload {
    client_max_body_size 32m;
    proxy_pass http://127.0.0.1:8181;
@@ -582,12 +582,14 @@ server {
    proxy_read_timeout 120s;
  }
  location ~ ^/api/projects/[a-z][a-z0-9-]+/hosting/(upload|inspect|node-prepare)$ {
-   client_max_body_size 32m;
+   client_max_body_size 128m;
+   client_body_timeout 120s;
+   proxy_send_timeout 120s;
    proxy_pass http://127.0.0.1:8181;
    proxy_set_header Host \$host;
    proxy_set_header X-Real-IP \$remote_addr;
    proxy_set_header X-Forwarded-Proto https;
-   proxy_read_timeout 120s;
+   proxy_read_timeout 300s;
  }
  location = /api/personal-vault {
    client_max_body_size 11m;
@@ -654,7 +656,7 @@ if ((CORE_UPGRADE)) && [[ -z "$DOMAIN" ]]; then
       nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
       fail 'Nginx rejeitou mudança de upload, configuração anterior restaurada.'
     fi
-    log 'Limite de 32 MiB aplicado apenas aos endpoints de upload do painel.'
+    log 'Limite de 128 MiB aplicado à hospedagem; outros endpoints preservados.'
   else
     log 'AVISO: vhost do painel ausente ou não gerenciado; upload por ZIP exige configuração manual do proxy.'
   fi

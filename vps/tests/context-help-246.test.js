@@ -45,7 +45,7 @@ test('avisos de impacto continuam fora da ajuda opcional', () => {
   assert.match(visible, /painel e os sites ficam indisponíveis/)
   assert.match(visible, /Banco de dados e uploads não serão restaurados/)
   assert.match(visible, /ocultação automática não garante remover todos os dados sensíveis/)
-  assert.match(visible, /Até 32 MiB/)
+  assert.match(visible, /Até 128 MiB/)
   assert.match(visible, /id="apt-toggle"[^>]*aria-expanded="true"/)
 })
 test('legado substitui expansão de erros, projetos e índices por diálogos', () => {

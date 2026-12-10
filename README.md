@@ -1,3 +1,7 @@
+## 3.0.91 — Hospedagem: ZIPs maiores e progresso de envio
+
+- Hospedagem gerenciada aceita ZIPs de até 128 MiB, com até 512 MiB descompactados e 3.000 itens. Nginx existente migra somente a rota de hospedagem; atualizações do núcleo permanecem em 32 MiB. Progresso real, bytes enviados, velocidade média e estimativa de tempo; envio e validação separados. Verificação CRC, SHA-256 e extração em área temporária antes da troca de public/, preservando a versão anterior. A seleção analisa automaticamente; a publicação reenvia o ZIP após confirmação. Sem novas dependências.
+
 ## 3.0.90 — Intervalos negociados de sincronização
 
 - A API anuncia os intervalos aceitos em `reportIntervals`, incluindo 5 e 10 minutos. Preserva os intervalos anteriores e o protocolo 1. Nenhuma alteração de permissões, escopo, banco ou QR. Atualize o painel antes de habilitar intervalos curtos no Sentinela 1.0.469.

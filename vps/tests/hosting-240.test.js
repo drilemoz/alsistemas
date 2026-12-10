@@ -132,7 +132,7 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
     assert.equal((await call('/api/projects/uaicortes/hosting/inspect','POST',Buffer.alloc(50),false)).status,401)
     assert.equal((await call('/api/projects/uaicortes/hosting/inspect','POST',Buffer.alloc(50),true,false)).status,403)
     assert.equal((await call('/api/projects/ficticio/hosting/inspect','POST',Buffer.alloc(50))).status,404)
-    const inspection=await call('/api/projects/uaicortes/hosting/inspect','POST',Buffer.alloc(50))
+    const inspection=await call('/api/projects/uaicortes/hosting/inspect','POST',Buffer.alloc(70*1024*1024))
     assert.equal(inspection.status,200); assert.equal(inspection.body.technology,'nextjs')
     const runtime='/api/projects/uaicortes/hosting/node-environment'
     assert.equal((await call(runtime,'GET',undefined,false)).status,401)
@@ -215,7 +215,7 @@ test('HTTP autenticado cria e acompanha projeto, isola ZIP e não sobrescreve DN
       assert.deepEqual(actions.at(-1),{action:'node_proxy_'+operation,name:'uaicortes'})
     }
     assert.equal(projects[0].release,undefined)
-    assert.equal((await call('/api/projects/uaicortes/hosting/upload','POST',Buffer.alloc(50))).status,200)
+    assert.equal((await call('/api/projects/uaicortes/hosting/upload','POST',Buffer.alloc(70*1024*1024))).status,200)
     assert.equal((await call('/api/projects/uaicortes/hosting')).body.release.files,2)
     assert.equal(fs.readdirSync(dir).filter(file=>file.startsWith('upload-')).length,0)
     const conflict={...cmd,name:'outro',publicIp:'8.8.4.4'}

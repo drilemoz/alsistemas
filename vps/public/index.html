@@ -320,7 +320,7 @@
       <button type="button" id="hosting-open-upload" class="outline hosting-file-picker"><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"></use></svg><span>Adicionar ZIP</span></button>
       <button type="button" class="outline" id="hosting-inspect-zip" hidden>Analisar ZIP</button>
       <button type="button" class="outline" id="hosting-node-prepare" hidden>Preparar código Node.js</button>
-      <p class="small muted" id="hosting-file-note">Até 32 MiB.</p>
+      <p class="small muted" id="hosting-file-note">Até 128 MiB.</p>
       <div id="hosting-auto-status" class="hosting-feedback" role="status" hidden></div>
       <button type="button" id="hosting-auto-start" hidden>Publicar aplicação</button>
       <button type="button" class="outline" id="hosting-auto-open" hidden>Acompanhar implantação</button>
@@ -329,7 +329,7 @@
   <button type="button" class="outline hosting-tool-link" data-hosting-tool-open="menu" aria-haspopup="dialog" aria-controls="hosting-tool-dialog"><span id="hosting-tools-label">Diagnóstico e ferramentas</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
 </section>
 <section id="hosting-zip-help" hidden>
-  <div class="context-help-copy"><p>Inclua <code>index.html</code> ou, em um projeto PHP, <code>index.php</code>. O arquivo de entrada deve ficar na raiz do ZIP ou dentro de <code>public/</code>.</p><p>Compacte os arquivos publicados sem pasta extra. Use Analisar ZIP para reconhecer código-fonte Node.js, Next.js e Vite e verificar pendências, sem publicar. A prévia Node.js é privada; Next.js pode ser exposto temporariamente por um domínio HTTPS já configurado. Limite de 32 MiB por envio.</p></div>
+  <div class="context-help-copy"><p>Inclua <code>index.html</code> ou, em um projeto PHP, <code>index.php</code>. O arquivo de entrada deve ficar na raiz do ZIP ou dentro de <code>public/</code>.</p><p>Compacte os arquivos publicados sem pasta extra. Use Analisar ZIP para reconhecer código-fonte Node.js, Next.js e Vite e verificar pendências, sem publicar. A prévia Node.js é privada; Next.js pode ser exposto temporariamente por um domínio HTTPS já configurado. Limite de 128 MiB por envio, 512 MiB descompactados e 3.000 itens. O painel verifica o ZIP antes de publicar.</p></div>
 </section>
 <section class="hosting-domain-body" id="hosting-domain-details" aria-labelledby="project-title" hidden>
       <div id="hosting-domain-feedback-slot"></div>

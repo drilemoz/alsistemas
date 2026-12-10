@@ -69,6 +69,18 @@ def _github_config(original):
 
 def new_config(original):
     config = _github_config(original)
+    # Upgrade only the hosting location; preserve the limits of all other endpoints.
+    start = config.index(HOSTING_LOCATION)
+    end = config.index('\n }', start)
+    block = config[start:end]
+    old_limit = 'client_max_body_size 32m;'
+    new_limit = 'client_max_body_size 128m;'
+    if block.count(old_limit) == 1:
+        changed = block.replace(old_limit, new_limit, 1)
+        changed = changed.replace('proxy_read_timeout 120s;', 'client_body_timeout 120s;\n   proxy_send_timeout 120s;\n   proxy_read_timeout 300s;', 1)
+        config = config[:start] + changed + config[end:]
+    elif block.count(new_limit) != 1:
+        raise ValueError('Limite de hospedagem desconhecido; revisão manual necessária')
     location = ' location = /api/personal-vault {'
     if location in config:
         return config
